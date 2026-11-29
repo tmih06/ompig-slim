@@ -34,12 +34,11 @@ const (
 	devinDefaultBaseURL = "https://server.codeium.com"
 	devinUserStatusPath = "/exa.seat_management_pb.SeatManagementService/GetUserStatus"
 
-	devinAuthPath             = "/exa.auth_pb.AuthService/GetUserJwt"
 	devinAssignModelPath      = "/exa.api_server_pb.ApiServerService/AssignModel"
 	devinChatMessagePath      = "/exa.api_server_pb.ApiServerService/GetChatMessage"
 	devinCliModelConfigsPath  = "/exa.api_server_pb.ApiServerService/GetCliModelConfigs"
 	devinSessionPrefix        = "devin-session-token$"
-	devinCliVersion           = "3000.12.57"
+	devinCliVersion           = "3000.15.14"
 	devinMicrosPerUSD         = 1_000_000
 	devinBillingQuota         = 2
 	devinMinCompressedBody    = 1024
@@ -244,46 +243,64 @@ func devinReadString(payload []byte) string {
 // devinCLIMetadata encodes the released-CLI Metadata identity: the
 // `devin-cli`/`chisel` tuple the backend gates router assignment and the CLI
 // model surface on (wire/devin.ts DEVIN_CLI_METADATA).
-func devinCLIMetadata(apiKey, userJwt string) []byte {
+func devinCLIMetadata(apiKey string) []byte {
 	w := &devinPbWriter{}
-	w.appendString(1, "devin-cli") // ideName
-	w.appendString(28, "chisel")   // ideType
-	w.appendString(7, devinCliVersion)
-	w.appendString(12, "chisel") // extensionName
+	appendDevinClientMetadata(w, apiKey, "devin-cli", true)
+	return w.buffer
+}
+
+// devinUserStatusMetadata encodes the narrower identity the current native
+// CLI sends on GetUserStatus: chisel, without the released-chat ideType.
+func devinUserStatusMetadata(apiKey string) []byte {
+	w := &devinPbWriter{}
+	appendDevinClientMetadata(w, apiKey, "chisel", false)
+	return w.buffer
+}
+
+func appendDevinClientMetadata(w *devinPbWriter, apiKey, ideName string, releasedChat bool) {
+	w.appendString(1, ideName)
 	w.appendString(2, devinCliVersion)
 	w.appendString(3, encodeDevinCredential(apiKey)) // apiKey
 	w.appendString(4, "en")                          // locale
 	w.appendString(5, devinRuntimeOS())              // os
-	w.appendString(21, userJwt)                      // userJwt
+	w.appendString(7, devinCliVersion)
+	w.appendString(12, "chisel") // extensionName
+	if releasedChat {
+		w.appendString(28, "chisel") // ideType
+	}
+}
+
+// devinDiscoveryMetadata encodes the identity the current native CLI announces
+// for CLI configuration RPCs. supported_model_displays is a proto3 packed
+// enum field: one length-delimited payload, not five separate varint fields.
+func devinDiscoveryMetadata(apiKey string) []byte {
+	w := &devinPbWriter{}
+	appendDevinClientMetadata(w, apiKey, "devin-cli", true)
+	packed := &devinPbWriter{}
+	for _, display := range []uint64{3, 4, 6, 7, 8} {
+		packed.appendVarint(display)
+	}
+	w.appendMessage(30, packed.buffer)
 	return w.buffer
 }
 
-// devinDiscoveryMetadata encodes the dev-channel identity the native CLI
-// announces for GetCliModelConfigs (wire/devin.ts DEVIN_DISCOVERY_METADATA).
-func devinDiscoveryMetadata(apiKey string) []byte {
-	w := &devinPbWriter{}
-	w.appendString(1, "chisel") // ideName
-	w.appendString(12, "chisel")
-	w.appendString(7, "0.0.0-dev")
-	w.appendString(2, "0.0.0-dev")
-	w.appendString(3, encodeDevinCredential(apiKey)) // apiKey
-	w.appendString(4, "en")
-	w.appendString(5, devinRuntimeOS())
-	// supported_model_displays (field 30): MODEL_ROUTER(3), QUICK_REVIEW(4),
-	// plus wire values 6, 7, 8 the vendored enum predates.
-	for _, display := range []int{3, 4, 6, 7, 8} {
-		w.appendVarintField(30, uint64(display))
+// devinAuthorizationHeader is the nonstandard Basic value the native CLI sends:
+// the session token repeated around a hyphen, not base64-encoded user:password.
+func devinAuthorizationHeader(apiKey string) string {
+	token := encodeDevinCredential(apiKey)
+	if token == "" {
+		return ""
 	}
-	return w.buffer
+	return "Basic " + token + "-" + token
 }
 
 // --- Requests ----------------------------------------------------------------
 
-// encodeDevinMetadataRequest encodes the { metadata=1 } request shape shared
-// by GetUserStatusRequest and GetUserJwtRequest.
-func encodeDevinMetadataRequest(apiKey string) []byte {
+// encodeDevinUserStatusRequest encodes GetUserStatusRequest with the narrower
+// identity the current native CLI sends on that endpoint.
+func encodeDevinUserStatusRequest(apiKey string) []byte {
 	request := &devinPbWriter{}
-	request.appendMessage(1, devinCLIMetadata(apiKey, ""))
+	request.appendMessage(1, devinUserStatusMetadata(apiKey))
 	return request.buffer
 }
 
@@ -350,20 +367,6 @@ func devinToolDefinition(name, description, jsonSchema string, strict bool) []by
 	return w.buffer
 }
 
-// devinChatToolChoice encodes ChatToolChoice { option_name=1 }.
-func devinChatToolChoice(optionName string) []byte {
-	w := &devinPbWriter{}
-	w.appendString(1, optionName)
-	return w.buffer
-}
-
-// devinPromptCacheOptions encodes PromptCacheOptions { type=1 }.
-func devinPromptCacheOptions(cacheType int) []byte {
-	w := &devinPbWriter{}
-	w.appendVarintField(1, uint64(cacheType))
-	return w.buffer
-}
-
 // devinCompletionConfiguration encodes CompletionConfiguration for one turn.
 type devinCompletionConfiguration struct {
 	maxTokens    uint64
@@ -390,7 +393,7 @@ func (c devinCompletionConfiguration) encode() []byte {
 // model_router_uid=2, cascade_id=3, chat_message_prompt=5 }.
 func devinAssignModelRequest(apiKey, routerUID, cascadeID string, prompt devinChatMessagePrompt) []byte {
 	request := &devinPbWriter{}
-	request.appendMessage(1, devinCLIMetadata(apiKey, ""))
+	request.appendMessage(1, devinCLIMetadata(apiKey))
 	request.appendString(2, routerUID)
 	request.appendString(3, cascadeID)
 	request.appendMessage(5, prompt.encode())
@@ -405,9 +408,9 @@ type devinModelAssignment struct {
 
 // devinGetChatMessageRequest encodes GetChatMessageRequest. Field numbers per
 // api_server.proto GetChatMessageRequest.
-func devinGetChatMessageRequest(apiKey, userJwt, systemPrompt, chatModelUID, cascadeID, executionID string, prompts []devinChatMessagePrompt, tools [][]byte, disableParallelToolCalls bool, assignmentJWT string, config devinCompletionConfiguration) []byte {
+func devinGetChatMessageRequest(apiKey, systemPrompt, chatModelUID, cascadeID, executionID string, prompts []devinChatMessagePrompt, tools [][]byte, disableParallelToolCalls bool, assignmentJWT string, config devinCompletionConfiguration) []byte {
 	request := &devinPbWriter{}
-	request.appendMessage(1, devinCLIMetadata(apiKey, userJwt))
+	request.appendMessage(1, devinCLIMetadata(apiKey))
 	request.appendString(2, systemPrompt) // prompt
 	for _, prompt := range prompts {
 		request.appendMessage(3, prompt.encode())
@@ -418,8 +421,6 @@ func devinGetChatMessageRequest(apiKey, userJwt, systemPrompt, chatModelUID, cas
 		request.appendMessage(10, tool)
 	}
 	request.appendBool(11, disableParallelToolCalls)
-	request.appendMessage(12, devinChatToolChoice("auto"))
-	request.appendMessage(13, devinPromptCacheOptions(1)) // EPHEMERAL
 	request.appendString(16, cascadeID)
 	request.appendVarintField(20, 1) // plannerMode DEFAULT
 	request.appendString(21, chatModelUID)
@@ -436,42 +437,6 @@ func devinGetCliModelConfigsRequest(apiKey string) []byte {
 }
 
 // --- Responses ---------------------------------------------------------------
-
-// devinGetUserJwtResponse is a decoded GetUserJwtResponse.
-type devinGetUserJwtResponse struct {
-	userJWT          string
-	customAPIBaseURL string
-}
-
-func decodeDevinGetUserJwtResponse(data []byte) *devinGetUserJwtResponse {
-	reader := &devinPbReader{data: data}
-	response := &devinGetUserJwtResponse{}
-	for reader.index < len(reader.data) {
-		field, wire, ok := reader.readTag()
-		if !ok {
-			return nil
-		}
-		switch {
-		case field == 1 && wire == 2:
-			payload, ok := reader.readBytes()
-			if !ok {
-				return nil
-			}
-			response.userJWT = devinReadString(payload)
-		case field == 2 && wire == 2:
-			payload, ok := reader.readBytes()
-			if !ok {
-				return nil
-			}
-			response.customAPIBaseURL = devinReadString(payload)
-		default:
-			if !reader.skip(wire) {
-				return nil
-			}
-		}
-	}
-	return response
-}
 
 // decodeDevinAssignModelResponse decodes AssignModelResponse { assignment=1 }.
 func decodeDevinAssignModelResponse(data []byte) *devinModelAssignment {

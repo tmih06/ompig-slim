@@ -331,13 +331,39 @@ func TestZaiCreditLimitPrefersAbsoluteRatio(t *testing.T) {
 }
 
 func TestDevinUserStatusRequestEncodesSessionToken(t *testing.T) {
-	body := encodeDevinMetadataRequest("abc.def.ghi")
+	body := encodeDevinUserStatusRequest("abc.def.ghi")
 	if len(body) == 0 {
 		t.Fatal("empty request body")
 	}
 	// The metadata (field 1) must carry the prefixed session token (field 3).
 	if !strings.Contains(string(body), devinSessionPrefix) {
 		t.Fatal("session token prefix missing from request")
+	}
+	metadata := devinTestReadChatRequestMetadata(t, body)
+	if meta := devinTestReadMetadata(metadata); meta.ideName != "chisel" || meta.ideType != "" || meta.ideVer != devinCliVersion {
+		t.Fatalf("user status metadata %#v", meta)
+	}
+}
+
+func TestDevinUsageRequestSendsSessionAuthorization(t *testing.T) {
+	var gotHeader http.Header
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotHeader = r.Header.Clone()
+		w.Header().Set("Content-Type", "application/proto")
+	}))
+	defer server.Close()
+
+	_, _ = fetchDevinUsage(context.Background(), UsageFetchParams{
+		Provider:   devinProviderName,
+		BaseURL:    server.URL,
+		Credential: UsageCredential{Type: CredentialAPIKey, APIKey: "abc.def.ghi"},
+	}, UsageFetchContext{})
+	token := devinSessionPrefix + "abc.def.ghi"
+	if got, want := gotHeader.Get("authorization"), "Basic "+token+"-"+token; got != want {
+		t.Fatalf("usage authorization %q, want %q", got, want)
+	}
+	if _, present := gotHeader["User-Agent"]; present {
+		t.Fatalf("usage carried user-agent %v", gotHeader["User-Agent"])
 	}
 }
 

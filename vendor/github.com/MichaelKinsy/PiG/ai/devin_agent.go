@@ -5,13 +5,15 @@ package ai
 // devin_proto.go and PiG's assistantStreamBuilder.
 //
 // Ports packages/ai/src/providers/devin.ts (streamDevin, buildDevinChatRequest,
-// buildChatMessagePrompts, fetchDevinAuthMetadata, assignDevinModel,
+// buildChatMessagePrompts, assignDevinModel,
 // readConnectTrailerError, devinErrorDetail, clampDevinTemperature).
 
 import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -342,8 +344,19 @@ func devinToolSchemaJSON(tool ToolSchema, google bool) (string, bool) {
 	return string(encoded), tool.ConstrainedSampling != nil
 }
 
+// devinSentryTrace returns the traceparent-shaped value the native CLI puts on
+// chat requests. It is only distributed-tracing context, so a fresh random
+// trace is the honest value for this client process.
+func devinSentryTrace() string {
+	var buffer [24]byte
+	if _, err := rand.Read(buffer[:]); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(buffer[:16]) + "-" + hex.EncodeToString(buffer[16:]) + "-0"
+}
+
 // devinUnary posts a protobuf unary RPC and decodes the response.
-func devinUnary[T any](ctx context.Context, client *http.Client, baseURL, path string, body []byte, decode func([]byte) *T) (*T, error) {
+func devinUnary[T any](ctx context.Context, client *http.Client, baseURL, path, apiKey string, body []byte, decode func([]byte) *T) (*T, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(baseURL, "/")+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -351,6 +364,10 @@ func devinUnary[T any](ctx context.Context, client *http.Client, baseURL, path s
 	req.Header.Set("content-type", "application/proto")
 	req.Header.Set("connect-protocol-version", "1")
 	req.Header.Set("accept", "*/*")
+	req.Header.Set("user-agent", "")
+	if authorization := devinAuthorizationHeader(apiKey); authorization != "" {
+		req.Header.Set("authorization", authorization)
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
@@ -371,23 +388,6 @@ func devinUnary[T any](ctx context.Context, client *http.Client, baseURL, path s
 	return decoded, nil
 }
 
-// devinFetchAuthMetadata is fetchDevinAuthMetadata: GetUserJwt returns the
-// user JWT and an optional custom API server URL.
-func devinFetchAuthMetadata(ctx context.Context, client *http.Client, apiKey, baseURL string) (userJWT, chatBaseURL string, err error) {
-	response, err := devinUnary(ctx, client, baseURL, devinAuthPath, encodeDevinMetadataRequest(apiKey), decodeDevinGetUserJwtResponse)
-	if err != nil {
-		return "", "", err
-	}
-	if response.userJWT == "" {
-		return "", "", fmt.Errorf("Devin auth error: GetUserJwt returned an empty user JWT")
-	}
-	chatBaseURL = baseURL
-	if custom := strings.TrimRight(strings.TrimSpace(response.customAPIBaseURL), "/"); custom != "" {
-		chatBaseURL = custom
-	}
-	return response.userJWT, chatBaseURL, nil
-}
-
 // devinAssignModel is assignDevinModel: resolve a router uid into a concrete
 // model uid plus the assignment JWT. A failed assignment fails the turn.
 func devinAssignModel(ctx context.Context, client *http.Client, model *Model, apiKey, cascadeID, chatBaseURL string, prompt devinChatMessagePrompt) (*devinModelAssignment, error) {
@@ -395,7 +395,7 @@ func devinAssignModel(ctx context.Context, client *http.Client, model *Model, ap
 	if routerUID == "" {
 		routerUID = model.ID
 	}
-	assignment, err := devinUnary(ctx, client, chatBaseURL, devinAssignModelPath,
+	assignment, err := devinUnary(ctx, client, chatBaseURL, devinAssignModelPath, apiKey,
 		devinAssignModelRequest(apiKey, routerUID, cascadeID, prompt), decodeDevinAssignModelResponse)
 	if err != nil {
 		return nil, err
@@ -441,8 +441,8 @@ func devinStopPatterns(value any) []string {
 	return nil
 }
 
-// Stream runs one Devin turn: GetUserJwt, optional AssignModel, then the
-// Connect-framed GetChatMessage stream.
+// Stream runs one Devin turn: optional AssignModel, then the Connect-framed
+// GetChatMessage stream.
 func (p *devinAgentProvider) Stream(ctx context.Context, transcript TranscriptContext, opts StreamOptions) (*AssistantMessageEventStream, error) {
 	if opts.RepairToolFlow {
 		transcript = transcript.withRepairedToolFlow()
@@ -508,7 +508,7 @@ func (p *devinAgentProvider) Stream(ctx context.Context, transcript TranscriptCo
 	return builder.stream, nil
 }
 
-// runTurn executes auth, optional router assignment, and the chat stream,
+// runTurn executes optional router assignment and the chat stream,
 // driving builder events. Every failure after stream creation is an error
 // event, matching streamDevin's async IIFE.
 func (p *devinAgentProvider) runTurn(ctx context.Context, client *http.Client, opts StreamOptions, model *Model, apiKey, baseURL, systemPrompt string, prompts []devinChatMessagePrompt, toolDefs [][]byte, cascadeID, chatModelUID string, modelRouter bool, builder *assistantStreamBuilder) {
@@ -520,15 +520,9 @@ func (p *devinAgentProvider) runTurn(ctx context.Context, client *http.Client, o
 		builder.fail(reason, err)
 	}
 
-	userJWT, chatBaseURL, err := devinFetchAuthMetadata(ctx, client, apiKey, baseURL)
-	if err != nil {
-		fail(err)
-		return
-	}
-
 	assignmentJWT := ""
 	if modelRouter {
-		assignment, err := devinAssignModel(ctx, client, model, apiKey, cascadeID, chatBaseURL, devinLastUserPrompt(prompts))
+		assignment, err := devinAssignModel(ctx, client, model, apiKey, cascadeID, baseURL, devinLastUserPrompt(prompts))
 		if err != nil {
 			fail(err)
 			return
@@ -557,7 +551,7 @@ func (p *devinAgentProvider) runTurn(ctx context.Context, client *http.Client, o
 	}
 
 	parallelToolCalls, _ := devinCompat[bool](model, "supportsParallelToolCalls")
-	requestBytes := devinGetChatMessageRequest(apiKey, userJWT, systemPrompt, chatModelUID, cascadeID, randomUUIDString(), prompts, toolDefs, !parallelToolCalls, assignmentJWT, config)
+	requestBytes := devinGetChatMessageRequest(apiKey, systemPrompt, chatModelUID, cascadeID, randomUUIDString(), prompts, toolDefs, !parallelToolCalls, assignmentJWT, config)
 
 	compress := len(requestBytes) >= devinMinCompressedBody
 	body := requestBytes
@@ -578,23 +572,29 @@ func (p *devinAgentProvider) runTurn(ctx context.Context, client *http.Client, o
 	}
 	frame := devinFrameConnectMessage(body, flags)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, chatBaseURL+devinChatMessagePath, bytes.NewReader(frame))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+devinChatMessagePath, bytes.NewReader(frame))
 	if err != nil {
 		fail(err)
 		return
 	}
 	req.Header.Set("content-type", "application/connect+proto")
 	req.Header.Set("connect-protocol-version", "1")
-	req.Header.Set("accept-encoding", "identity")
-	req.Header.Set("user-agent", "connect-go/1.18.1 (go1.26.3)")
-	req.Header.Set("connect-accept-encoding", "gzip")
+	req.Header.Set("accept", "*/*")
+	if trace := devinSentryTrace(); trace != "" {
+		req.Header.Set("sentry-trace", trace)
+	}
+	// The native CLI carries no User-Agent or Connect accept-encoding header;
+	// Go supplies Accept-Encoding: gzip when the header is left unset.
+	req.Header.Set("user-agent", "")
+	if authorization := devinAuthorizationHeader(apiKey); authorization != "" {
+		req.Header.Set("authorization", authorization)
+	}
 	if compress {
 		req.Header.Set("connect-content-encoding", "gzip")
 	}
 	for name, value := range p.cfg.ExtraHeaders {
 		req.Header.Set(name, value)
 	}
-	applyIdentityHeaders(req.Header, ClientIdentityTarget{Provider: p.id, BaseURL: baseURL}, opts.Identity)
 	applyProviderHeaders(req, opts.Headers)
 
 	resp, err := client.Do(req)

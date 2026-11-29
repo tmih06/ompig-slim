@@ -1579,7 +1579,9 @@ func fetchDevinUsage(ctx context.Context, params UsageFetchParams, fctx UsageFet
 		"content-type":             "application/proto",
 		"connect-protocol-version": "1",
 		"accept":                   "*/*",
-	}, encodeDevinMetadataRequest(token))
+		"user-agent":               "",
+		"authorization":            devinAuthorizationHeader(token),
+	}, encodeDevinUserStatusRequest(token))
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, context.Cause(ctx)

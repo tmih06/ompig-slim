@@ -4,6 +4,7 @@ package ai
 // credential-scoped roster fetch against an httptest fake.
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -265,8 +266,10 @@ func TestDevinNormalizeModelConfigs(t *testing.T) {
 func TestDevinFetchModelRoster(t *testing.T) {
 	var gotPath string
 	var gotBody []byte
+	var gotHeader http.Header
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotPath = r.URL.Path
+		gotHeader = r.Header.Clone()
 		gotBody, _ = io.ReadAll(r.Body)
 		w.Header().Set("Content-Type", "application/proto")
 		_, _ = w.Write(devinTestConfigsResponse(devinTestConfig("m1", "Model One", func(w *devinPbWriter) {
@@ -283,9 +286,21 @@ func TestDevinFetchModelRoster(t *testing.T) {
 	if gotPath != devinCliModelConfigsPath {
 		t.Fatalf("path %q", gotPath)
 	}
-	// Discovery metadata announces the chisel dev identity.
-	if meta := devinTestReadMetadata(devinTestReadChatRequestMetadata(t, gotBody)); meta.ideName != "chisel" {
-		t.Fatalf("discovery ideName %q", meta.ideName)
+	// Discovery metadata announces the released CLI identity and its packed
+	// capability list, both visible in the current native client's requests.
+	metadata := devinTestReadChatRequestMetadata(t, gotBody)
+	if meta := devinTestReadMetadata(metadata); meta.ideName != "devin-cli" || meta.ideType != "chisel" || meta.ideVer != devinCliVersion {
+		t.Fatalf("discovery metadata %#v", meta)
+	}
+	if packed := []byte{0xf2, 0x01, 0x05, 0x03, 0x04, 0x06, 0x07, 0x08}; !bytes.Contains(metadata, packed) {
+		t.Fatalf("discovery metadata missing packed display capabilities: %x", metadata)
+	}
+	token := devinSessionPrefix + credential.Access
+	if got, want := gotHeader.Get("authorization"), "Basic "+token+"-"+token; got != want {
+		t.Fatalf("discovery authorization %q, want %q", got, want)
+	}
+	if _, present := gotHeader["User-Agent"]; present {
+		t.Fatalf("discovery carried user-agent %v", gotHeader["User-Agent"])
 	}
 	if len(models) != 1 || models[0].ID != "m1" {
 		t.Fatalf("models %#v", models)

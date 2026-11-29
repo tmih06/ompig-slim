@@ -36,33 +36,16 @@ type devinFakeServer struct {
 	chatTrailer  string
 	assignBody   []byte
 	assignStatus int
-	authBody     []byte
-	authStatus   int
-	authURL      string // when set, GetUserJwtResponse carries customApiServerUrl
 }
 
 func newDevinFakeServer(t *testing.T) *devinFakeServer {
 	t.Helper()
-	fake := &devinFakeServer{mu: make(chan struct{}, 1), chatStatus: 200, assignStatus: 200, authStatus: 200}
+	fake := &devinFakeServer{mu: make(chan struct{}, 1), chatStatus: 200, assignStatus: 200}
 	fake.mu <- struct{}{}
 	fake.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		fake.record(r.URL.Path, r.Header, body)
 		switch r.URL.Path {
-		case devinAuthPath:
-			if fake.authStatus != 200 {
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(fake.authStatus)
-				_, _ = w.Write(fake.authBody)
-				return
-			}
-			if fake.authBody != nil {
-				w.Header().Set("Content-Type", "application/proto")
-				_, _ = w.Write(fake.authBody)
-				return
-			}
-			w.Header().Set("Content-Type", "application/proto")
-			_, _ = w.Write(devinTestGetUserJwtResponse("test-user-jwt", fake.authURL))
 		case devinAssignModelPath:
 			w.Header().Set("Content-Type", "application/proto")
 			if fake.assignStatus != 200 {
@@ -145,13 +128,6 @@ func (f *devinCapturedRequest) connectPayload(t *testing.T) []byte {
 }
 
 // --- Response encoders --------------------------------------------------------
-
-func devinTestGetUserJwtResponse(userJWT, customURL string) []byte {
-	w := &devinPbWriter{}
-	w.appendString(1, userJWT)
-	w.appendString(2, customURL)
-	return w.buffer
-}
 
 func devinTestAssignModelResponse(modelUID, jwt string) []byte {
 	assignment := &devinPbWriter{}
@@ -551,11 +527,30 @@ func TestDevinStreamTextUsageAndRequestFields(t *testing.T) {
 	if chat.header.Get("connect-content-encoding") != "" {
 		t.Fatalf("unexpected gzip for small request")
 	}
+	token := "devin-session-token$aaa.bbb.ccc"
+	if got, want := chat.header.Get("authorization"), "Basic "+token+"-"+token; got != want {
+		t.Fatalf("chat authorization %q, want %q", got, want)
+	}
+	if _, present := chat.header["User-Agent"]; present {
+		t.Fatalf("chat carried user-agent %v", chat.header["User-Agent"])
+	}
+	if got := chat.header.Get("connect-accept-encoding"); got != "" {
+		t.Fatalf("connect-accept-encoding %q", got)
+	}
+	if got := chat.header.Get("accept"); got != "*/*" {
+		t.Fatalf("accept %q", got)
+	}
+	if trace := chat.header.Get("sentry-trace"); len(trace) != 51 || !strings.HasSuffix(trace, "-0") {
+		t.Fatalf("sentry-trace %q", trace)
+	}
+	if legacyAuth := fake.requestFor("/GetUserJwt"); legacyAuth != nil {
+		t.Fatal("chat used the legacy GetUserJwt flow")
+	}
 	req := devinTestReadChatRequest(t, chat.connectPayload(t))
 	if req.metadata.apiKey != "devin-session-token$aaa.bbb.ccc" {
 		t.Fatalf("apiKey %q", req.metadata.apiKey)
 	}
-	if req.metadata.userJWT != "test-user-jwt" {
+	if req.metadata.userJWT != "" {
 		t.Fatalf("userJwt %q", req.metadata.userJWT)
 	}
 	if req.metadata.ideName != "devin-cli" || req.metadata.ideVer != devinCliVersion || req.metadata.ideType != "chisel" {
@@ -735,8 +730,8 @@ func TestDevinStreamTrailerError(t *testing.T) {
 
 func TestDevinHTTPErrorJSONDetail(t *testing.T) {
 	fake := newDevinFakeServer(t)
-	fake.authStatus = 401
-	fake.authBody = []byte(`{"code":16,"message":"invalid session token"}`)
+	fake.chatStatus = 401
+	fake.chatTrailer = `{"code":16,"message":"invalid session token"}`
 	model := devinTestModel(fake.URL, nil)
 	provider := devinTestProvider(t, fake, model, "key")
 	defer provider.Close()
@@ -752,8 +747,8 @@ func TestDevinHTTPErrorJSONDetail(t *testing.T) {
 
 func TestDevinHTTPErrorHTMLSuppressed(t *testing.T) {
 	fake := newDevinFakeServer(t)
-	fake.authStatus = 502
-	fake.authBody = []byte(`<html><body>Bad Gateway <script>alert(1)</script></body></html>`)
+	fake.chatStatus = 502
+	fake.chatTrailer = `<html><body>Bad Gateway <script>alert(1)</script></body></html>`
 	model := devinTestModel(fake.URL, nil)
 	provider := devinTestProvider(t, fake, model, "key")
 	defer provider.Close()
@@ -943,28 +938,6 @@ func TestDevinGzipRequestAboveThreshold(t *testing.T) {
 	req := devinTestReadChatRequest(t, payload)
 	if len(req.prompts) != 1 || !strings.HasPrefix(req.prompts[0].prompt, big[:100]) {
 		t.Fatalf("gzip payload did not decode: %#v", req.prompts)
-	}
-}
-
-func TestDevinCustomAPIBaseURL(t *testing.T) {
-	fake := newDevinFakeServer(t)
-	// Second server stands in for the custom API base returned by GetUserJwt.
-	chatFake := newDevinFakeServer(t)
-	chatFake.chatFrames = devinTestStreamFrames(devinTestTextMessage("m", "custom"))
-	fake.authURL = chatFake.URL
-	model := devinTestModel(fake.URL, nil)
-	provider := devinTestProvider(t, fake, model, "key")
-	defer provider.Close()
-
-	result := devinTestRunStream(t, provider, devinTestTranscript(), StreamOptions{})
-	if result.streamErr != nil {
-		t.Fatalf("stream error: %v", result.streamErr)
-	}
-	if chatFake.requestFor("/GetChatMessage") == nil {
-		t.Fatal("chat did not hit custom base URL")
-	}
-	if fake.requestFor("/GetChatMessage") != nil {
-		t.Fatal("chat hit original base URL")
 	}
 }
 
