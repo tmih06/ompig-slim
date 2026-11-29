@@ -572,8 +572,8 @@ type InteractiveMode struct {
 	// Only the owner loop touches it.
 	awaitedDialogs map[*awaitedDialog]struct{}
 
-	// Inference timing for the spinner. workStart is the wall-clock
-	// time the current LLM call began; zero when idle.
+	// workStart is the wall-clock time the current run episode began; zero
+	// when idle. Status indicators read it as their cumulative working-time clock.
 	workStart time.Time
 
 	// turnSystemPrompt is the active run's rendered system prompt, which

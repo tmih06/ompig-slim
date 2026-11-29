@@ -77,7 +77,7 @@ func (m *InteractiveMode) setStatusContainerLabel(label string) {
 		m.activeStatusIndicator.SetMessage(label)
 		return
 	}
-	m.showStatusIndicator(&tui.StatusIndicator{Kind: "retry", Loader: tui.NewLoader(m.tuiInst, tui.ThemeFg("warning"), tui.ThemeFg("muted"), label, nil)})
+	m.showStatusIndicator(&tui.StatusIndicator{Kind: "retry", StartedAt: m.workStart, Loader: tui.NewLoader(m.tuiInst, tui.ThemeFg("warning"), tui.ThemeFg("muted"), label, nil)})
 }
 
 func (m *InteractiveMode) startWorkingLoader() {
@@ -88,7 +88,11 @@ func (m *InteractiveMode) startWorkingLoader() {
 	if m.workingMessage != nil {
 		message = *m.workingMessage
 	}
-	indicator := &tui.StatusIndicator{Kind: "working", StartedAt: time.Now(), Loader: tui.NewLoader(m.tuiInst, tui.ThemeFg("accent"), tui.ThemeFg("muted"), message, nil)}
+	startedAt := m.workStart
+	if startedAt.IsZero() {
+		startedAt = time.Now()
+	}
+	indicator := &tui.StatusIndicator{Kind: "working", StartedAt: startedAt, Loader: tui.NewLoader(m.tuiInst, tui.ThemeFg("accent"), tui.ThemeFg("muted"), message, nil)}
 	m.applyWorkingIndicatorOptions(indicator)
 	m.showStatusIndicator(indicator)
 	m.tuiInst.RequestRender()
