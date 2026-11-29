@@ -121,7 +121,7 @@ func fetchDevinModelRoster(ctx context.Context, baseURL string, credential *Cred
 	endpoint := devinModelEndpoint(baseURL)
 	reqCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	roster, err := devinUnary(reqCtx, http.DefaultClient, endpoint, devinCliModelConfigsPath, devinGetCliModelConfigsRequest(apiKey), decodeDevinCliModelConfigsResponse)
+	roster, err := devinUnary(reqCtx, http.DefaultClient, endpoint, devinCliModelConfigsPath, apiKey, devinGetCliModelConfigsRequest(apiKey), decodeDevinCliModelConfigsResponse)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, context.Cause(ctx)
