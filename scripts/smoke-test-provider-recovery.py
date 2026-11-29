@@ -27,6 +27,7 @@ class Fixture(http.server.ThreadingHTTPServer):
         self.api = "openai-completions"
         self.account_mode = False
         self.accounts = []
+        self.stream_delay = 0
         self.lock = threading.Lock()
 
     def reset(self, case, delay=2):
@@ -35,6 +36,7 @@ class Fixture(http.server.ThreadingHTTPServer):
             self.accounts = []
             self.case = case
             self.delay = delay
+            self.stream_delay = 0
 
     def snapshot(self):
         with self.lock:
@@ -53,6 +55,7 @@ class Provider(http.server.BaseHTTPRequestHandler):
             case = self.server.case
             delay = self.server.delay
             account_mode = self.server.account_mode
+            stream_delay = self.server.stream_delay
             account = self.headers.get("Authorization", "").removeprefix("Bearer ")
             self.server.accounts.append(account)
             if account_mode:
@@ -60,6 +63,7 @@ class Provider(http.server.BaseHTTPRequestHandler):
         status = {"quota": 429, "server": 503,
                   "auth": 401, "forbidden": 403, "billing": 402,
                   "invalid": 400, "unknown-quota": 429, "bounded": 503}[case]
+        frames = None
         if count <= (2 if account_mode else 1) or case in ("auth", "forbidden", "billing", "invalid", "unknown-quota", "bounded"):
             code = {"quota": "usage_limit_reached",
                     "server": "server_error", "auth": "invalid_api_key",
@@ -98,17 +102,23 @@ class Provider(http.server.BaseHTTPRequestHandler):
                 chunks = [{"candidates": [{"content": {"role": "model", "parts": [{"text": "RECOVERY_OK"}]},
                                            "finishReason": "STOP", "index": 0}],
                            "usageMetadata": {"promptTokenCount": 1, "candidatesTokenCount": 1}}]
-            wire = "".join(("event: " + chunk["type"] + "\n" if self.server.api == "anthropic-messages" else "")
-                           + "data: " + json.dumps(chunk) + "\n\n" for chunk in chunks)
+            frames = [("event: " + chunk["type"] + "\n" if self.server.api == "anthropic-messages" else "")
+                      + "data: " + json.dumps(chunk) + "\n\n" for chunk in chunks]
             if self.server.api == "openai-completions":
-                wire += "data: [DONE]\n\n"
-            wire = wire.encode()
+                frames.append("data: [DONE]\n\n")
+            wire = "".join(frames).encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
         self.send_header("Content-Length", str(len(wire)))
         self.end_headers()
         try:
-            self.wfile.write(wire)
+            if stream_delay and frames is not None:
+                for frame in frames:
+                    time.sleep(stream_delay)
+                    self.wfile.write(frame.encode())
+                    self.wfile.flush()
+            else:
+                self.wfile.write(wire)
         except (BrokenPipeError, ConnectionResetError):
             pass
 
@@ -205,6 +215,7 @@ def account_pool(binary, root, env, server):
 
 def interactive(binary, root, env, server):
     server.reset("quota", 4)
+    server.stream_delay = 1
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
     process = subprocess.Popen([str(binary), "-ne", "--model", "recovery-fixture/fixture"],
@@ -225,6 +236,10 @@ def interactive(binary, root, env, server):
     def visible():
         return re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", captured.decode(errors="replace"))
 
+    def status_clocks(text, status):
+        pattern = re.compile(r"── [^\r\n]*" + re.escape(status) + r"[^\r\n]*?\b(\d+):(\d\d)\b")
+        return [int(match.group(1)) * 60 + int(match.group(2)) for match in pattern.finditer(text)]
+
     def until(predicate, seconds, message):
         deadline = time.monotonic() + seconds
         while not predicate() and time.monotonic() < deadline:
@@ -239,12 +254,19 @@ def interactive(binary, root, env, server):
         waiting = visible()
         assert re.search(r"── [^\r\n]*[Ww]aiting", waiting), "missing prompt-border waiting status\n" + waiting[-5000:]
         assert "quota" in waiting.lower() or "usage" in waiting.lower(), "missing wait reason"
+        waiting_clocks = status_clocks(waiting, "Waiting")
+        assert waiting_clocks, "waiting status has no working-time clock\n" + waiting[-5000:]
         assert len(server.snapshot()) == 1, "provider was polled before reset"
         until(lambda: len(server.snapshot()) == 2, 10, "quota did not resume")
+        pump(1.2)
+        streaming = visible()
+        working_clocks = status_clocks(streaming, "Working")
+        assert working_clocks and max(working_clocks) >= 5, (
+            "working status clock reset during the quota wait: " + repr(working_clocks) + "\n" + streaming[-5000:])
         until(lambda: "RECOVERY_OK" in visible(), 5, "resumed answer not displayed")
         calls = server.snapshot()
         assert calls[1][0] - calls[0][0] >= 4, "TUI retried before reset"
-        print("PASS: TUI displayed quota wait and resumed after reset")
+        print("PASS: TUI displayed the cumulative quota wait and resumed after reset")
         pump(1)
         server.reset("quota", 30)
         captured.clear()

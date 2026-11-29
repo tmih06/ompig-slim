@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -40,14 +41,34 @@ func TestPromptQuotaBorderPreservesStatusAndWidth(t *testing.T) {
 }
 
 func TestWorkingStatusBorderShowsElapsedTime(t *testing.T) {
-	indicator := &StatusIndicator{
+	started := time.Now().Add(-65 * time.Second)
+	working := &StatusIndicator{
 		Kind:      "working",
-		StartedAt: time.Now().Add(-65 * time.Second),
+		StartedAt: started,
 		Loader:    NewLoader(nil, nil, nil, "Working", nil),
 	}
-	border := widthx.StripAnsi(indicator.RenderInBorder(80))
+	border := widthx.StripAnsi(working.RenderInBorder(80))
 	if !strings.Contains(border, "Working 01:05") {
 		t.Fatalf("working status lacks elapsed time: %q", border)
+	}
+
+	retry := &StatusIndicator{
+		Kind:      "retry",
+		StartedAt: started,
+		Loader:    NewLoader(nil, nil, nil, "Waiting", nil),
+	}
+	border = widthx.StripAnsi(retry.RenderInBorder(80))
+	if !strings.Contains(border, "Waiting 01:05") {
+		t.Fatalf("retry status lacks elapsed time: %q", border)
+	}
+
+	unstarted := &StatusIndicator{
+		Kind:   "working",
+		Loader: NewLoader(nil, nil, nil, "Working", nil),
+	}
+	border = widthx.StripAnsi(unstarted.RenderInBorder(80))
+	if clock := regexp.MustCompile(`\b\d+:\d\d\b`).FindString(border); clock != "" {
+		t.Fatalf("unstarted working status shows elapsed time %q: %q", clock, border)
 	}
 }
 
