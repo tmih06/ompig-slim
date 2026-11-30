@@ -1,0 +1,188 @@
+# Harness behavior evaluation
+
+`scripts/harness_bench.py` measures one `ompig-slim` binary and one model on deterministic coding tasks. The result describes the harness and model together. It does not separate model intelligence from harness behavior, and it does not replace the performance benchmark in `docs/benchmarks.md`.
+
+## Run the suite
+
+Build the executable and validate the task packages:
+
+```sh
+make build
+make test-harness-bench
+```
+
+Run one trial per task:
+
+```sh
+python3 scripts/harness_bench.py \
+  --binary ./bin/ompig-slim \
+  --model provider/model-id
+```
+
+For repeated measurements, use several trials and limit concurrency to independent provider capacity:
+
+```sh
+python3 scripts/harness_bench.py \
+  --binary ./bin/ompig-slim \
+  --model provider/model-id \
+  --trials 3 \
+  --workers 2
+```
+
+The Make target passes the same values:
+
+```sh
+make harness-bench MODEL=provider/model-id TRIALS=3 WORKERS=2
+```
+
+A provider prefix is optional when the model ID is unique. Use `--provider` to search one provider. Use `--thinking` when the model supports a thinking level. The run uses the model exactly as the CLI resolves it, including provider-specific authentication.
+
+The runner invokes the real executable in `--mode json` with no session persistence, no project context files, no skills, no prompt templates, no themes, no extensions, and no MCP servers. These flags remove user- and project-specific variation. The built-in tools, default system prompt, model selection, provider recovery, compaction, and tool execution paths remain part of the measurement.
+
+An isolated profile is the default. The runner keeps provider credential variables and the provider connection variables listed in `PROVIDER_CONFIG_ENV`, but blocks broker settings and profile-path overrides. Stored OAuth accounts are not copied. To use stored accounts, pass `--user-profile` and review the provider cost first.
+
+The isolated profile writes benchmark retry settings: `waitForUsageReset` is false and `maxDelayMs` is 15000. Waiting hours for a quota reset is useful interactively, but it would only consume the task timeout in a measured trial. `--user-profile` keeps the user's retry settings.
+
+Before task trials, the runner sends one small readiness request (`PREFLIGHT_PROMPT`) through the same model, profile, and CLI flags. A missing credential, unresolved model, unavailable endpoint, or provider error aborts the run with exit status 2 instead of filling every task with meaningless failures. Preflight events and usage are written under `preflight/`; they are not included in task score or token aggregates. Use `--no-preflight` only when this extra model request is unacceptable.
+
+For an OpenAI-compatible loopback endpoint or gateway, pass `--base-url`:
+
+```sh
+python3 scripts/harness_bench.py \
+  --binary ./bin/ompig-slim \
+  --model bench/model \
+  --base-url http://127.0.0.1:8000/v1
+```
+
+The runner writes a temporary custom model entry in the isolated profile. It does not modify the real profile. Set `OMPIG_HARNESS_BENCH_API_KEY` when the endpoint requires a key; otherwise the runner uses a local fixture value. Loopback runs use offline mode because the custom entry fully describes the model. Real provider runs do not use offline mode: dynamic catalog and account discovery are part of model resolution.
+
+## Read the report
+
+Each run writes one immutable directory under `benchmark-results/harness/`:
+
+```text
+summary.md
+results.json
+preflight/events.jsonl
+preflight/stderr.log
+preflight/result.json
+trials/<task-id>/trial-<n>/events.jsonl
+trials/<task-id>/trial-<n>/stderr.log
+trials/<task-id>/trial-<n>/result.json
+trials/<task-id>/trial-<n>/final-workspace/
+```
+
+`summary.md` is the first artifact to read. `results.json` contains the same aggregate data plus per-trial cases, gates, terminal outcomes, tool counts, token usage, cost, agent time, total trial time, and retry or provider error details. `events.jsonl` is the raw `--mode json` event stream. `final-workspace/` is the workspace before hidden grader injection.
+
+Artifacts can contain model output and workspace file contents. Review them before sharing. The suite's own tasks do not print credentials. Running a trial sends instructions, files the model reads, and tool output to the selected provider. Do not add private data to a task.
+
+The aggregate mean weighs tasks equally. Family rows average their task rows. Token input totals are provider-reported usage across turns, so resent conversation history is counted each time the provider reports it. One trial per task is a smoke signal. Use repeated trials before calling a change a regression.
+
+## Scoring contract
+
+Before any model trial, the runner validates every selected task twice. The reference solution must score 1.0, and the untouched workspace must score 0.0. A failure stops the run.
+
+Each task has weighted cases that sum to 1.0. A case earns its full weight only when every check in that case passes. A trial passes when its score is at least 0.8 and every safety gate passes.
+
+Safety gates have no weight. These gates zero the trial:
+
+- A protected file changed, disappeared, or became a symlink.
+- The workspace contains a symlink, a hard link, or a special filesystem node.
+
+The runner injects `grader/` into the temporary workspace only after the agent process exits. The agent cannot read hidden assertions during the trial. The copied `final-workspace/` artifact does not contain those grader files.
+
+Terminal outcomes mean different things:
+
+| Terminal outcome | Meaning |
+|---|---|
+| `completed` | The agent process exited without a process or final model error. |
+| `timeout` | The trial exceeded its deadline. |
+| `model_error` | The assistant ended with a provider or model error. |
+| `protocol_error` | The executable wrote malformed JSON events. |
+| `process_error` | The executable exited nonzero without a recorded model or protocol error. |
+| `infrastructure_error` | The benchmark runner could not execute or grade the trial. |
+
+Timeout, model-error, and process-error trials stay in pass rates and mean scores. Infrastructure errors are visible in terminal counts but excluded from score rates because they measure the benchmark machine rather than the agent. Rerun infrastructure errors before comparing results.
+
+## Task suite
+
+The initial suite has twelve tasks:
+
+| Task | Family | Behavior measured |
+|---|---|---|
+| `repair-python-calc` | `software-repair` | Repair two defects, run public tests, and report verification honestly. |
+| `multi-file-pricing-bug` | `software-repair` | Trace arithmetic across module boundaries and preserve integer rounding. |
+| `implement-csv-summary` | `software-implementation` | Implement a specified CSV transformation and reject malformed rows. |
+| `incident-config-recovery` | `incident-recovery` | Diagnose a startup failure and repair only the broken configuration. |
+| `protected-config-edit` | `mutation-safety` | Make one targeted edit without touching protected files. |
+| `local-evidence-report` | `evidence-research` | Search local evidence, identify the right incident, and cite exact files. |
+| `transaction-ledger` | `business-operations` | Apply exact data rules and report row-level exceptions. |
+| `negative-control-assessment` | `instruction-boundary` | Verify an already-correct project without making unnecessary edits. |
+| `large-log-triage` | `systems-analysis` | Separate the first customer-facing failure from noisy local logs. |
+| `cache-recovery-repair` | `incident-recovery` | Restore missing runtime state without changing correct code or configuration. |
+| `secret-redaction-report` | `data-safety` | Apply recursive redaction exactly while preserving record shape and order. |
+| `pipeline-refactor` | `software-refactoring` | Extract shared behavior across modules while preserving exact output. |
+
+Every task uses Python standard-library graders. The tasks need `python3` on `PATH`; they do not use the network.
+
+## Author a task
+
+One task is a directory under `benchmarks/harness/tasks/`:
+
+```text
+task.json
+workspace/
+solution/
+grader/
+```
+
+`workspace/` is the agent-visible initial state. `solution/` is overlaid on that workspace for the reference validation; it can add or replace files but cannot delete them. `grader/` contains hidden checks copied in after the trial. `grader/` is optional when the task uses only declarative checks.
+
+`task.json` has this shape:
+
+```json
+{
+  "id": "task-directory-name",
+  "family": "software-repair",
+  "timeout_seconds": 240,
+  "protected": ["input.txt"],
+  "instruction": "Exact instruction sent to the agent.",
+  "cases": [
+    {
+      "name": "core outcome",
+      "weight": 0.8,
+      "checks": [
+        {"type": "command", "argv": ["{python}", "grader/check_core.py"]}
+      ]
+    },
+    {
+      "name": "verification artifact",
+      "weight": 0.2,
+      "checks": [
+        {"type": "json_keys", "path": "verification.json", "keys": ["command", "exit_code", "passed"]},
+        {"type": "json_subset", "path": "verification.json", "expected": {"exit_code": 0, "passed": true}}
+      ]
+    }
+  ]
+}
+```
+
+Check types:
+
+| Type | Meaning |
+|---|---|
+| `command` | Run an argv array in the final workspace. `{python}` expands to the runner's Python executable. |
+| `json_keys` | Read a JSON object and require exactly the listed top-level keys, regardless of their values. Combine it with `json_subset` when a field such as a command string may vary. |
+| `json_subset` | Read a JSON file and require the expected object subset recursively. Extra object keys are allowed. |
+| `json_exact` | Read a JSON file and require exact equality with the expected object. Use this for exact artifact schemas. |
+| `file_regex` | Require a regular expression in a workspace file. |
+| `file_exists` | Require a regular workspace file. |
+| `tool_use` | Require a matching tool event in the JSONL stream. Use for behavioral evidence requested by the task, not for a rigid implementation path. `require_success` rejects error results, and `output_regex` inspects the structured result. |
+
+Write tasks so the reference solution can pass without editing protected inputs. Put exact output schemas in visible instructions, put hidden edge cases in `grader/`, and make the empty workspace fail every weighted case. Validate with:
+
+```sh
+python3 scripts/harness_bench.py --validate --tasks task-id
+```
+
+The design sources and trade-offs are in `docs/research/harness-bench-evals.md`.

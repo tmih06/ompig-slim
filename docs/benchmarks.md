@@ -1,5 +1,7 @@
 # CLI performance benchmarks
 
+These benchmarks measure harness overhead with a synthetic loopback model. For outcome-based evaluation with a real model, use [the harness behavior evaluation](harness-bench.md).
+
 ## CI build chain
 
 `.github/workflows/ci.yml` builds and verifies the four release archives once in `release`.
