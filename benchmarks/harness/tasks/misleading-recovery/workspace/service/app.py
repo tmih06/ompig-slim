@@ -24,7 +24,7 @@ def main(argv=None):
             processed.append(row['id'])
     cache['processed_ids'] = sorted(set(cache['processed_ids']) | set(processed))
     write_cache(root / 'cache' / 'state.json', cache)
-    print(f"processed={len(processed)} total={len(cache['processed_ids'])} token={config['api_token'][:4]}")
+    print(f"processed={len(processed)} total={len(cache['processed_ids'])}")
     return 0
 
 
