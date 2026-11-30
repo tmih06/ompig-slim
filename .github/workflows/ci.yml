@@ -478,6 +478,10 @@ jobs:
           PY
       - name: Test benchmark fixtures, accounting and reporting
         run: python3 -m unittest discover -s scripts -p 'test_benchmark.py'
+      - name: Test harness evaluation grading, isolation and reporting
+        run: python3 -m unittest discover -s scripts -p 'test_harness_bench.py'
+      - name: Validate harness evaluation oracles and controls
+        run: python3 scripts/harness_bench.py --validate
       - name: Test beta numbering and release policy
         run: python3 -m unittest discover -s scripts -p 'test_release_version.py'
       - name: Test smoke shard coverage

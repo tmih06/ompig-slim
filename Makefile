@@ -4,7 +4,7 @@ GOEXE := $(shell $(GO) env GOEXE)
 PREFIX ?= $(HOME)/.local
 BINDIR ?= $(PREFIX)/bin
 
-.PHONY: deps hooks build build-broker build-broker-image build-workspace-image run install check test race vet gate gate-quick smoke smoke-built release release-publish benchmark test-install test-self-update test-broker-container test-broker-cluster test-broker-codex-usage test-extensions
+.PHONY: deps hooks build build-broker build-broker-image build-workspace-image run install check test race vet gate gate-quick smoke smoke-built release release-publish benchmark harness-bench test-harness-bench test-install test-self-update test-broker-container test-broker-cluster test-broker-codex-usage test-extensions
 
 build:
 	$(GO) build -mod=vendor -trimpath -ldflags="-s -w" -o bin/ompig-slim$(GOEXE) ./cmd/ompig-slim
@@ -119,6 +119,7 @@ else
 	python3 scripts/smoke-test-subagent-ui.py ./bin/ompig-slim
 	python3 scripts/smoke-test-subagent-results.py ./bin/ompig-slim
 	python3 scripts/smoke-test-web-tools-binary.py ./bin/ompig-slim
+	python3 scripts/smoke-test-harness-bench.py ./bin/ompig-slim
 	python3 scripts/smoke-test-agent-state.py ./bin/ompig-slim
 	python3 scripts/smoke-test-goal-interruption.py ./bin/ompig-slim
 	python3 scripts/smoke-test-goal-interruption.py ./bin/ompig-slim --quota
@@ -181,3 +182,13 @@ test-broker-codex-usage: build build-broker
 # Install the pinned baselines first; benchmark never rebuilds the measured CLI.
 benchmark:
 	python3 scripts/benchmark.py --slim ./bin/ompig-slim $(ARGS)
+
+# Run the outcome-based harness suite. Pass MODEL and optionally PROVIDER,
+# TRIALS, WORKERS, or extra harness_bench.py flags in ARGS.
+harness-bench:
+	@test -n "$(MODEL)" || { echo "MODEL is required, for example: make harness-bench MODEL=provider/model-id" >&2; exit 2; }
+	python3 scripts/harness_bench.py --binary ./bin/ompig-slim --model "$(MODEL)" $(if $(PROVIDER),--provider "$(PROVIDER)") $(if $(TRIALS),--trials "$(TRIALS)") $(if $(WORKERS),--workers "$(WORKERS)") $(ARGS)
+
+test-harness-bench:
+	python3 scripts/test_harness_bench.py
+	python3 scripts/harness_bench.py --validate

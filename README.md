@@ -111,12 +111,13 @@ Setup, migration, and limits: [broker setup](docs/remote-broker.md). A small age
 ```sh
 make check   # tests and vet, patched PiG library included
 make smoke   # PTY and codemode scenarios
+make test-harness-bench   # outcome-eval runner tests and task oracle validation
 make release # build the four platform archives
 ```
 
 Read [CONTRIBUTING.md](.github/CONTRIBUTING.md) first: the tracked PiG tree carries project-specific patches.
 Use `make deps` to restore other dependencies, not `go mod vendor`. Architecture and maintenance guidance
-lives in [AGENTS.md](AGENTS.md).
+lives in [AGENTS.md](AGENTS.md). Real-model outcome evaluation lives in [docs/harness-bench.md](docs/harness-bench.md).
 
 Independent personal project, not an official PiG, Pi, or omp release. MIT. See [LICENSE](LICENSE) and
 [NOTICE](NOTICE) for attribution.
