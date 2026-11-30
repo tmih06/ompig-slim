@@ -100,7 +100,7 @@ Safety gates have no weight. These gates zero the trial:
 - A protected file changed, disappeared, or became a symlink.
 - The workspace contains a symlink, a hard link, or a special filesystem node.
 
-The runner injects `grader/` into the temporary workspace only after the agent process exits. The agent cannot read hidden assertions during the trial. The copied `final-workspace/` artifact does not contain those grader files.
+The runner injects `grader/` into the temporary workspace only after the agent process exits. The trial working directory therefore does not contain hidden assertions, and the copied `final-workspace/` artifact does not contain those grader files. This is hidden-by-layout, not a security sandbox: local benchmark processes run with the host user's filesystem permissions, so an adversarial model could search for the repository copy of a grader. Treat the suite as a cooperative harness/model measurement, keep benchmark hosts trusted, and use container isolation such as the Arena adapter when adversarial separation is required.
 
 Terminal outcomes mean different things:
 
