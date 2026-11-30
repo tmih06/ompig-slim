@@ -274,16 +274,16 @@ def interactive(binary, root, env, server):
         until(lambda: len(server.snapshot()) == 1, 10, "no cancellation fixture request")
         until(lambda: "waiting" in visible().lower(), 5, "no cancellable wait status")
         os.write(master, b"\x1b")
-        pump(0.5)
+        pump(0.1)
         os.write(master, b"\x1b")
         pump(1)
         server.reset("server")
         captured.clear()
         os.write(master, b"A new task after cancellation.\r")
-        until(lambda: len(server.snapshot()) >= 1, 5, "Escape did not release the waiting session")
+        until(lambda: len(server.snapshot()) >= 1, 5, "double Escape did not release the waiting session")
         pump(0.5)
         assert process.poll() is None, "TUI exited during cancellation"
-        print("PASS: Escape cancelled the quota wait and accepted a new task")
+        print("PASS: double Escape cancelled the quota wait and accepted a new task")
     finally:
         if process.poll() is None:
             process.terminate()

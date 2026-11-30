@@ -95,6 +95,7 @@ func (m *InteractiveMode) startWorkingLoader() {
 	indicator := &tui.StatusIndicator{Kind: "working", StartedAt: startedAt, Loader: tui.NewLoader(m.tuiInst, tui.ThemeFg("accent"), tui.ThemeFg("muted"), message, nil)}
 	m.applyWorkingIndicatorOptions(indicator)
 	m.showStatusIndicator(indicator)
+	m.refreshInterruptGuide(time.Now())
 	m.tuiInst.RequestRender()
 }
 
@@ -266,6 +267,7 @@ func (m *InteractiveMode) tickStatusIndicators(now time.Time) {
 	if m.isIdle && m.activeStatusIndicator == nil {
 		return
 	}
+	m.refreshInterruptGuide(now)
 	if m.statusLine != nil {
 		m.statusLine.Invalidate()
 	}

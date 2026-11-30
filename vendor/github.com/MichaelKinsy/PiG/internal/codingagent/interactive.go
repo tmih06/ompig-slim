@@ -402,10 +402,13 @@ type InteractiveMode struct {
 	// the last idle Esc so a second within 500ms fires the action.
 	lastEscapeTime time.Time
 
-	// Tracks the wall-clock time of the last Ctrl+C so a second within
-	// 500ms exits, mirroring upstream handleCtrlC (interactive-mode.ts:3262):
-	// first Ctrl+C clears the editor, a second within 500ms shuts down.
+	// Tracks the wall-clock time of the last idle Ctrl+C so a second within
+	// 500ms exits, mirroring upstream handleCtrlC (interactive-mode.ts:3262).
 	lastSigintTime time.Time
+
+	// interruptGesture is the working-state double-press interrupt chord. It is
+	// separate from the idle shortcuts above so state cannot cross idle/working boundaries.
+	interruptGesture interruptGesture
 
 	modelSelectionGeneration uint64 // owner-loop generation for pending post-login selection
 

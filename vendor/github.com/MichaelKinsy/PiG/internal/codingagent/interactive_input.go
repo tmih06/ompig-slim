@@ -904,6 +904,53 @@ func (m *InteractiveMode) setupKeyHandlers(editor *CustomEditor) {
 	}
 }
 
+func (m *InteractiveMode) interruptGestureKeyText(key interruptGestureKey) string {
+	action := "app.interrupt"
+	fallback := "escape"
+	if key == interruptGestureCtrlC {
+		action = "app.clear"
+		fallback = "ctrl+c"
+	}
+	if m.keybindings != nil {
+		if text := m.keybindings.KeyText(action); text != "" {
+			return text
+		}
+	}
+	return fallback
+}
+
+func (m *InteractiveMode) refreshInterruptGuide(now time.Time) {
+	indicator := m.activeStatusIndicator
+	if indicator == nil {
+		return
+	}
+	hint := ""
+	if key, ok := m.interruptGesture.active(m.runGen, now); ok {
+		hint = "Press " + m.interruptGestureKeyText(key) + " again to interrupt"
+	}
+	if indicator.Hint != hint {
+		indicator.Hint = hint
+		m.reconfigureRemoteEditor()
+	}
+}
+
+// abortActiveRun preserves the existing interrupt effects after the deliberate
+// gesture confirms. During an automatic-retry countdown upstream swaps in an
+// Escape handler that only cancels the retry delay, so the run itself settles
+// with the failed attempt. Otherwise upstream restoreQueuedMessagesToEditor
+// returns queued steering and follow-up text before aborting, so it cannot leak
+// into the next unrelated prompt, and freezing running tools immediately keeps
+// a hung tool's live elapsed footer from forcing full repaints after abort.
+func (m *InteractiveMode) abortActiveRun() {
+	if m.retryCountdownStop != nil && m.opts.SessionHandle != nil {
+		m.opts.SessionHandle.AbortRetry()
+		return
+	}
+	m.restoreQueuedMessagesToEditor(true)
+	m.finalizeRunningTools()
+	m.tuiInst.Render()
+}
+
 // handleEditorAction runs what Pi's editor handlers do for one classified
 // key: the app actions bound on the default editor (onEscape, onCtrlD,
 // onAction, onPasteImage), submit, and editing. data is the key, delivered to
@@ -913,6 +960,10 @@ func (m *InteractiveMode) handleEditorAction(ctx context.Context, action keyActi
 	// and newlines are editor content: Ctrl+D must fall through to the editor's
 	// delete-char-forward binding rather than exit.
 	editorEmpty := m.editor.Text() == ""
+	if action != actionInterrupt && action != actionClearEditor {
+		m.interruptGesture.reset()
+		m.refreshInterruptGuide(time.Now())
+	}
 	// pig divergence (D228): Terminal.app sends Option+Up as plain Up, so with an empty editor and a queued message plain Up is the dequeue key there.
 	if action == actionInsert && tui.MatchesKeyID(data, "up") && m.appleTerminalUpDequeues() {
 		action = actionDequeue
@@ -925,6 +976,7 @@ func (m *InteractiveMode) handleEditorAction(ctx context.Context, action keyActi
 	if m.editor.AutocompleteOpen() {
 		switch action {
 		case actionInterrupt:
+			m.interruptGesture.reset()
 			m.editor.AutocompleteCancel()
 			m.tuiInst.Render()
 			return nil
@@ -958,11 +1010,13 @@ func (m *InteractiveMode) handleEditorAction(ctx context.Context, action keyActi
 	// onEscape only while no autocomplete is showing (custom-editor.ts:106-113),
 	// so Escape over an open autocomplete closes it and compaction continues.
 	if action == actionInterrupt && m.isCompacting && m.branchSummaryCancel == nil && m.opts.SessionHandle != nil {
+		m.interruptGesture.reset()
 		m.opts.SessionHandle.AbortCompaction()
 		return nil
 	}
 
 	if action == actionInterrupt && m.branchSummaryCancel != nil {
+		m.interruptGesture.reset()
 		m.branchSummaryCancel()
 		m.opts.SessionHandle.AbortBranchSummary()
 		return nil
@@ -971,49 +1025,59 @@ func (m *InteractiveMode) handleEditorAction(ctx context.Context, action keyActi
 	// Upstream onEscape aborts the running `!` command (session.abortBash) when no agent run streams, and asks nothing
 	// else to abort. A deferred command can outlive the run that was streaming when it started.
 	if action == actionInterrupt && m.bashCancel != nil && m.retryCountdownStop == nil && !m.runStreaming() {
+		m.interruptGesture.reset()
 		m.bashCancel()
 		return nil
 	}
 
-	switch resolveOutcome(action, m.isIdle, editorEmpty) {
+	outcome := resolveOutcome(action, m.isIdle, editorEmpty)
+	// The deliberate Ctrl+C chord belongs to an active agent turn. isIdle is
+	// broader because a user bash command also makes it false, and Ctrl+C in
+	// that state keeps the idle clear-or-exit behavior.
+	if outcome == outcomeWorkingClearOrInterrupt && !m.runStreaming() {
+		outcome = outcomeClearEditor
+	}
+	switch outcome {
 	case outcomeExit:
 		m.requestShutdown()
 		return nil
 
-	case outcomeAbort:
-		// Esc while working. During an automatic-retry countdown upstream
-		// swaps in an Escape handler that only cancels the retry delay, so
-		// the run itself settles with the failed attempt.
-		if m.retryCountdownStop != nil && m.opts.SessionHandle != nil {
-			m.opts.SessionHandle.AbortRetry()
+	case outcomeWorkingInterrupt:
+		// ompig-slim product divergence: interrupting active work is a deliberate
+		// double press. The first press only arms the run-scoped gesture and shows
+		// the guide in the constant-height status border.
+		now := time.Now()
+		if m.interruptGesture.confirm(interruptGestureEscape, m.runGen, now) {
+			m.abortActiveRun()
 			return nil
 		}
-		// Otherwise upstream's onEscape calls
-		// restoreQueuedMessagesToEditor({ abort: true }): queued steering
-		// and follow-up messages go back to the editor before the abort, so
-		// they cannot leak into the next, unrelated prompt.
-		m.restoreQueuedMessagesToEditor(true)
-		// Freeze any tool still mid-execution right now, at abort time,
-		// instead of waiting for agent_end. A hung tool (e.g. an ssh that
-		// ignores the cancelled context) does not return promptly, so its
-		// component would stay ToolStateRunning and keep recomputing the
-		// live "Elapsed X.Xs" footer on every keystroke and agent chunk -
-		// and once it has scrolled above the viewport that forces a full
-		// clearing repaint each time (the flicker users saw after pressing
-		// Esc). Mirrors upstream, where an aborted tool result is isError
-		// so bash.ts renderResult freezes endedAt and clears its interval.
-		m.finalizeRunningTools()
-		// Upstream does not render a separate abort banner: the
-		// assistant message block's SetTerminalError("aborted", ...)
-		// handles the visual feedback ("Operation aborted" in error
-		// color). Removed the Pig-specific "⚠  aborted by user" text
-		// block to match upstream.
+		m.interruptGesture.arm(interruptGestureEscape, m.runGen, now)
+		m.refreshInterruptGuide(now)
+		m.tuiInst.Render()
+
+	case outcomeWorkingClearOrInterrupt:
+		// ompig-slim product divergence: while working, Ctrl+C never exits. A
+		// non-empty draft is cleared first; that same press arms interruption, so
+		// a quick second press confirms it. New draft text makes clearing win again.
+		now := time.Now()
+		if !editorEmpty {
+			m.interruptGesture.arm(interruptGestureCtrlC, m.runGen, now)
+			m.refreshInterruptGuide(now)
+			m.ClearEditor()
+			return nil
+		}
+		if m.interruptGesture.confirm(interruptGestureCtrlC, m.runGen, now) {
+			m.abortActiveRun()
+			return nil
+		}
+		m.interruptGesture.arm(interruptGestureCtrlC, m.runGen, now)
+		m.refreshInterruptGuide(now)
 		m.tuiInst.Render()
 
 	case outcomeClearEditor:
-		// Mirror upstream handleCtrlC (interactive-mode.ts:3262): a second
-		// Ctrl+C within 500ms exits; otherwise clear the editor and arm the
-		// exit timer. Ctrl+C never aborts a running turn: abort is Esc.
+		// Mirror upstream handleCtrlC (interactive-mode.ts:3262): while idle, a
+		// second Ctrl+C within 500ms exits; otherwise clear the editor and arm the
+		// exit timer.
 		now := time.Now()
 		if ctrlCExits(m.lastSigintTime, now) {
 			m.lastSigintTime = time.Time{}

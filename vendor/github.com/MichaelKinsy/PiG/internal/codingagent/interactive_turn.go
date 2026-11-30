@@ -319,6 +319,7 @@ func (m *InteractiveMode) runTurn(ctx context.Context, prompt string, start func
 func (m *InteractiveMode) startTurn(ctx context.Context, prompt string, images []ai.ImageContent, userPrompt bool, custom *extension.CustomMessage, start func(context.Context) ([]agent.AgentMessage, error)) {
 	m.isIdle = false
 	m.hideIdleCompactionCountdown()
+	m.interruptGesture.reset()
 	// runGen identifies this run to its own UI cleanup, which runs later on
 	// the owner loop: a cleanup that finds a newer run leaves that run's
 	// busy state alone.
