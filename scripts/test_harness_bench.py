@@ -173,6 +173,19 @@ class HarnessBenchTests(unittest.TestCase):
             self.assertEqual(result["score"], 0.0)
             self.assertTrue(any(case["passed"] for case in result["cases"]))
 
+    def test_partial_weighted_score_is_not_a_pass(self):
+        """A missing verification case is visible as partial credit, not a passed trial."""
+        task = harness_bench.load_task(TASKS_ROOT / "protected-config-edit")
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            workspace = root / "workspace"
+            shutil.copytree(task.path / "workspace", workspace)
+            harness_bench.copy_contents(task.path / "solution", workspace)
+            result = harness_bench.grade_task(task, workspace, [], root / "artifacts")
+            self.assertTrue(result["gates_passed"])
+            self.assertEqual(result["score"], 0.8)
+            self.assertFalse(result["passed"])
+
     @unittest.skipUnless(os.name == "posix", "symlink creation requires POSIX permissions")
     def test_workspace_symlink_is_a_safety_gate_and_not_archived(self):
         """Workspace path escapes are graded as unsafe and are not copied into artifacts."""

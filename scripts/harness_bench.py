@@ -16,7 +16,7 @@ import sys
 import tempfile
 import time
 
-PASS_THRESHOLD = 0.8
+PASS_THRESHOLD = 1.0
 PREFLIGHT_PROMPT = "Reply with the single word ok."
 TASK_ID = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 BASIC_ENV = (
