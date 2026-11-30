@@ -196,6 +196,13 @@ def main():
                 raise RuntimeError(f"unexpected terminal outcomes: {sorted(terminals)}")
             if report["aggregate"]["overall"]["mean_score"] != 1.0:
                 raise RuntimeError("deterministic model did not score 1.0; see " + str(report_path))
+            if report["aggregate"]["overall"]["median_task_score"] != 1.0:
+                raise RuntimeError("deterministic model did not have median score 1.0; see " + str(report_path))
+            required_medians = {"median_input_tokens", "median_output_tokens", "median_total_tokens",
+                                "median_cost_usd", "median_agent_seconds", "median_wall_seconds"}
+            missing = {row["task_id"]: sorted(required_medians - set(row)) for row in report["aggregate"]["tasks"] if required_medians - set(row)}
+            if missing:
+                raise RuntimeError(f"missing median task metrics: {missing}")
             if set(ModelServer.completed) != expected or ModelServer.failures:
                 raise RuntimeError(f"model fixture incomplete: completed={sorted(ModelServer.completed)} failures={ModelServer.failures}")
             print(f"harness bench smoke: {len(expected)} tasks completed through the real binary")

@@ -177,26 +177,48 @@ class HarnessBenchTests(unittest.TestCase):
             self.assertEqual(skipped, ["escape"])
             self.assertFalse((root / "copy" / "escape").exists())
 
-    def test_aggregate_excludes_infrastructure_errors_from_score_rates(self):
-        """A harness failure is visible in terminals but is not scored as model failure."""
-        base = {"input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0,
-                "wall_seconds": 1.0, "score": 1.0, "passed": True,
-                "tool_errors": 0, "compactions": 0, "auto_retries": 0}
+    def test_aggregate_excludes_infrastructure_errors_and_reports_medians(self):
+        """Harness failures are visible without distorting repeated-trial medians."""
+        def completed(score, passed, input_tokens, output_tokens, cost, wall, agent, cache_read, cache_write):
+            total_tokens = input_tokens + output_tokens
+            return {"task_id": "task", "family": "family", "terminal": "completed",
+                    "input_tokens": input_tokens, "output_tokens": output_tokens,
+                    "total_tokens": total_tokens, "cache_read_tokens": cache_read,
+                    "cache_write_tokens": cache_write, "cost_usd": cost,
+                    "wall_seconds": wall, "agent_seconds": agent, "score": score, "passed": passed,
+                    "tool_errors": 0, "compactions": 0, "auto_retries": 0}
         results = [
-            {"task_id": "task", "family": "family", "terminal": "completed", **base},
+            completed(1.0, True, 10, 2, 0.02, 10.0, 9.0, 1, 2),
+            completed(0.5, False, 20, 4, 0.04, 20.0, 18.0, 3, 4),
+            completed(1.0, True, 30, 6, 0.06, 30.0, 27.0, 5, 6),
             {"task_id": "task", "family": "family", "terminal": "infrastructure_error",
-             "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0,
-             "wall_seconds": 0.0, "score": 0.0, "passed": False,
+             "input_tokens": 0, "output_tokens": 0, "total_tokens": 0,
+             "cache_read_tokens": 0, "cache_write_tokens": 0, "cost_usd": 0.0,
+             "wall_seconds": 0.0, "agent_seconds": 0.0, "score": 0.0, "passed": False,
              "tool_errors": 0, "compactions": 0, "auto_retries": 0},
         ]
         aggregate = harness_bench.aggregate(results)
         row = aggregate["tasks"][0]
-        self.assertEqual(row["trials"], 2)
-        self.assertEqual(row["scored_trials"], 1)
-        self.assertEqual(row["mean_score"], 1.0)
-        self.assertEqual(row["pass_rate"], 1.0)
+        self.assertEqual(row["trials"], 4)
+        self.assertEqual(row["scored_trials"], 3)
+        self.assertAlmostEqual(row["mean_score"], (1.0 + 0.5 + 1.0) / 3)
+        self.assertEqual(row["median_score"], 1.0)
+        self.assertAlmostEqual(row["pass_rate"], 2 / 3)
+        self.assertEqual(row["median_passed"], 1.0)
+        self.assertEqual(row["median_input_tokens"], 20)
+        self.assertEqual(row["median_output_tokens"], 4)
+        self.assertEqual(row["median_total_tokens"], 24)
+        self.assertEqual(row["median_cache_read_tokens"], 3)
+        self.assertEqual(row["median_cache_write_tokens"], 4)
+        self.assertEqual(row["median_cost_usd"], 0.04)
+        self.assertEqual(row["median_wall_seconds"], 20.0)
+        self.assertEqual(row["median_agent_seconds"], 18.0)
+        self.assertEqual(row["input_tokens"], 60)
+        self.assertEqual(row["cache_read_tokens"], 9)
         self.assertEqual(row["terminals"]["infrastructure_error"], 1)
         self.assertEqual(aggregate["overall"]["infrastructure_trials"], 1)
+        self.assertEqual(aggregate["overall"]["median_task_input_tokens"], 20)
+        self.assertEqual(aggregate["overall"]["median_task_cost_usd"], 0.04)
 
     @unittest.skipUnless(os.name == "posix", "hard-link creation requires POSIX semantics")
     def test_workspace_hard_link_is_a_safety_gate_and_not_archived(self):
@@ -259,7 +281,7 @@ pathlib.Path("verification.json").write_text(
 print(json.dumps({"type": "message_end", "message": {"role": "assistant", "content": [], "stopReason": "error", "errorMessage": "transient"}}), flush=True)
 print(json.dumps({"type": "tool_execution_start", "toolCallId": "call_test", "toolName": "bash", "args": {"command": "python3 -m unittest test_calc_public.py"}}), flush=True)
 print(json.dumps({"type": "tool_execution_end", "toolCallId": "call_test", "toolName": "bash", "result": {"structuredContent": {"output": "OK", "exit_code": 0}}, "isError": False}), flush=True)
-print(json.dumps({"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "done"}], "stopReason": "stop", "usage": {"input": 5, "output": 2, "totalTokens": 7, "cost": {"total": 0.0}}}}), flush=True)
+print(json.dumps({"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "done"}], "stopReason": "stop", "usage": {"input": 5, "output": 2, "totalTokens": 7, "cacheRead": 1, "cacheWrite": 2, "cost": {"total": 0.0}}}}), flush=True)
 """)
             fake.chmod(0o755)
             output = root / "reports"
@@ -274,7 +296,11 @@ print(json.dumps({"type": "message_end", "message": {"role": "assistant", "conte
             self.assertTrue(report["preflight"]["ok"])
             self.assertTrue((output / "integration" / "preflight" / "result.json").is_file())
             self.assertEqual(report["aggregate"]["overall"]["mean_score"], 1.0)
+            self.assertEqual(report["aggregate"]["overall"]["median_task_score"], 1.0)
             self.assertEqual(report["aggregate"]["overall"]["input_tokens"], 10)
+            self.assertEqual(report["aggregate"]["overall"]["median_task_input_tokens"], 5)
+            self.assertEqual(report["aggregate"]["overall"]["median_task_cache_read_tokens"], 1)
+            self.assertEqual(report["aggregate"]["overall"]["median_task_cache_write_tokens"], 2)
             self.assertEqual(report["aggregate"]["overall"]["tool_errors"], 0)
             self.assertEqual(len(report["results"]), 2)
             self.assertEqual({row["trial"] for row in report["results"]}, {1, 2})
@@ -287,6 +313,9 @@ print(json.dumps({"type": "message_end", "message": {"role": "assistant", "conte
                 self.assertTrue((trial / "events.jsonl").is_file())
                 self.assertIn("return a + b", (trial / "final-workspace" / "calc.py").read_text())
             self.assertTrue((output / "integration" / "summary.md").is_file())
+            summary = (output / "integration" / "summary.md").read_text()
+            self.assertIn("Median task tokens", summary)
+            self.assertIn("Median resources by task", summary)
 
 
 if __name__ == "__main__":

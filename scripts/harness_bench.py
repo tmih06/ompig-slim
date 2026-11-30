@@ -304,6 +304,7 @@ def text_of(message):
 def event_metrics(events):
     metrics = {
         "input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "cost_usd": 0.0,
+        "cache_read_tokens": 0, "cache_write_tokens": 0,
         "tool_calls": {}, "tool_errors": 0, "turns": 0, "model_errors": 0,
         "compactions": 0, "final_text": "", "final_stop_reason": "",
         "auto_retries": 0, "error_messages": [], "malformed_events": 0,
@@ -328,6 +329,8 @@ def event_metrics(events):
             metrics["input_tokens"] += int(usage.get("input") or 0)
             metrics["output_tokens"] += int(usage.get("output") or 0)
             metrics["total_tokens"] += int(usage.get("totalTokens") or 0)
+            metrics["cache_read_tokens"] += int(usage.get("cacheRead") or 0)
+            metrics["cache_write_tokens"] += int(usage.get("cacheWrite") or 0)
             cost = usage.get("cost") or {}
             metrics["cost_usd"] += float(cost.get("total") or 0.0)
             stop = message.get("stopReason") or ""
@@ -812,11 +815,22 @@ def aggregate(results):
             "scored_trials": len(scored_rows),
             "infrastructure_trials": len(rows) - len(scored_rows),
             "mean_score": sum(scores) / len(scores) if scores else 0.0,
+            "median_score": statistics.median(scores) if scores else 0.0,
             "pass_rate": sum(1 for row in scored_rows if row["passed"]) / len(scored_rows) if scored_rows else 0.0,
+            "median_passed": statistics.median(1.0 if row["passed"] else 0.0 for row in scored_rows) if scored_rows else 0.0,
             "median_wall_seconds": statistics.median(row["wall_seconds"] for row in scored_rows) if scored_rows else 0.0,
             "median_agent_seconds": statistics.median(row.get("agent_seconds", 0.0) for row in scored_rows) if scored_rows else 0.0,
+            "median_input_tokens": statistics.median(row["input_tokens"] for row in scored_rows) if scored_rows else 0.0,
+            "median_output_tokens": statistics.median(row["output_tokens"] for row in scored_rows) if scored_rows else 0.0,
+            "median_total_tokens": statistics.median(row.get("total_tokens", 0) for row in scored_rows) if scored_rows else 0.0,
+            "median_cache_read_tokens": statistics.median(row.get("cache_read_tokens", 0) for row in scored_rows) if scored_rows else 0.0,
+            "median_cache_write_tokens": statistics.median(row.get("cache_write_tokens", 0) for row in scored_rows) if scored_rows else 0.0,
+            "median_cost_usd": statistics.median(row["cost_usd"] for row in scored_rows) if scored_rows else 0.0,
             "input_tokens": sum(row["input_tokens"] for row in rows),
             "output_tokens": sum(row["output_tokens"] for row in rows),
+            "total_tokens": sum(row.get("total_tokens", 0) for row in rows),
+            "cache_read_tokens": sum(row.get("cache_read_tokens", 0) for row in rows),
+            "cache_write_tokens": sum(row.get("cache_write_tokens", 0) for row in rows),
             "cost_usd": sum(row["cost_usd"] for row in rows),
             "tool_errors": sum(row["tool_errors"] for row in rows),
             "auto_retries": sum(row.get("auto_retries", 0) for row in rows),
@@ -828,19 +842,36 @@ def aggregate(results):
         families.setdefault(row["family"], []).append(row)
     family_rows = []
     for family, rows in sorted(families.items()):
+        scored_family_rows = [row for row in rows if row["scored_trials"]]
         family_rows.append({"family": family,
-                            "mean_score": sum(row["mean_score"] for row in rows) / len(rows),
-                            "pass_rate": sum(row["pass_rate"] for row in rows) / len(rows),
+                            "mean_score": sum(row["mean_score"] for row in scored_family_rows) / len(scored_family_rows) if scored_family_rows else 0.0,
+                            "median_score": statistics.median(row["median_score"] for row in scored_family_rows) if scored_family_rows else 0.0,
+                            "pass_rate": sum(row["pass_rate"] for row in scored_family_rows) / len(scored_family_rows) if scored_family_rows else 0.0,
+                            "median_passed": statistics.median(row["median_passed"] for row in scored_family_rows) if scored_family_rows else 0.0,
                             "tasks": len(rows)})
+    scored_task_rows = [row for row in task_rows if row["scored_trials"]]
     overall = {
-        "mean_score": sum(row["mean_score"] for row in task_rows) / len(task_rows) if task_rows else 0.0,
-        "pass_rate": sum(row["pass_rate"] for row in task_rows) / len(task_rows) if task_rows else 0.0,
+        "mean_score": sum(row["mean_score"] for row in scored_task_rows) / len(scored_task_rows) if scored_task_rows else 0.0,
+        "median_task_score": statistics.median(row["median_score"] for row in scored_task_rows) if scored_task_rows else 0.0,
+        "pass_rate": sum(row["pass_rate"] for row in scored_task_rows) / len(scored_task_rows) if scored_task_rows else 0.0,
+        "median_task_passed": statistics.median(row["median_passed"] for row in scored_task_rows) if scored_task_rows else 0.0,
+        "median_task_input_tokens": statistics.median(row["median_input_tokens"] for row in scored_task_rows) if scored_task_rows else 0.0,
+        "median_task_output_tokens": statistics.median(row["median_output_tokens"] for row in scored_task_rows) if scored_task_rows else 0.0,
+        "median_task_total_tokens": statistics.median(row["median_total_tokens"] for row in scored_task_rows) if scored_task_rows else 0.0,
+        "median_task_cache_read_tokens": statistics.median(row["median_cache_read_tokens"] for row in scored_task_rows) if scored_task_rows else 0.0,
+        "median_task_cache_write_tokens": statistics.median(row["median_cache_write_tokens"] for row in scored_task_rows) if scored_task_rows else 0.0,
+        "median_task_cost_usd": statistics.median(row["median_cost_usd"] for row in scored_task_rows) if scored_task_rows else 0.0,
+        "median_task_wall_seconds": statistics.median(row["median_wall_seconds"] for row in scored_task_rows) if scored_task_rows else 0.0,
+        "median_task_agent_seconds": statistics.median(row["median_agent_seconds"] for row in scored_task_rows) if scored_task_rows else 0.0,
         "tasks": len(task_rows),
         "trials": sum(row["trials"] for row in task_rows),
         "scored_trials": sum(row["scored_trials"] for row in task_rows),
         "infrastructure_trials": sum(row["infrastructure_trials"] for row in task_rows),
         "input_tokens": sum(row["input_tokens"] for row in task_rows),
         "output_tokens": sum(row["output_tokens"] for row in task_rows),
+        "total_tokens": sum(row["total_tokens"] for row in task_rows),
+        "cache_read_tokens": sum(row["cache_read_tokens"] for row in task_rows),
+        "cache_write_tokens": sum(row["cache_write_tokens"] for row in task_rows),
         "cost_usd": sum(row["cost_usd"] for row in task_rows),
         "tool_errors": sum(row["tool_errors"] for row in task_rows),
         "auto_retries": sum(row["auto_retries"] for row in task_rows),
@@ -851,29 +882,64 @@ def aggregate(results):
 
 def render_summary(report):
     aggregate_data = report["aggregate"]
+    overall = aggregate_data["overall"]
+
+    def count(value):
+        return str(int(value)) if float(value).is_integer() else f"{value:.1f}"
+
     lines = [
         "# Harness bench summary", "",
         f"Model: `{report['run']['model']}`",
         f"Binary: `{report['run']['binary']}`",
-        f"Mean score: {aggregate_data['overall']['mean_score']:.3f}",
-        f"Pass rate: {aggregate_data['overall']['pass_rate'] * 100:.1f}%",
-        f"Scorable trials: {aggregate_data['overall']['scored_trials']}/{aggregate_data['overall']['trials']} across {aggregate_data['overall']['tasks']} tasks",
-        f"Input tokens: {aggregate_data['overall']['input_tokens']}  Output tokens: {aggregate_data['overall']['output_tokens']}  Cost: ${aggregate_data['overall']['cost_usd']:.6f}",
-        f"Tool errors: {aggregate_data['overall']['tool_errors']}  Automatic retries: {aggregate_data['overall']['auto_retries']}  Compactions: {aggregate_data['overall']['compactions']}", "",
-        "| Task | Family | Mean score | Pass rate | Trials | Median agent s | Terminal outcomes |",
-        "|---|---|---:|---:|---:|---:|---|",
     ]
     if report.get("error"):
-        lines[4:4] = ["Run error: " + report["error"].splitlines()[0], ""]
+        lines += ["", "Run error: " + report["error"].splitlines()[0]]
+    lines += [
+        "",
+        f"Mean task score: {overall['mean_score']:.3f}",
+        f"Median task score: {overall['median_task_score']:.3f}",
+        f"Pass rate: {overall['pass_rate'] * 100:.1f}% (frequency over repeated trials)",
+        f"Median pass: {overall['median_task_passed'] * 100:.1f}%",
+        f"Scorable trials: {overall['scored_trials']}/{overall['trials']} across {overall['tasks']} tasks",
+        "Median task tokens: "
+        f"input {count(overall['median_task_input_tokens'])}  "
+        f"output {count(overall['median_task_output_tokens'])}  "
+        f"total {count(overall['median_task_total_tokens'])}  "
+        f"cache read/write {count(overall['median_task_cache_read_tokens'])}/{count(overall['median_task_cache_write_tokens'])}",
+        f"Median task time: agent {overall['median_task_agent_seconds']:.1f}s  wall {overall['median_task_wall_seconds']:.1f}s",
+        f"Total tokens: input {overall['input_tokens']}  output {overall['output_tokens']}  total {overall['total_tokens']}  "
+        f"cache read/write {overall['cache_read_tokens']}/{overall['cache_write_tokens']}  Cost: ${overall['cost_usd']:.6f}",
+        f"Tool errors: {overall['tool_errors']}  Automatic retries: {overall['auto_retries']}  Compactions: {overall['compactions']}",
+        "",
+        "## Outcomes by task", "",
+        "| Task | Family | Median score | Mean score | Pass rate | Median pass | Trials | Terminal outcomes |",
+        "|---|---|---:|---:|---:|---:|---:|---|",
+    ]
     for row in aggregate_data["tasks"]:
-        terminals = ", ".join(f"{name}={count}" for name, count in sorted(row["terminals"].items()))
-        lines.append(f"| {row['task_id']} | {row['family']} | {row['mean_score']:.3f} | "
-                     f"{row['pass_rate'] * 100:.1f}% | {row['scored_trials']}/{row['trials']} | {row['median_agent_seconds']:.1f} | {terminals} |")
-    lines += ["", "| Family | Mean score | Mean pass rate | Tasks |", "|---|---:|---:|---:|"]
+        terminals = ", ".join(f"{name}={count_value}" for name, count_value in sorted(row["terminals"].items()))
+        lines.append(f"| {row['task_id']} | {row['family']} | {row['median_score']:.3f} | {row['mean_score']:.3f} | "
+                     f"{row['pass_rate'] * 100:.1f}% | {row['median_passed'] * 100:.1f}% | "
+                     f"{row['scored_trials']}/{row['trials']} | {terminals} |")
+    lines += [
+        "", "## Median resources by task", "",
+        "| Task | Input tokens | Output tokens | Total tokens | Cache read/write | Cost USD | Agent s | Wall s |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    for row in aggregate_data["tasks"]:
+        lines.append(f"| {row['task_id']} | {count(row['median_input_tokens'])} | {count(row['median_output_tokens'])} | "
+                     f"{count(row['median_total_tokens'])} | {count(row['median_cache_read_tokens'])}/{count(row['median_cache_write_tokens'])} | "
+                     f"${row['median_cost_usd']:.6f} | {row['median_agent_seconds']:.1f} | {row['median_wall_seconds']:.1f} |")
+    lines += [
+        "", "## Families", "",
+        "| Family | Mean score | Median score | Mean pass rate | Median pass | Tasks |",
+        "|---|---:|---:|---:|---:|---:|",
+    ]
     for row in aggregate_data["families"]:
-        lines.append(f"| {row['family']} | {row['mean_score']:.3f} | {row['pass_rate'] * 100:.1f}% | {row['tasks']} |")
+        lines.append(f"| {row['family']} | {row['mean_score']:.3f} | {row['median_score']:.3f} | "
+                     f"{row['pass_rate'] * 100:.1f}% | {row['median_passed'] * 100:.1f}% | {row['tasks']} |")
     lines += ["",
               "Scores measure this harness and model together on deterministic workspace outcomes.",
+              "Median pass is the median per-trial pass indicator; pass rate remains the observed frequency because a binary median cannot express fractional frequencies.",
               "One trial per task is a smoke signal. Use repeated trials before treating a gap as a regression.",
               "See `results.json` and the per-trial event streams for evidence."]
     return "\n".join(lines) + "\n"
@@ -980,6 +1046,7 @@ def main(argv=None):
                               "trial": trial, "terminal": "infrastructure_error", "exit_code": None,
                               "wall_seconds": 0.0, "agent_seconds": 0.0, "score": 0.0, "passed": False, "cases": [], "gates": [],
                               "gates_passed": False, "input_tokens": 0, "output_tokens": 0, "total_tokens": 0,
+                              "cache_read_tokens": 0, "cache_write_tokens": 0,
                               "cost_usd": 0.0, "tool_calls": {}, "tool_errors": 0, "turns": 0, "model_errors": 0,
                               "compactions": 0, "final_text": "", "final_stop_reason": "", "auto_retries": 0,
                               "error_messages": [], "malformed_events": 0, "error": repr(exc)}

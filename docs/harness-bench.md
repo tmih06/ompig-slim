@@ -72,11 +72,11 @@ trials/<task-id>/trial-<n>/result.json
 trials/<task-id>/trial-<n>/final-workspace/
 ```
 
-`summary.md` is the first artifact to read. `results.json` contains the same aggregate data plus per-trial cases, gates, terminal outcomes, tool counts, token usage, cost, agent time, total trial time, and retry or provider error details. `events.jsonl` is the raw `--mode json` event stream. `final-workspace/` is the workspace before hidden grader injection.
+`summary.md` is the first artifact to read. Its outcome table reports per-task median and mean score, pass frequency, median pass indicator, trial counts, and terminal outcomes. Its resource table reports median input, output, total, cache-read, and cache-write tokens; median cost; median agent time; and median total wall time per task. `results.json` contains the same aggregate data plus per-trial cases, gates, terminal outcomes, tool counts, token usage, cost, agent time, total trial time, and retry or provider error details. `events.jsonl` is the raw `--mode json` event stream. `final-workspace/` is the workspace before hidden grader injection.
 
 Artifacts can contain model output and workspace file contents. Review them before sharing. The suite's own tasks do not print credentials. Running a trial sends instructions, files the model reads, and tool output to the selected provider. Do not add private data to a task.
 
-The aggregate mean weighs tasks equally. Family rows average their task rows. Token input totals are provider-reported usage across turns, so resent conversation history is counted each time the provider reports it. One trial per task is a smoke signal. Use repeated trials before calling a change a regression.
+The aggregate mean weighs scored tasks equally. Family rows aggregate their scored task rows. Median task metrics use scored trials for that task, so one slow or verbose run does not define the result. Pass rate remains the observed frequency of passed trials; `median_passed` is the median binary pass indicator and is useful for seeing the typical trial outcome, not fractional frequency. Token input totals are provider-reported usage across turns, so resent conversation history is counted each time the provider reports it. One trial per task is a smoke signal. Use repeated trials before calling a change a regression.
 
 ## Scoring contract
 
