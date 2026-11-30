@@ -24,7 +24,7 @@ func (s *StatusIndicator) RenderInBorder(width int) string {
 	}
 	line := strings.TrimPrefix(lines[1], " ")
 	line = strings.TrimRightFunc(line, func(r rune) bool { return r == '\ufeff' || (r != '\u0085' && unicode.IsSpace(r)) })
-	if s.Kind == "working" && !s.StartedAt.IsZero() {
+	if !s.StartedAt.IsZero() {
 		line += " " + formatElapsed(time.Since(s.StartedAt))
 	}
 	return widthx.TruncateToWidth(line, width, "", false)

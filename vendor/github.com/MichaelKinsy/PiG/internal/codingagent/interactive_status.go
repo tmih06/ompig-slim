@@ -90,11 +90,11 @@ func (m *InteractiveMode) showCompactionStatusIndicator(reason, model string) {
 	if model != "" {
 		label += "with " + model + " "
 	}
-	m.showStatusIndicator(&tui.StatusIndicator{Kind: "compaction", Loader: tui.NewLoader(m.tuiInst, tui.ThemeFg("accent"), tui.ThemeFg("accent"), label+m.statusCancelHint(), nil)})
+	m.showStatusIndicator(&tui.StatusIndicator{Kind: "compaction", StartedAt: m.workStart, Loader: tui.NewLoader(m.tuiInst, tui.ThemeFg("accent"), tui.ThemeFg("accent"), label+m.statusCancelHint(), nil)})
 }
 
 func (m *InteractiveMode) showBranchSummaryStatusIndicator() {
-	m.showStatusIndicator(&tui.StatusIndicator{Kind: "branchSummary", Loader: tui.NewLoader(m.tuiInst, tui.ThemeFg("accent"), tui.ThemeFg("muted"), "Summarizing branch... "+m.statusCancelHint(), nil)})
+	m.showStatusIndicator(&tui.StatusIndicator{Kind: "branchSummary", StartedAt: m.workStart, Loader: tui.NewLoader(m.tuiInst, tui.ThemeFg("accent"), tui.ThemeFg("muted"), "Summarizing branch... "+m.statusCancelHint(), nil)})
 }
 
 // showRetryStatusIndicator owns one countdown until replacement, disposal, or shutdown.

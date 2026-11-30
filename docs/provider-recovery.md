@@ -28,6 +28,10 @@ restart.
 
 The interactive editor shows the wait reason and remaining time in the same
 status area as the working indicator, above the prompt. Escape cancels a wait.
+The waiting and working statuses carry the run's cumulative working-time clock.
+The clock starts when the run begins, counts through every wait, and stops only
+when the run finishes all retries and continuations.
+
 When the deadline arrives, the session continues the existing task without a
 new user prompt. Completed tool results remain in the conversation. Recovery
 is not an exactly-once guarantee for external effects.
