@@ -41,6 +41,8 @@ Write state JSON exactly as:
 
 Keys are sorted. Write report JSON exactly with keys `schema_version` (1),
 `input_ops`, `applied_ops`, `duplicate_ops`, `conflict_count`, `state_keys`,
-and `conflicts`. `conflicts` entries are exactly
+and `conflicts`. `state_keys` is the integer number of keys in the final
+state, not a list of key names. `conflict_count` is the number of entries in
+`conflicts`. `conflicts` entries are exactly
 `{"seq": N, "reason": "..."}` in input order and include malformed,
 duplicate, missing-key, and version conflicts.

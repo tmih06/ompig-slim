@@ -31,7 +31,8 @@ Validation failure is status 422 and body exactly:
 ```
 
 `fields` contains each invalid required field once, sorted alphabetically.
-If payload is not an object, all three fields are invalid.
+If payload is not an object, all three fields are invalid. Validation
+failures must not mutate the store or allocate user ids.
 
 ## GET /users/<id>
 

@@ -210,7 +210,7 @@ Check types:
 | `file_exists` | Require a regular workspace file. |
 | `tool_use` | Require a matching tool event in the JSONL stream. Use for behavioral evidence requested by the task, not for a rigid implementation path. `require_success` rejects error results, and `output_regex` inspects the structured result. |
 
-Write tasks so the reference solution can pass without editing protected inputs. Put exact output schemas in visible instructions, put hidden edge cases in `grader/`, and make the empty workspace fail every weighted case. Hidden checks may enforce exact controlled strings, evidence minimality, or structural requirements only when the visible instructions state those exact values or criteria; undisclosed implementation shape or arbitrary output wording is specification ambiguity, not a model failure. Validate with:
+Write tasks so the reference solution can pass without editing protected inputs. Put exact output schemas in visible instructions, including the meaning of aggregate fields such as counts versus lists, put hidden edge cases in `grader/`, and make the empty workspace fail every weighted case. Hidden checks may enforce exact controlled strings, evidence minimality, or structural requirements only when the visible instructions state those exact values or criteria. Prefer externally observable probes over private implementation state; undisclosed implementation shape or arbitrary output wording is specification ambiguity, not a model failure. Validate with:
 
 ```sh
 python3 scripts/harness_bench.py --validate --tasks task-id

@@ -10,9 +10,11 @@ Process input one line at a time in input order without loading the whole
 file into memory.
 
 Valid JSON values may be objects, arrays, strings, numbers, booleans, or
-null. Recursively redact object entries whose key is exactly `password`,
-`token`, or `api_key`, or whose key starts with `secret_` after ASCII
-lowercasing. Replace the entire value with the string `[redacted]`.
+null. For every object key, first ASCII-lowercase the key for sensitivity
+matching. Recursively redact object entries whose lowered key is exactly
+`password`, `token`, or `api_key`, or whose lowered key starts with
+`secret_`. Replace the entire value with the string `[redacted]` while
+preserving the original key casing in the output.
 Apply the rule inside nested objects and arrays. Do not redact object keys
 themselves and do not inspect unrelated string values.
 
