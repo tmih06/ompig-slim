@@ -77,6 +77,15 @@ func (m *InteractiveMode) statusCancelHint() string {
 	return "(" + key + " to cancel)"
 }
 
+// ompig-slim product divergence: retry cancellation uses the deliberate working interrupt gesture.
+func (m *InteractiveMode) statusInterruptHint() string {
+	key := "escape"
+	if m.keybindings != nil {
+		key = m.keybindings.KeyText("app.interrupt")
+	}
+	return "(press " + key + " twice to cancel)"
+}
+
 func (m *InteractiveMode) showCompactionStatusIndicator(reason, model string) {
 	label := "Auto-compacting... "
 	switch reason {
@@ -103,7 +112,7 @@ func (m *InteractiveMode) showRetryStatusIndicator(attempt, maxAttempts, delayMs
 	m.clearStatusIndicator("")
 	deadline := time.Now().Add(time.Duration(delayMs) * time.Millisecond)
 	remaining := int((delayMs + 999) / 1000)
-	cancelHint := m.statusCancelHint()
+	cancelHint := m.statusInterruptHint()
 	message := func(seconds int) string {
 		if reason != "" {
 			return fmt.Sprintf("Waiting for %s. Retry %d/%d in %ds %s", reason, attempt, maxAttempts, max(0, seconds), cancelHint)
