@@ -1,0 +1,5 @@
+{
+  "worker_count": 2,
+  "retry_delay_ms": 50,
+  "mode": "incremental"
+}

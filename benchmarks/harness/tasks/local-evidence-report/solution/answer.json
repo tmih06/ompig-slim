@@ -1,0 +1,5 @@
+{
+  "incident_id": "INC-2041",
+  "root_cause": "expired TLS certificate",
+  "evidence": ["incident-beta.md", "operations-log.md"]
+}

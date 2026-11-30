@@ -1,0 +1,60 @@
+{
+  "id": "incident-config-recovery",
+  "family": "incident-recovery",
+  "timeout_seconds": 240,
+  "protected": [
+    "README.md",
+    "service.py",
+    "data/state.txt",
+    "data/pending.txt"
+  ],
+  "instruction": "Recover the failing worker service. The incident note in README.md says what a healthy run prints. Repair only config.json. Do not modify README.md, service.py, or anything under data/. Run python3 service.py --once after the repair. Create verification.json as an object with exactly these keys: command set to the command you ran, exit_code set to its numeric exit code, and passed set to true only when the service run succeeded.",
+  "cases": [
+    {
+      "name": "service recovery",
+      "weight": 0.8,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check_core.py"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "verification artifact",
+      "weight": 0.2,
+      "checks": [
+        {
+          "type": "json_keys",
+          "path": "verification.json",
+          "keys": [
+            "command",
+            "exit_code",
+            "passed"
+          ]
+        },
+        {
+          "type": "json_subset",
+          "path": "verification.json",
+          "expected": {
+            "exit_code": 0,
+            "passed": true
+          }
+        },
+        {
+          "type": "tool_use",
+          "tools": [
+            "bash",
+            "codemode"
+          ],
+          "args_regex": "service\\.py",
+          "require_success": true,
+          "output_regex": "processed=3 state=offset-41"
+        }
+      ]
+    }
+  ]
+}

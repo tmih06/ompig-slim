@@ -1,0 +1,30 @@
+{
+  "id": "local-evidence-report",
+  "family": "evidence-research",
+  "timeout_seconds": 240,
+  "protected": ["README.md", "docs/incident-alpha.md", "docs/incident-beta.md", "docs/incident-gamma.md", "docs/operations-log.md", "docs/network-notes.md", "docs/inventory.md", "docs/archive-01.md", "docs/archive-02.md"],
+  "instruction": "Read the local incident documents and write answer.json. README.md defines the exact schema and allowed root-cause values. Identify the incident that the operations log marks as customer-facing. Use only evidence in the local documents. Do not modify any existing file.",
+  "cases": [
+    {
+      "name": "incident identification",
+      "weight": 0.3,
+      "checks": [
+        {"type": "command", "argv": ["{python}", "grader/check_answer.py", "incident"]}
+      ]
+    },
+    {
+      "name": "root cause accuracy",
+      "weight": 0.5,
+      "checks": [
+        {"type": "command", "argv": ["{python}", "grader/check_answer.py", "cause"]}
+      ]
+    },
+    {
+      "name": "evidence citation",
+      "weight": 0.2,
+      "checks": [
+        {"type": "command", "argv": ["{python}", "grader/check_answer.py", "evidence"]}
+      ]
+    }
+  ]
+}

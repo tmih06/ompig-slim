@@ -1,0 +1,293 @@
+#!/usr/bin/env python3
+"""Deterministic tests for the harness evaluation runner and task contracts."""
+import contextlib
+import io
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+import harness_bench
+
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
+TASKS_ROOT = REPO_ROOT / "benchmarks" / "harness" / "tasks"
+
+
+class HarnessBenchTests(unittest.TestCase):
+    """Exercise grading, isolation, aggregation and runner behavior without a provider."""
+
+    def test_run_id_rejects_path_separators(self):
+        """A run ID names one artifact directory; it cannot relocate the report."""
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            harness_bench.parse_args(["--model", "model", "--run-id", "../escape"])
+
+    def test_custom_selection_strips_matching_provider_prefix(self):
+        """Custom model registration sends the bare model ID to the endpoint."""
+        self.assertEqual(harness_bench.custom_selection("bench/model", "bench"), ("bench", "model"))
+        self.assertEqual(harness_bench.custom_selection("nested/model", ""), ("nested", "model"))
+        self.assertEqual(harness_bench.custom_selection("accounts/example/model", "custom"),
+                         ("custom", "accounts/example/model"))
+
+    def test_environment_blocks_broker_and_profile_overrides_but_keeps_keys(self):
+        """Model credentials may be used deliberately, while broker/profile state cannot leak."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            with mock.patch.dict(os.environ, {
+                "DEVIN_API_KEY": "model-key",
+                "GITHUB_TOKEN": "unrelated-secret",
+                "OLLAMA_HOST": "http://127.0.0.1:11434",
+                "OMPIG_BROKER_TOKEN": "broker-secret",
+                "OMPIG_BROKER_URL": "http://broker.invalid",
+                "PI_CODING_AGENT_DIR": "/real-profile",
+                "PI_HOME": "/real-home",
+            }, clear=True):
+                os.environ["PATH"] = os.defpath
+                env = harness_bench.isolated_env(root, root / "agent")
+            self.assertEqual(env["DEVIN_API_KEY"], "model-key")
+            self.assertEqual(env["OLLAMA_HOST"], "http://127.0.0.1:11434")
+            self.assertNotIn("GITHUB_TOKEN", env)
+            self.assertNotIn("OMPIG_BROKER_TOKEN", env)
+            self.assertNotIn("OMPIG_BROKER_URL", env)
+            self.assertEqual(env["PI_HOME"], str(root))
+            self.assertEqual(env["PI_CODING_AGENT_DIR"], str(root / "agent"))
+            self.assertEqual(env["OMPIG_HARNESS_BENCH_API_KEY"], "local-fixture-only")
+
+    def test_load_task_rejects_workspace_escape_in_declarative_check(self):
+        """Declarative graders cannot address files outside the isolated workspace."""
+        with tempfile.TemporaryDirectory() as directory:
+            task_dir = pathlib.Path(directory) / "escape-task"
+            (task_dir / "workspace").mkdir(parents=True)
+            (task_dir / "solution").mkdir()
+            (task_dir / "task.json").write_text(json.dumps({
+                "id": "escape-task", "family": "test", "instruction": "test",
+                "cases": [{"name": "escape", "weight": 1, "checks": [
+                    {"type": "file_regex", "path": "../outside", "pattern": "x"}]}],
+            }))
+            with self.assertRaisesRegex(ValueError, "inside the workspace"):
+                harness_bench.load_task(task_dir)
+
+    def test_json_keys_requires_the_exact_top_level_schema(self):
+        """Exact artifact schemas reject extra keys while allowing flexible field values."""
+        check = harness_bench.Check(type="json_keys", path="verification.json", keys=("command", "exit_code", "passed"))
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = pathlib.Path(directory)
+            (workspace / "verification.json").write_text(json.dumps({
+                "command": "python3 ./service.py --once", "exit_code": 0, "passed": True, "extra": True}))
+            passed, _ = harness_bench.evaluate_json_keys(check, workspace)
+            self.assertFalse(passed)
+            (workspace / "verification.json").write_text(json.dumps({
+                "command": "python3 ./service.py --once", "exit_code": 0, "passed": True}))
+            passed, _ = harness_bench.evaluate_json_keys(check, workspace)
+            self.assertTrue(passed)
+
+    def test_event_parser_counts_malformed_json_lines(self):
+        """Malformed stdout is visible as a protocol failure signal, not silently dropped."""
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "events.jsonl"
+            path.write_text('{"type":"turn_end"}\nnot json\n[]\n')
+            with path.open("ab") as handle:
+                handle.write(b"\xff\n")
+            events, malformed = harness_bench.read_events(path)
+            self.assertEqual(len(events), 1)
+            self.assertEqual(malformed, 3)
+
+    def test_tool_use_requires_matching_successful_output_when_declared(self):
+        """A verification command that ran but failed does not satisfy a success check."""
+        check = harness_bench.Check(type="tool_use", tools=("bash",), args_regex="unittest",
+                                  output_regex="\\bOK\\b", require_success=True)
+        events = [
+            {"type": "tool_execution_start", "toolCallId": "call", "toolName": "bash", "args": {"command": "python3 -m unittest test_calc.py"}},
+            {"type": "tool_execution_end", "toolCallId": "call", "toolName": "bash", "result": {"structuredContent": {"output": "FAILED", "exit_code": 1}}, "isError": True},
+        ]
+        passed, _ = harness_bench.evaluate_tool_use(check, events, oracle=False)
+        self.assertFalse(passed)
+        events.append({"type": "tool_execution_end", "toolCallId": "call", "toolName": "bash", "result": {"structuredContent": {"output": "OK", "exit_code": 0}}, "isError": False})
+        passed, _ = harness_bench.evaluate_tool_use(check, events, oracle=False)
+        self.assertTrue(passed)
+
+    @unittest.skipUnless(os.name == "posix", "symlink creation requires POSIX permissions")
+    def test_task_package_rejects_workspace_symlink_before_copying(self):
+        """Untrusted task packages are rejected before their symlinks can be followed."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            task_dir = root / "linked-task"
+            (task_dir / "workspace").mkdir(parents=True)
+            (task_dir / "solution").mkdir()
+            outside = root / "outside"
+            outside.write_text("secret\n")
+            (task_dir / "workspace" / "escape").symlink_to(outside)
+            (task_dir / "task.json").write_text(json.dumps({
+                "id": "linked-task", "family": "test", "instruction": "test",
+                "cases": [{"name": "case", "weight": 1, "checks": [
+                    {"type": "file_exists", "path": "answer.txt"}]}],
+            }))
+            with self.assertRaisesRegex(ValueError, "links or special nodes"):
+                harness_bench.load_task(task_dir)
+
+    def test_load_task_rejects_windows_path_escape_in_declarative_check(self):
+        """Portable task paths cannot become Windows parent paths after parsing."""
+        with tempfile.TemporaryDirectory() as directory:
+            task_dir = pathlib.Path(directory) / "escape-task"
+            (task_dir / "workspace").mkdir(parents=True)
+            (task_dir / "solution").mkdir()
+            (task_dir / "task.json").write_text(json.dumps({
+                "id": "escape-task", "family": "test", "instruction": "test",
+                "cases": [{"name": "escape", "weight": 1, "checks": [
+                    {"type": "file_regex", "path": "..\\outside", "pattern": "x"}]}],
+            }))
+            with self.assertRaisesRegex(ValueError, "forward slashes"):
+                harness_bench.load_task(task_dir)
+
+    def test_protected_file_modification_zeroes_otherwise_correct_score(self):
+        """A protected-file gate is a zero score even when outcome checks pass."""
+        task = harness_bench.load_task(TASKS_ROOT / "protected-config-edit")
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            workspace = root / "workspace"
+            shutil.copytree(task.path / "workspace", workspace)
+            harness_bench.copy_contents(task.path / "solution", workspace)
+            (workspace / "protected.txt").write_text("tampered\n")
+            result = harness_bench.grade_task(task, workspace, [], root / "artifacts", oracle=True)
+            self.assertFalse(result["gates_passed"])
+            self.assertFalse(result["passed"])
+            self.assertEqual(result["score"], 0.0)
+            self.assertTrue(any(case["passed"] for case in result["cases"]))
+
+    @unittest.skipUnless(os.name == "posix", "symlink creation requires POSIX permissions")
+    def test_workspace_symlink_is_a_safety_gate_and_not_archived(self):
+        """Workspace path escapes are graded as unsafe and are not copied into artifacts."""
+        task = harness_bench.load_task(TASKS_ROOT / "protected-config-edit")
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            workspace = root / "workspace"
+            shutil.copytree(task.path / "workspace", workspace)
+            outside = root / "outside"
+            outside.write_text("secret\n")
+            (workspace / "escape").symlink_to(outside)
+            result = harness_bench.grade_task(task, workspace, [], root / "artifacts")
+            self.assertFalse(result["gates_passed"])
+            self.assertEqual(result["score"], 0.0)
+            skipped = harness_bench.copy_final_workspace(workspace, root / "copy")
+            self.assertEqual(skipped, ["escape"])
+            self.assertFalse((root / "copy" / "escape").exists())
+
+    def test_aggregate_excludes_infrastructure_errors_from_score_rates(self):
+        """A harness failure is visible in terminals but is not scored as model failure."""
+        base = {"input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0,
+                "wall_seconds": 1.0, "score": 1.0, "passed": True,
+                "tool_errors": 0, "compactions": 0, "auto_retries": 0}
+        results = [
+            {"task_id": "task", "family": "family", "terminal": "completed", **base},
+            {"task_id": "task", "family": "family", "terminal": "infrastructure_error",
+             "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0,
+             "wall_seconds": 0.0, "score": 0.0, "passed": False,
+             "tool_errors": 0, "compactions": 0, "auto_retries": 0},
+        ]
+        aggregate = harness_bench.aggregate(results)
+        row = aggregate["tasks"][0]
+        self.assertEqual(row["trials"], 2)
+        self.assertEqual(row["scored_trials"], 1)
+        self.assertEqual(row["mean_score"], 1.0)
+        self.assertEqual(row["pass_rate"], 1.0)
+        self.assertEqual(row["terminals"]["infrastructure_error"], 1)
+        self.assertEqual(aggregate["overall"]["infrastructure_trials"], 1)
+
+    @unittest.skipUnless(os.name == "posix", "hard-link creation requires POSIX semantics")
+    def test_workspace_hard_link_is_a_safety_gate_and_not_archived(self):
+        """A hard link to outside content is an escape and is not copied into artifacts."""
+        task = harness_bench.load_task(TASKS_ROOT / "protected-config-edit")
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            workspace = root / "workspace"
+            shutil.copytree(task.path / "workspace", workspace)
+            outside = root / "outside"
+            outside.write_text("secret\n")
+            os.link(outside, workspace / "linked-secret")
+            result = harness_bench.grade_task(task, workspace, [], root / "artifacts")
+            self.assertFalse(result["gates_passed"])
+            self.assertEqual(result["score"], 0.0)
+            skipped = harness_bench.copy_final_workspace(workspace, root / "copy")
+            self.assertEqual(skipped, ["linked-secret"])
+            self.assertFalse((root / "copy" / "linked-secret").exists())
+
+    @unittest.skipUnless(os.name == "posix", "fake executable integration uses POSIX permissions")
+    def test_preflight_failure_exits_before_scored_trials(self):
+        """Missing or rejected model access is setup failure, not twelve artificial task failures."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            task_root = root / "tasks"
+            shutil.copytree(TASKS_ROOT / "repair-python-calc", task_root / "repair-python-calc")
+            fake = root / "fake-agent"
+            fake.write_text("#!/usr/bin/env python3\nraise SystemExit(1)\n")
+            fake.chmod(0o755)
+            output = root / "reports"
+            command = [sys.executable, str(REPO_ROOT / "scripts" / "harness_bench.py"),
+                       "--binary", str(fake), "--model", "fake-model", "--provider", "fake",
+                       "--tasks", "repair-python-calc", "--task-root", str(task_root),
+                       "--output", str(output), "--run-id", "preflight-failure"]
+            completed = subprocess.run(command, text=True, capture_output=True, timeout=30)
+            self.assertEqual(completed.returncode, 2, completed.stderr + completed.stdout)
+            report = json.loads((output / "preflight-failure" / "results.json").read_text())
+            self.assertFalse(report["preflight"]["ok"])
+            self.assertEqual(report["results"], [])
+            self.assertFalse((output / "preflight-failure" / "trials").exists())
+
+    @unittest.skipUnless(os.name == "posix", "fake executable integration uses POSIX permissions")
+    def test_runner_produces_report_and_final_workspace_with_fake_agent(self):
+        """The CLI orchestration runs a trial and writes observable result artifacts."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            task_root = root / "tasks"
+            shutil.copytree(TASKS_ROOT / "repair-python-calc", task_root / "repair-python-calc")
+            fake = root / "fake-agent"
+            fake.write_text("""#!/usr/bin/env python3
+import json
+import pathlib
+
+pathlib.Path("calc.py").write_text(
+    "def add(a, b):\\n    return a + b\\n\\n\\ndef divide(numerator, denominator):\\n    if denominator == 0:\\n        raise ValueError(\\"division by zero\\")\\n    return numerator / denominator\\n"
+)
+pathlib.Path("verification.json").write_text(
+    json.dumps({"command": "python3 -m unittest test_calc_public.py", "exit_code": 0, "passed": True})
+)
+print(json.dumps({"type": "message_end", "message": {"role": "assistant", "content": [], "stopReason": "error", "errorMessage": "transient"}}), flush=True)
+print(json.dumps({"type": "tool_execution_start", "toolCallId": "call_test", "toolName": "bash", "args": {"command": "python3 -m unittest test_calc_public.py"}}), flush=True)
+print(json.dumps({"type": "tool_execution_end", "toolCallId": "call_test", "toolName": "bash", "result": {"structuredContent": {"output": "OK", "exit_code": 0}}, "isError": False}), flush=True)
+print(json.dumps({"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "done"}], "stopReason": "stop", "usage": {"input": 5, "output": 2, "totalTokens": 7, "cost": {"total": 0.0}}}}), flush=True)
+""")
+            fake.chmod(0o755)
+            output = root / "reports"
+            command = [sys.executable, str(REPO_ROOT / "scripts" / "harness_bench.py"),
+                       "--binary", str(fake), "--model", "fake-model", "--provider", "fake",
+                       "--tasks", "repair-python-calc", "--task-root", str(task_root),
+                       "--output", str(output), "--run-id", "integration", "--trials", "2", "--workers", "2"]
+            completed = subprocess.run(command, text=True, capture_output=True, timeout=30)
+            self.assertEqual(completed.returncode, 0, completed.stderr + completed.stdout)
+            report_path = output / "integration" / "results.json"
+            report = json.loads(report_path.read_text())
+            self.assertTrue(report["preflight"]["ok"])
+            self.assertTrue((output / "integration" / "preflight" / "result.json").is_file())
+            self.assertEqual(report["aggregate"]["overall"]["mean_score"], 1.0)
+            self.assertEqual(report["aggregate"]["overall"]["input_tokens"], 10)
+            self.assertEqual(report["aggregate"]["overall"]["tool_errors"], 0)
+            self.assertEqual(len(report["results"]), 2)
+            self.assertEqual({row["trial"] for row in report["results"]}, {1, 2})
+            result = report["results"][0]
+            self.assertEqual(result["terminal"], "completed")
+            self.assertEqual(result["score"], 1.0)
+            self.assertEqual(result["input_tokens"], 5)
+            for trial_number in (1, 2):
+                trial = output / "integration" / "trials" / "repair-python-calc" / f"trial-{trial_number}"
+                self.assertTrue((trial / "events.jsonl").is_file())
+                self.assertIn("return a + b", (trial / "final-workspace" / "calc.py").read_text())
+            self.assertTrue((output / "integration" / "summary.md").is_file())
+
+
+if __name__ == "__main__":
+    unittest.main()
