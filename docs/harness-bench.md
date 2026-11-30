@@ -19,7 +19,7 @@ python3 scripts/harness_bench.py \
   --model provider/model-id
 ```
 
-For repeated measurements, use several trials and limit concurrency to independent provider capacity:
+For repeated measurements, use several trials and limit concurrency to independent provider capacity. Use `--workers 1` when comparing median time; parallel workers are useful for throughput but can add provider or machine contention to per-trial time:
 
 ```sh
 python3 scripts/harness_bench.py \

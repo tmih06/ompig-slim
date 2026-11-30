@@ -890,7 +890,9 @@ def render_summary(report):
     lines = [
         "# Harness bench summary", "",
         f"Model: `{report['run']['model']}`",
+        f"Provider: `{report['run']['provider'] or 'auto'}`",
         f"Binary: `{report['run']['binary']}`",
+        f"Trials per task: {report['run']['trials']}  Workers: {report['run']['workers']}",
     ]
     if report.get("error"):
         lines += ["", "Run error: " + report["error"].splitlines()[0]]
@@ -898,7 +900,7 @@ def render_summary(report):
         "",
         f"Mean task score: {overall['mean_score']:.3f}",
         f"Median task score: {overall['median_task_score']:.3f}",
-        f"Pass rate: {overall['pass_rate'] * 100:.1f}% (frequency over repeated trials)",
+        f"Mean task pass rate: {overall['pass_rate'] * 100:.1f}% across repeated trials",
         f"Median pass: {overall['median_task_passed'] * 100:.1f}%",
         f"Scorable trials: {overall['scored_trials']}/{overall['trials']} across {overall['tasks']} tasks",
         "Median task tokens: "
