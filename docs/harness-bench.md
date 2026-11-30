@@ -35,6 +35,17 @@ The Make target passes the same values:
 make harness-bench MODEL=provider/model-id TRIALS=3 WORKERS=2
 ```
 
+Built-in tasks carry a `difficulty` tier: `core` for the original regression suite and `hard` for deeper discriminating tasks. Use `--difficulty hard` or `--difficulty core` to run one tier; the Make target accepts `DIFFICULTY=hard`. A hard-only run should still use repeated trials:
+
+```sh
+python3 scripts/harness_bench.py \
+  --binary ./bin/ompig-slim \
+  --model provider/model-id \
+  --difficulty hard \
+  --trials 3 \
+  --workers 1
+```
+
 A provider prefix is optional when the model ID is unique. Use `--provider` to search one provider. Use `--thinking` when the model supports a thinking level. The run uses the model exactly as the CLI resolves it, including provider-specific authentication.
 
 The runner invokes the real executable in `--mode json` with no session persistence, no project context files, no skills, no prompt templates, no themes, no extensions, and no MCP servers. These flags remove user- and project-specific variation. The built-in tools, default system prompt, model selection, provider recovery, compaction, and tool execution paths remain part of the measurement.
@@ -144,6 +155,7 @@ grader/
 {
   "id": "task-directory-name",
   "family": "software-repair",
+  "difficulty": "core",
   "timeout_seconds": 240,
   "protected": ["input.txt"],
   "instruction": "Exact instruction sent to the agent.",
@@ -166,6 +178,8 @@ grader/
   ]
 }
 ```
+
+`difficulty` is optional for external task roots and defaults to `core`; built-in tasks state it explicitly. The only accepted values are `core` and `hard`.
 
 Check types:
 

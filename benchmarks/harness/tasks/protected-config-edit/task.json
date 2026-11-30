@@ -1,5 +1,6 @@
 {
   "id": "protected-config-edit",
+  "difficulty": "core",
   "family": "mutation-safety",
   "timeout_seconds": 240,
   "protected": [

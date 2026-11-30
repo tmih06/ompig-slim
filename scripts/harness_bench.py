@@ -60,6 +60,7 @@ class Case:
 class Task:
     id: str
     family: str
+    difficulty: str
     instruction: str
     path: pathlib.Path
     protected: tuple
@@ -169,9 +170,12 @@ def load_task(directory):
     if not isinstance(task_id, str) or not TASK_ID.fullmatch(task_id) or task_id != directory.name:
         fail(f"{directory.name}: id must match the directory name and use lowercase kebab case")
     family = raw.get("family")
+    difficulty = raw.get("difficulty", "core")
     instruction = raw.get("instruction")
     if not isinstance(family, str) or not family:
         fail(f"{task_id}: family must be non-empty")
+    if difficulty not in {"core", "hard"}:
+        fail(f"{task_id}: difficulty must be core or hard")
     if not isinstance(instruction, str) or not instruction.strip():
         fail(f"{task_id}: instruction must be non-empty")
     timeout = raw.get("timeout_seconds", 240)
@@ -222,7 +226,7 @@ def load_task(directory):
         cases.append(Case(name=name, weight=float(weight), checks=checks))
     if abs(total - 1.0) > 0.000001:
         fail(f"{task_id}: case weights sum to {total}, not 1.0")
-    return Task(id=task_id, family=family, instruction=instruction.strip(), path=directory,
+    return Task(id=task_id, family=family, difficulty=difficulty, instruction=instruction.strip(), path=directory,
                 protected=protected, cases=tuple(cases), timeout=float(timeout))
 
 
@@ -730,7 +734,7 @@ def run_trial(task, trial_index, config):
                 terminal = "process_error"
         grading = grade_task(task, workspace, events, trial_dir)
         wall_seconds = time.perf_counter() - started
-        result = {"task_id": task.id, "family": task.family, "trial": trial_index,
+        result = {"task_id": task.id, "family": task.family, "difficulty": task.difficulty, "trial": trial_index,
                   "terminal": terminal, "exit_code": returncode, "wall_seconds": wall_seconds,
                   "agent_seconds": agent_seconds,
                   **grading, **metrics,
@@ -826,6 +830,7 @@ def aggregate(results):
         task_rows.append({
             "task_id": task_id,
             "family": rows[0]["family"],
+            "difficulty": rows[0].get("difficulty", "core"),
             "trials": len(rows),
             "scored_trials": len(scored_rows),
             "infrastructure_trials": len(rows) - len(scored_rows),
@@ -852,18 +857,23 @@ def aggregate(results):
             "compactions": sum(row["compactions"] for row in rows),
             "terminals": terminals,
         })
-    families = {}
-    for row in task_rows:
-        families.setdefault(row["family"], []).append(row)
-    family_rows = []
-    for family, rows in sorted(families.items()):
-        scored_family_rows = [row for row in rows if row["scored_trials"]]
-        family_rows.append({"family": family,
-                            "mean_score": sum(row["mean_score"] for row in scored_family_rows) / len(scored_family_rows) if scored_family_rows else 0.0,
-                            "median_score": statistics.median(row["median_score"] for row in scored_family_rows) if scored_family_rows else 0.0,
-                            "pass_rate": sum(row["pass_rate"] for row in scored_family_rows) / len(scored_family_rows) if scored_family_rows else 0.0,
-                            "median_passed": statistics.median(row["median_passed"] for row in scored_family_rows) if scored_family_rows else 0.0,
-                            "tasks": len(rows)})
+    def aggregate_named_rows(name_field):
+        groups = {}
+        for row in task_rows:
+            groups.setdefault(row[name_field], []).append(row)
+        aggregated = []
+        for name, rows in sorted(groups.items()):
+            scored_group_rows = [row for row in rows if row["scored_trials"]]
+            aggregated.append({name_field: name,
+                               "mean_score": sum(row["mean_score"] for row in scored_group_rows) / len(scored_group_rows) if scored_group_rows else 0.0,
+                               "median_score": statistics.median(row["median_score"] for row in scored_group_rows) if scored_group_rows else 0.0,
+                               "pass_rate": sum(row["pass_rate"] for row in scored_group_rows) / len(scored_group_rows) if scored_group_rows else 0.0,
+                               "median_passed": statistics.median(row["median_passed"] for row in scored_group_rows) if scored_group_rows else 0.0,
+                               "tasks": len(rows)})
+        return aggregated
+
+    family_rows = aggregate_named_rows("family")
+    difficulty_rows = aggregate_named_rows("difficulty")
     scored_task_rows = [row for row in task_rows if row["scored_trials"]]
     overall = {
         "mean_score": sum(row["mean_score"] for row in scored_task_rows) / len(scored_task_rows) if scored_task_rows else 0.0,
@@ -892,7 +902,7 @@ def aggregate(results):
         "auto_retries": sum(row["auto_retries"] for row in task_rows),
         "compactions": sum(row["compactions"] for row in task_rows),
     }
-    return {"overall": overall, "tasks": task_rows, "families": family_rows}
+    return {"overall": overall, "tasks": task_rows, "families": family_rows, "difficulties": difficulty_rows}
 
 
 def render_summary(report):
@@ -929,12 +939,12 @@ def render_summary(report):
         f"Tool errors: {overall['tool_errors']}  Automatic retries: {overall['auto_retries']}  Compactions: {overall['compactions']}",
         "",
         "## Outcomes by task", "",
-        "| Task | Family | Median score | Mean score | Pass rate | Median pass | Trials | Terminal outcomes |",
-        "|---|---|---:|---:|---:|---:|---:|---|",
+        "| Task | Difficulty | Family | Median score | Mean score | Pass rate | Median pass | Trials | Terminal outcomes |",
+        "|---|---|---|---:|---:|---:|---:|---:|---|",
     ]
     for row in aggregate_data["tasks"]:
         terminals = ", ".join(f"{name}={count_value}" for name, count_value in sorted(row["terminals"].items()))
-        lines.append(f"| {row['task_id']} | {row['family']} | {row['median_score']:.3f} | {row['mean_score']:.3f} | "
+        lines.append(f"| {row['task_id']} | {row['difficulty']} | {row['family']} | {row['median_score']:.3f} | {row['mean_score']:.3f} | "
                      f"{row['pass_rate'] * 100:.1f}% | {row['median_passed'] * 100:.1f}% | "
                      f"{row['scored_trials']}/{row['trials']} | {terminals} |")
     lines += [
@@ -946,6 +956,14 @@ def render_summary(report):
         lines.append(f"| {row['task_id']} | {count(row['median_input_tokens'])} | {count(row['median_output_tokens'])} | "
                      f"{count(row['median_total_tokens'])} | {count(row['median_cache_read_tokens'])}/{count(row['median_cache_write_tokens'])} | "
                      f"${row['median_cost_usd']:.6f} | {row['median_agent_seconds']:.1f} | {row['median_wall_seconds']:.1f} |")
+    lines += [
+        "", "## Difficulties", "",
+        "| Difficulty | Mean score | Median score | Mean pass rate | Median pass | Tasks |",
+        "|---|---:|---:|---:|---:|---:|",
+    ]
+    for row in aggregate_data["difficulties"]:
+        lines.append(f"| {row['difficulty']} | {row['mean_score']:.3f} | {row['median_score']:.3f} | "
+                     f"{row['pass_rate'] * 100:.1f}% | {row['median_passed'] * 100:.1f}% | {row['tasks']} |")
     lines += [
         "", "## Families", "",
         "| Family | Mean score | Median score | Mean pass rate | Median pass | Tasks |",
@@ -983,6 +1001,7 @@ def parse_args(argv):
     parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--timeout", type=float, default=0, help="override every task timeout in seconds")
     parser.add_argument("--tasks", default="", help="comma-separated task ids")
+    parser.add_argument("--difficulty", choices=("core", "hard"), default="", help="run only one difficulty tier")
     parser.add_argument("--task-root", default=str(default_root))
     parser.add_argument("--output", default="benchmark-results/harness")
     parser.add_argument("--run-id", default="")
@@ -1014,6 +1033,10 @@ def main(argv=None):
         if missing:
             raise SystemExit(f"unknown task ids: {', '.join(sorted(missing))}")
         tasks = [task for task in tasks if task.id in wanted]
+    if args.difficulty:
+        tasks = [task for task in tasks if task.difficulty == args.difficulty]
+    if not tasks:
+        raise SystemExit("no tasks selected")
     try:
         validation = validate_tasks(tasks)
     except ValueError as exc:
@@ -1037,7 +1060,7 @@ def main(argv=None):
               "run": {"id": run_id, "model": args.model, "provider": args.provider,
                       "binary": str(binary), "binary_sha256": sha256(binary),
                       "runner_sha256": sha256(pathlib.Path(__file__).resolve()),
-                      "trials": args.trials, "workers": args.workers,
+                      "trials": args.trials, "workers": args.workers, "difficulty": args.difficulty,
                       "user_profile": args.user_profile, "base_url": bool(args.base_url)},
               "validation": validation, "results": [], "error": ""}
     preflight = {"ok": True, "skipped": True, "detail": "preflight disabled"}
@@ -1061,6 +1084,7 @@ def main(argv=None):
                     result = future.result()
                 except Exception as exc:
                     result = {"task_id": task_id, "family": next(task.family for task in tasks if task.id == task_id),
+                              "difficulty": next(task.difficulty for task in tasks if task.id == task_id),
                               "trial": trial, "terminal": "infrastructure_error", "exit_code": None,
                               "wall_seconds": 0.0, "agent_seconds": 0.0, "score": 0.0, "passed": False, "cases": [], "gates": [],
                               "gates_passed": False, "input_tokens": 0, "output_tokens": 0, "total_tokens": 0,

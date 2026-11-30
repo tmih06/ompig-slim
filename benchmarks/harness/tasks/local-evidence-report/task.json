@@ -1,5 +1,6 @@
 {
   "id": "local-evidence-report",
+  "difficulty": "core",
   "family": "evidence-research",
   "timeout_seconds": 240,
   "protected": ["README.md", "docs/incident-alpha.md", "docs/incident-beta.md", "docs/incident-gamma.md", "docs/operations-log.md", "docs/network-notes.md", "docs/inventory.md", "docs/archive-01.md", "docs/archive-02.md"],

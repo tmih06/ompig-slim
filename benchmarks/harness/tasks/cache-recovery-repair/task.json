@@ -1,5 +1,6 @@
 {
   "id": "cache-recovery-repair",
+  "difficulty": "core",
   "family": "incident-recovery",
   "timeout_seconds": 240,
   "protected": [

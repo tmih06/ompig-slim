@@ -1,5 +1,6 @@
 {
   "id": "secret-redaction-report",
+  "difficulty": "core",
   "family": "data-safety",
   "timeout_seconds": 240,
   "protected": [

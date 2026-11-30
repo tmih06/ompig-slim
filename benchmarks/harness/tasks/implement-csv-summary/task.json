@@ -1,5 +1,6 @@
 {
   "id": "implement-csv-summary",
+  "difficulty": "core",
   "family": "software-implementation",
   "timeout_seconds": 240,
   "protected": [

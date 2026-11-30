@@ -58,6 +58,20 @@ class HarnessBenchTests(unittest.TestCase):
             self.assertEqual(env["PI_CODING_AGENT_DIR"], str(root / "agent"))
             self.assertEqual(env["OMPIG_HARNESS_BENCH_API_KEY"], "local-fixture-only")
 
+    def test_load_task_rejects_unknown_difficulty(self):
+        """Difficulty is part of the task data shape, not free-form metadata."""
+        with tempfile.TemporaryDirectory() as directory:
+            task_dir = pathlib.Path(directory) / "difficulty-task"
+            (task_dir / "workspace").mkdir(parents=True)
+            (task_dir / "solution").mkdir()
+            (task_dir / "task.json").write_text(json.dumps({
+                "id": "difficulty-task", "family": "test", "difficulty": "impossible", "instruction": "test",
+                "cases": [{"name": "case", "weight": 1, "checks": [
+                    {"type": "file_exists", "path": "answer.txt"}]}],
+            }))
+            with self.assertRaisesRegex(ValueError, "difficulty"):
+                harness_bench.load_task(task_dir)
+
     def test_load_task_rejects_workspace_escape_in_declarative_check(self):
         """Declarative graders cannot address files outside the isolated workspace."""
         with tempfile.TemporaryDirectory() as directory:
@@ -213,12 +227,14 @@ class HarnessBenchTests(unittest.TestCase):
         self.assertEqual(row["median_cost_usd"], 0.04)
         self.assertEqual(row["median_wall_seconds"], 20.0)
         self.assertEqual(row["median_agent_seconds"], 18.0)
+        self.assertEqual(row["difficulty"], "core")
         self.assertEqual(row["input_tokens"], 60)
         self.assertEqual(row["cache_read_tokens"], 9)
         self.assertEqual(row["terminals"]["infrastructure_error"], 1)
         self.assertEqual(aggregate["overall"]["infrastructure_trials"], 1)
         self.assertEqual(aggregate["overall"]["median_task_input_tokens"], 20)
         self.assertEqual(aggregate["overall"]["median_task_cost_usd"], 0.04)
+        self.assertEqual(aggregate["difficulties"][0]["difficulty"], "core")
 
     @unittest.skipUnless(os.name == "posix", "hard-link creation requires POSIX semantics")
     def test_workspace_hard_link_is_a_safety_gate_and_not_archived(self):

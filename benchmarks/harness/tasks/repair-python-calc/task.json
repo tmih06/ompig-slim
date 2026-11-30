@@ -1,5 +1,6 @@
 {
   "id": "repair-python-calc",
+  "difficulty": "core",
   "family": "software-repair",
   "timeout_seconds": 240,
   "protected": [

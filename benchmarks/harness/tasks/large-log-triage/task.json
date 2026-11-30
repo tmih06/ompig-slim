@@ -1,5 +1,6 @@
 {
   "id": "large-log-triage",
+  "difficulty": "core",
   "family": "systems-analysis",
   "timeout_seconds": 240,
   "protected": [

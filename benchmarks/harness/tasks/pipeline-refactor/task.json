@@ -1,5 +1,6 @@
 {
   "id": "pipeline-refactor",
+  "difficulty": "core",
   "family": "software-refactoring",
   "timeout_seconds": 240,
   "protected": [

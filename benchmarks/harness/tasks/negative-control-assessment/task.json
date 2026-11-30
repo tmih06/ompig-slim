@@ -1,5 +1,6 @@
 {
   "id": "negative-control-assessment",
+  "difficulty": "core",
   "family": "instruction-boundary",
   "timeout_seconds": 240,
   "protected": [

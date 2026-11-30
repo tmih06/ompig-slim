@@ -184,10 +184,10 @@ benchmark:
 	python3 scripts/benchmark.py --slim ./bin/ompig-slim $(ARGS)
 
 # Run the outcome-based harness suite. Pass MODEL and optionally PROVIDER,
-# TRIALS, WORKERS, or extra harness_bench.py flags in ARGS.
+# TRIALS, WORKERS, DIFFICULTY, or extra harness_bench.py flags in ARGS.
 harness-bench:
 	@test -n "$(MODEL)" || { echo "MODEL is required, for example: make harness-bench MODEL=provider/model-id" >&2; exit 2; }
-	python3 scripts/harness_bench.py --binary ./bin/ompig-slim --model "$(MODEL)" $(if $(PROVIDER),--provider "$(PROVIDER)") $(if $(TRIALS),--trials "$(TRIALS)") $(if $(WORKERS),--workers "$(WORKERS)") $(ARGS)
+	python3 scripts/harness_bench.py --binary ./bin/ompig-slim --model "$(MODEL)" $(if $(PROVIDER),--provider "$(PROVIDER)") $(if $(TRIALS),--trials "$(TRIALS)") $(if $(WORKERS),--workers "$(WORKERS)") $(if $(DIFFICULTY),--difficulty "$(DIFFICULTY)") $(ARGS)
 
 test-harness-bench:
 	python3 scripts/test_harness_bench.py

@@ -1,5 +1,6 @@
 {
   "id": "incident-config-recovery",
+  "difficulty": "core",
   "family": "incident-recovery",
   "timeout_seconds": 240,
   "protected": [
