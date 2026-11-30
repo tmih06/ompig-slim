@@ -740,6 +740,8 @@ def run_trial(task, trial_index, config):
             elif returncode:
                 terminal = "process_error"
         grading = grade_task(task, workspace, events, trial_dir)
+        if terminal != "completed":
+            grading["passed"] = False
         wall_seconds = time.perf_counter() - started
         result = {"task_id": task.id, "family": task.family, "difficulty": task.difficulty, "trial": trial_index,
                   "terminal": terminal, "exit_code": returncode, "wall_seconds": wall_seconds,

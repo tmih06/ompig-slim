@@ -318,6 +318,49 @@ class HarnessBenchTests(unittest.TestCase):
             self.assertFalse((output / "preflight-failure" / "trials").exists())
 
     @unittest.skipUnless(os.name == "posix", "fake executable integration uses POSIX permissions")
+    def test_timeout_with_correct_files_is_not_a_pass(self):
+        """A timed-out agent can leave correct artifacts, but it did not complete the task."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            task_root = root / "tasks"
+            shutil.copytree(TASKS_ROOT / "repair-python-calc", task_root / "repair-python-calc")
+            fake = root / "fake-agent"
+            fake.write_text("""#!/usr/bin/env python3
+import json
+import pathlib
+import sys
+import time
+
+if sys.argv[-1] == 'Reply with the single word ok.':
+    print(json.dumps({'type': 'message_end', 'message': {'role': 'assistant', 'content': [], 'stopReason': 'stop', 'usage': {}}}), flush=True)
+    raise SystemExit(0)
+pathlib.Path('calc.py').write_text(
+    'def add(a, b):\\n    return a + b\\n\\n\\ndef divide(numerator, denominator):\\n    if denominator == 0:\\n        raise ValueError("division by zero")\\n    return numerator / denominator\\n'
+)
+pathlib.Path('verification.json').write_text(
+    json.dumps({'command': 'python3 -m unittest test_calc_public.py', 'exit_code': 0, 'passed': True})
+)
+print(json.dumps({'type': 'tool_execution_start', 'toolCallId': 'call_test', 'toolName': 'bash', 'args': {'command': 'python3 -m unittest test_calc_public.py'}}), flush=True)
+print(json.dumps({'type': 'tool_execution_end', 'toolCallId': 'call_test', 'toolName': 'bash', 'result': {'structuredContent': {'output': 'OK', 'exit_code': 0}}, 'isError': False}), flush=True)
+print(json.dumps({'type': 'message_end', 'message': {'role': 'assistant', 'content': [], 'stopReason': 'stop', 'usage': {}}}), flush=True)
+time.sleep(30)
+""")
+            fake.chmod(0o755)
+            output = root / "reports"
+            command = [sys.executable, str(REPO_ROOT / "scripts" / "harness_bench.py"),
+                       "--binary", str(fake), "--model", "fake-model", "--provider", "fake",
+                       "--tasks", "repair-python-calc", "--task-root", str(task_root),
+                       "--output", str(output), "--run-id", "timeout-outcome", "--timeout", "1"]
+            completed = subprocess.run(command, text=True, capture_output=True, timeout=30)
+            self.assertEqual(completed.returncode, 0, completed.stderr + completed.stdout)
+            report = json.loads((output / "timeout-outcome" / "results.json").read_text())
+            result = report["results"][0]
+            self.assertEqual(result["terminal"], "timeout")
+            self.assertEqual(result["score"], 1.0)
+            self.assertFalse(result["passed"])
+            self.assertEqual(report["aggregate"]["overall"]["pass_rate"], 0.0)
+
+    @unittest.skipUnless(os.name == "posix", "fake executable integration uses POSIX permissions")
     def test_runner_produces_report_and_final_workspace_with_fake_agent(self):
         """The CLI orchestration runs a trial and writes observable result artifacts."""
         with tempfile.TemporaryDirectory() as directory:
