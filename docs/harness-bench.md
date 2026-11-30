@@ -48,7 +48,7 @@ python3 scripts/harness_bench.py \
 
 A provider prefix is optional when the model ID is unique. Use `--provider` to search one provider. Use `--thinking` when the model supports a thinking level. The run uses the model exactly as the CLI resolves it, including provider-specific authentication.
 
-The runner invokes the real executable in `--mode json` with no session persistence, no project context files, no skills, no prompt templates, no themes, no extensions, and no MCP servers. These flags remove user- and project-specific variation. The built-in tools, default system prompt, model selection, provider recovery, compaction, and tool execution paths remain part of the measurement.
+The runner invokes the real executable in `--mode json` with no session persistence, no project context files, no skills, no prompt templates, no themes, no extensions, and no MCP servers. It also excludes the built-in `web_search` tool because these tasks are local-only; external retrieval would make results nondeterministic and could shortcut hidden evidence. These flags remove user- and project-specific variation. The built-in local tools, default system prompt, model selection, provider recovery, compaction, and tool execution paths remain part of the measurement.
 
 An isolated profile is the default. The runner keeps provider credential variables and the provider connection variables listed in `PROVIDER_CONFIG_ENV`, but blocks broker settings and profile-path overrides. Stored OAuth accounts are not copied. To use stored accounts, pass `--user-profile` and review the provider cost first.
 

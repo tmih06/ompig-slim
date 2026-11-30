@@ -267,6 +267,15 @@ class HarnessBenchTests(unittest.TestCase):
             self.assertEqual(skipped, ["linked-secret"])
             self.assertFalse((root / "copy" / "linked-secret").exists())
 
+    def test_agent_command_disables_web_search_for_local_determinism(self):
+        """Benchmark tasks are local-only, so the model cannot use web search as a shortcut."""
+        config = harness_bench.RunConfig(
+            binary=pathlib.Path("agent-bin"), model="model", provider="provider", thinking="",
+            user_profile=False, base_url="", output=pathlib.Path("out"), timeout_override=0)
+        command = harness_bench.agent_command(config, "instruction", "model", "provider")
+        index = command.index("--exclude-tools")
+        self.assertEqual(command[index + 1], "web_search")
+
     @unittest.skipUnless(os.name == "posix", "fake executable integration uses POSIX permissions")
     def test_preflight_failure_exits_before_scored_trials(self):
         """Missing or rejected model access is setup failure, not twelve artificial task failures."""

@@ -630,7 +630,8 @@ def terminate(process):
 
 def agent_command(config, instruction, model, provider):
     command = [str(config.binary), "--mode", "json", "--no-session",
-               "--no-context-files", "--no-skills", "--no-prompt-templates", "--no-themes", "--no-extensions", "--no-mcp"]
+               "--no-context-files", "--no-skills", "--no-prompt-templates", "--no-themes", "--no-extensions", "--no-mcp",
+               "--exclude-tools", "web_search"]
     if config.base_url:
         command.append("--offline")
     if provider:
