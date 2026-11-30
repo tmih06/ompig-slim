@@ -259,6 +259,19 @@ def sha256(path):
     return digest.hexdigest()
 
 
+def tree_sha256(path):
+    root = pathlib.Path(path)
+    digest = hashlib.sha256()
+    files = sorted(child for child in root.rglob("*") if child.is_file())
+    for child in files:
+        digest.update(child.relative_to(root).as_posix().encode())
+        digest.update(b"\0")
+        with child.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1 << 20), b""):
+                digest.update(chunk)
+    return digest.hexdigest()
+
+
 def subset_matches(expected, actual):
     if isinstance(expected, dict):
         if not isinstance(actual, dict):
@@ -774,6 +787,7 @@ def preflight_model(config):
 
 
 def validate_task(task):
+    package_sha256 = tree_sha256(task.path)
     with tempfile.TemporaryDirectory(prefix=f"harness-oracle-{task.id}-") as temporary:
         root = pathlib.Path(temporary)
         oracle_workspace = root / "oracle"
@@ -790,7 +804,8 @@ def validate_task(task):
         if abs(empty["score"]) > 0.000001:
             cases = ",".join(case["name"] for case in empty["cases"] if case["passed"]) or "none"
             fail(f"{task.id}: untouched workspace scored {empty['score']:.2f}, expected 0.00; passed cases={cases}")
-    return {"task_id": task.id, "oracle_score": oracle["score"], "empty_score": empty["score"]}
+    return {"task_id": task.id, "oracle_score": oracle["score"], "empty_score": empty["score"],
+            "package_sha256": package_sha256}
 
 
 def validate_tasks(tasks):
@@ -1021,6 +1036,7 @@ def main(argv=None):
     report = {"schema": 1,
               "run": {"id": run_id, "model": args.model, "provider": args.provider,
                       "binary": str(binary), "binary_sha256": sha256(binary),
+                      "runner_sha256": sha256(pathlib.Path(__file__).resolve()),
                       "trials": args.trials, "workers": args.workers,
                       "user_profile": args.user_profile, "base_url": bool(args.base_url)},
               "validation": validation, "results": [], "error": ""}

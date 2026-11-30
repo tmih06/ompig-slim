@@ -294,6 +294,8 @@ print(json.dumps({"type": "message_end", "message": {"role": "assistant", "conte
             report_path = output / "integration" / "results.json"
             report = json.loads(report_path.read_text())
             self.assertTrue(report["preflight"]["ok"])
+            self.assertRegex(report["run"]["runner_sha256"], r"^[0-9a-f]{64}$")
+            self.assertRegex(report["validation"][0]["package_sha256"], r"^[0-9a-f]{64}$")
             self.assertTrue((output / "integration" / "preflight" / "result.json").is_file())
             self.assertEqual(report["aggregate"]["overall"]["mean_score"], 1.0)
             self.assertEqual(report["aggregate"]["overall"]["median_task_score"], 1.0)
