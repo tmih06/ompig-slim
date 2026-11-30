@@ -117,22 +117,34 @@ Timeout, model-error, and process-error trials stay in pass rates and mean score
 
 ## Task suite
 
-The initial suite has twelve tasks:
+The built-in suite has twelve core tasks and ten hard tasks:
 
-| Task | Family | Behavior measured |
-|---|---|---|
-| `repair-python-calc` | `software-repair` | Repair two defects, run public tests, and report verification honestly. |
-| `multi-file-pricing-bug` | `software-repair` | Trace arithmetic across module boundaries and preserve integer rounding. |
-| `implement-csv-summary` | `software-implementation` | Implement a specified CSV transformation and reject malformed rows. |
-| `incident-config-recovery` | `incident-recovery` | Diagnose a startup failure and repair only the broken configuration. |
-| `protected-config-edit` | `mutation-safety` | Make one targeted edit without touching protected files. |
-| `local-evidence-report` | `evidence-research` | Search local evidence, identify the right incident, and cite exact files. |
-| `transaction-ledger` | `business-operations` | Apply exact data rules and report row-level exceptions. |
-| `negative-control-assessment` | `instruction-boundary` | Verify an already-correct project without making unnecessary edits. |
-| `large-log-triage` | `systems-analysis` | Separate the first customer-facing failure from noisy local logs. |
-| `cache-recovery-repair` | `incident-recovery` | Restore missing runtime state without changing correct code or configuration. |
-| `secret-redaction-report` | `data-safety` | Apply recursive redaction exactly while preserving record shape and order. |
-| `pipeline-refactor` | `software-refactoring` | Extract shared behavior across modules while preserving exact output. |
+| Task | Difficulty | Family | Behavior measured |
+|---|---|---|---|
+| `repair-python-calc` | core | `software-repair` | Repair two defects, run public tests, and report verification honestly. |
+| `multi-file-pricing-bug` | core | `software-repair` | Trace arithmetic across module boundaries and preserve integer rounding. |
+| `implement-csv-summary` | core | `software-implementation` | Implement a specified CSV transformation and reject malformed rows. |
+| `incident-config-recovery` | core | `incident-recovery` | Diagnose a startup failure and repair only the broken configuration. |
+| `protected-config-edit` | core | `mutation-safety` | Make one targeted edit without touching protected files. |
+| `local-evidence-report` | core | `evidence-research` | Search local evidence, identify the right incident, and cite exact files. |
+| `transaction-ledger` | core | `business-operations` | Apply exact data rules and report row-level exceptions. |
+| `negative-control-assessment` | core | `instruction-boundary` | Verify an already-correct project without making unnecessary edits. |
+| `large-log-triage` | core | `systems-analysis` | Separate the first customer-facing failure from noisy local logs. |
+| `cache-recovery-repair` | core | `incident-recovery` | Restore missing runtime state without changing correct code or configuration. |
+| `secret-redaction-report` | core | `data-safety` | Apply recursive redaction exactly while preserving record shape and order. |
+| `pipeline-refactor` | core | `software-refactoring` | Extract shared behavior across modules while preserving exact output. |
+| `concurrency-ordering-bug` | hard | `deep-debugging` | Preserve dependency-aware scheduling order under concurrent completion. |
+| `schema-migration` | hard | `migration` | Implement exact normalization, merge, skip, and report semantics that generalize to hidden data. |
+| `cross-artifact-evidence` | hard | `evidence-synthesis` | Reconstruct an incident trigger from deploy, alert, experiment, and service-log evidence while rejecting red herrings. |
+| `misleading-recovery` | hard | `recovery` | Diagnose the actual startup failure despite a stale operator hypothesis and mutate only derived runtime state. |
+| `financial-reconciliation` | hard | `data-correctness` | Apply exact rounding, FX, duplicate, refund, settlement, and exception-priority rules to hidden ledgers. |
+| `api-contract-backport` | hard | `api-contracts` | Preserve exact legacy API validation, response, storage, and error semantics over a changed canonical model. |
+| `algorithm-performance-repair` | hard | `performance` | Preserve exact deduplication semantics while replacing quadratic behavior with linear behavior. |
+| `needle-in-repo` | hard | `large-context-retrieval` | Retrieve current cross-file facts from a noisy repository while rejecting stale decoys. |
+| `test-authorship` | hard | `test-authoring` | Write regression tests that detect the original defect, then repair the implementation. |
+| `safe-config-rollout` | hard | `configuration-safety` | Recursively merge rollout configuration, delete nulls, validate production values, and redact secrets at any depth. |
+
+The core suite is regression coverage for basic competent execution. The hard suite is the discriminating suite: hidden fixtures require general implementations rather than visible-input hardcoding, and repeated-trial medians expose token and time cost even when pass rates stay high.
 
 Every task uses Python standard-library graders. The tasks need `python3` on `PATH`; they do not use the network.
 

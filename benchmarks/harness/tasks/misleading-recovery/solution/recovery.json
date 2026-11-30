@@ -1,0 +1,1 @@
+{"action": "replaced_stale_cache", "command": "python3 service/app.py --once", "exit_code": 0, "passed": true}

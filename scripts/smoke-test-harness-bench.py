@@ -27,6 +27,23 @@ def bash_action(command):
     return {"name": "bash", "args": {"command": command}}
 
 
+def solution_overlay_actions(task_id):
+    solution_root = TASKS_ROOT / task_id / "solution"
+    actions = []
+    for path in sorted(item for item in solution_root.rglob("*") if item.is_file()):
+        relative = path.relative_to(solution_root).as_posix()
+        actions.append(write_action(relative, path.read_text()))
+    return actions
+
+
+def hard_task_actions(instruction):
+    for manifest in sorted(TASKS_ROOT.glob("*/task.json")):
+        data = json.loads(manifest.read_text())
+        if data.get("difficulty") == "hard" and instruction == data.get("instruction"):
+            return data["id"], solution_overlay_actions(data["id"])
+    return "", []
+
+
 def task_actions(instruction):
     if instruction.startswith("Repair the failing calculator"):
         return "repair-python-calc", [
@@ -96,7 +113,7 @@ def task_actions(instruction):
             bash_action("python3 -m unittest test_pipeline_public.py"),
             write_action("verification.json", solution("pipeline-refactor", "verification.json")),
         ]
-    return "", []
+    return hard_task_actions(instruction)
 
 
 def first_user_text(messages):
@@ -182,7 +199,7 @@ def main():
                        "--binary", str(binary), "--model", "bench/model",
                        "--base-url", f"http://127.0.0.1:{server.server_port}/v1",
                        "--output", str(output), "--run-id", "smoke", "--workers", "1"]
-            result = subprocess.run(command, text=True, capture_output=True, timeout=120)
+            result = subprocess.run(command, text=True, capture_output=True, timeout=240)
             if result.returncode:
                 raise RuntimeError(f"harness_bench exited {result.returncode}\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}")
             report_path = output / "smoke" / "results.json"

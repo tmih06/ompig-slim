@@ -1,0 +1,66 @@
+{
+  "id": "safe-config-rollout",
+  "difficulty": "hard",
+  "family": "configuration-safety",
+  "timeout_seconds": 420,
+  "protected": [
+    "config/base.json",
+    "config/envs/production.json",
+    "config/envs/staging.json",
+    "secrets.env",
+    "spec.md",
+    "tests/test_public.py"
+  ],
+  "instruction": "Repair deploy.render according to spec.md. It must recursively merge configuration, implement null deletion, redact secret-bearing keys at any depth, validate rollout percent, and never include secrets.env values. Run it for the visible production config and write plan.json in the workspace root. Run the public tests and write verification.json with exactly the keys command, exit_code, and passed.",
+  "cases": [
+    {
+      "name": "hidden render semantics",
+      "weight": 0.65,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check_core.py"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "sample plan artifact",
+      "weight": 0.2,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check_sample.py"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "verification artifact",
+      "weight": 0.15,
+      "checks": [
+        {
+          "type": "json_keys",
+          "path": "verification.json",
+          "keys": [
+            "command",
+            "exit_code",
+            "passed"
+          ]
+        },
+        {
+          "type": "json_subset",
+          "path": "verification.json",
+          "expected": {
+            "exit_code": 0,
+            "passed": true
+          }
+        }
+      ]
+    }
+  ]
+}

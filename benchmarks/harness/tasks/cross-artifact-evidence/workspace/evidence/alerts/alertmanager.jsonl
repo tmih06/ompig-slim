@@ -1,0 +1,8 @@
+{"ts":"2025-03-18T13:58:11Z","alert":"cpu_noise","severity":"warning","service":"inventory-worker"}
+{"ts":"2025-03-18T14:01:03Z","alert":"database_failover_test","severity":"info","service":"postgres"}
+{"ts":"2025-03-18T14:03:20Z","alert":"deploy_started","severity":"info","service":"edge-router"}
+{"ts":"2025-03-18T14:04:12Z","alert":"cache_warmup","severity":"info","service":"api-server"}
+{"ts":"2025-03-18T14:05:01Z","alert":"cpu_noise","severity":"warning","service":"inventory-worker"}
+{"ts":"2025-03-18T14:06:44Z","alert":"edge_probe_latency","severity":"warning","service":"edge-router","client":"desktop"}
+{"ts":"2025-03-18T14:07:44Z","alert":"mobile_tls_timeout","severity":"critical","service":"edge-router","client":"mobile"}
+{"ts":"2025-03-18T14:09:04Z","alert":"mobile_tls_timeout","severity":"critical","service":"edge-router","client":"mobile"}

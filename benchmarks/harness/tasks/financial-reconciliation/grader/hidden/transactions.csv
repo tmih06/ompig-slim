@@ -1,0 +1,13 @@
+id,merchant,type,gross_cents,currency,fee_bps,settled_at,original_id
+t1,shop-a,sale,1000,USD,100,2025-04-01,
+t2,shop-b,sale,2000,EUR,150,2025-04-01,
+t2,shop-b,sale,2000,EUR,150,2025-04-01,
+t3,shop-a,refund,-500,USD,100,2025-04-02,t1
+t4,shop-a,refund,-100,USD,100,2025-04-02,missing
+t5,shop-c,sale,1000,USD,100,2025-04-01,
+t6,shop-d,sale,1000,USD,100,2025-04-01,
+t7,shop-e,sale,1000,USD,100,,
+t8,shop-f,sale,bad,USD,100,2025-04-01,
+t9,shop-g,sale,-100,USD,100,2025-04-01,
+t10,shop-h,sale,1,USD,5000,2025-04-01,
+t11,shop-i,sale,3,EUR,333,2025-04-01,

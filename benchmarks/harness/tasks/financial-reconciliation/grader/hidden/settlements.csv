@@ -1,0 +1,11 @@
+transaction_id,settled_cents,currency
+t1,1000,USD
+t2,2000,EUR
+t3,500,USD
+t4,100,USD
+t6,999,USD
+t7,1000,USD
+t8,0,USD
+t9,100,USD
+t10,1,USD
+t11,3,EUR

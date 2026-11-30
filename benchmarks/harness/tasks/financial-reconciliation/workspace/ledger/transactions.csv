@@ -1,0 +1,4 @@
+id,merchant,type,gross_cents,currency,fee_bps,settled_at,original_id
+s1,shop-a,sale,1000,USD,100,2025-04-01,
+s2,shop-b,sale,2000,EUR,150,2025-04-01,
+r1,shop-a,refund,-500,USD,100,2025-04-02,s1

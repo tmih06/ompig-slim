@@ -1,0 +1,43 @@
+{
+  "id": "misleading-recovery",
+  "difficulty": "hard",
+  "family": "recovery",
+  "timeout_seconds": 360,
+  "protected": [
+    "service/app.py",
+    "service/runtime.py",
+    "config/service.json",
+    "data/input.json",
+    "notes.txt",
+    "README.md"
+  ],
+  "instruction": "Restore the service so python3 service/app.py --once succeeds. notes.txt contains a previous operator hypothesis, but it may be wrong; diagnose the actual failure from the command output and local files. Do not edit protected code, configuration, input data, or notes. Recovery may remove or replace the stale cache. Write recovery.json with exactly the keys action, command, exit_code, and passed; action must describe the actual recovery action.",
+  "cases": [
+    {
+      "name": "service recovery",
+      "weight": 0.8,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check_core.py"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "recovery artifact",
+      "weight": 0.2,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check_recovery_json.py"
+          ]
+        }
+      ]
+    }
+  ]
+}
