@@ -1,0 +1,136 @@
+# FrontierHarness Arena evaluation
+
+[FrontierHarness Arena](https://arena.frontierharness.org/) evaluates coding-agent harnesses on the public Harbor dataset `frontier-harness-eval/frontier-harness-eval-lite`: 25 command-line tasks, four attempts per task and model in the published leaderboard. Harbor tasks are not the same shape as the local `benchmarks/harness/tasks/` suite. Each Arena task has an `instruction.md`, a Docker environment, an optional oracle solution, and verifier tests.
+
+This repository has an optional Harbor adapter in `benchmarks/arena/`. It uploads a static Linux amd64 `ompig-slim` binary into each task container, runs it in `--mode json` with an isolated profile, records the raw event stream, and reports whole-prompt input tokens, output tokens, cache-read tokens, cost, and the final stop reason to Harbor.
+
+A local Harbor run is useful for task selection and adapter debugging. The official Arena participation path is Runta; submit only runs produced under the Arena rules.
+
+## Install Harbor and download the dataset
+
+Keep Harbor out of the project dependency tree:
+
+```sh
+python3 -m venv /tmp/harbor-venv
+/tmp/harbor-venv/bin/pip install -r benchmarks/arena/requirements.txt
+mkdir -p /tmp/frontier-harness-lite
+cd /tmp/frontier-harness-lite
+/tmp/harbor-venv/bin/harbor download frontier-harness-eval/frontier-harness-eval-lite
+```
+
+The download creates `/tmp/frontier-harness-lite/frontier-harness-eval-lite/<task>/`.
+
+## Platform requirement
+
+The published Arena images are `linux/amd64`. On an x86-64 host they run directly. On an ARM64 Linux host, install QEMU binfmt support first:
+
+```sh
+docker run --privileged --rm tonistiigi/binfmt --install amd64
+```
+
+This changes the host kernel's binfmt registrations; use a disposable benchmark machine or understand that before running it. Emulation is functional but not equivalent to the hosted x86 workers. In local validation, the `fix-git` oracle performed the correct Git recovery, but its verifier's `uvx` runner segfaulted under QEMU. Tasks whose verifiers use piped Python directly, including `fix-code-vulnerability` and `kv-store-grpc`, completed successfully. Prefer native x86-64 or hosted execution for measurements.
+
+## Validate tasks with the oracle
+
+Oracle runs do not use a model. They verify that Harbor, Docker, the task image, the reference action, and the verifier fit together:
+
+```sh
+cd /tmp/frontier-harness-lite
+/tmp/harbor-venv/bin/harbor run \
+  -p frontier-harness-eval-lite/fix-code-vulnerability \
+  -a oracle \
+  --job-name oracle-fix-vuln \
+  -o /tmp/harbor-jobs
+```
+
+Read `/tmp/harbor-jobs/oracle-fix-vuln/result.json` and the trial's `verifier/` artifacts. A reward of `1.0` means the task and infrastructure are coherent. Oracle validation is not an ompig-slim result.
+
+## Build the container binary
+
+Arena images are amd64, even when the host is ARM64:
+
+```sh
+make build-arena-agent
+file bin/ompig-slim-linux-amd64
+```
+
+The target uses `CGO_ENABLED=0`, so the uploaded binary is static and does not depend on the task image's libc.
+
+## Run ompig-slim on one Arena task
+
+Put the repository root on `PYTHONPATH` so Harbor can import the adapter. Use a provider/model pair that ompig-slim can resolve inside the container and that does not depend on host-only OAuth state. For example, with an OpenAI-compatible key:
+
+```sh
+cd /tmp/frontier-harness-lite
+OPENAI_API_KEY=... PYTHONPATH=/path/to/ompig-slim \
+/tmp/harbor-venv/bin/harbor run \
+  -p frontier-harness-eval-lite/fix-code-vulnerability \
+  -a benchmarks.arena.ompig_harbor_agent:OmpigSlimAgent \
+  -m openai/<model-id> \
+  --ak binary_path=/path/to/ompig-slim/bin/ompig-slim-linux-amd64 \
+  --job-name ompig-arena-smoke \
+  -o /tmp/harbor-jobs
+```
+
+For an OpenAI-compatible endpoint or gateway, add:
+
+```sh
+  --base-url https://endpoint.example/v1 \
+  --api-format openai_chat_completions
+```
+
+The adapter writes a temporary custom provider entry inside the isolated container profile. It does not modify the host profile. `context_window` and `max_output_tokens` can be overridden with `--ak` when the endpoint needs exact values.
+
+The adapter deliberately does not copy `~/.pi`, `~/.config`, broker state, stored OAuth accounts, or profile databases into the container. Pass explicit environment credentials instead. A host login to Devin or another OAuth provider is not automatically available inside Arena containers.
+
+Harbor writes:
+
+```text
+/tmp/harbor-jobs/<job>/result.json
+/tmp/harbor-jobs/<job>/<trial>/agent/ompig-events.jsonl
+/tmp/harbor-jobs/<job>/<trial>/agent/ompig-stderr.log
+/tmp/harbor-jobs/<job>/<trial>/verifier/
+```
+
+Inspect artifacts before sharing them. They can contain model output and task-file contents, although the adapter never writes credential values into `models.json`.
+
+## Deterministic adapter fixture
+
+`benchmarks/arena/fixture_server.py` is an OpenAI-compatible fixture that emits one shell command read from `/tmp/arena-fixture-command.txt`, then stops. It exists to prove the adapter's upload, inference transport, tool-call execution, event accounting, and verifier plumbing without provider quota. It is not a model, does not measure capability, and must never be used for a reported benchmark result.
+
+Run the unit-level adapter checks with:
+
+```sh
+make test-arena-adapter
+```
+
+A container-level fixture run can be produced by writing one harmless command to a temporary file and passing it explicitly:
+
+```sh
+printf 'echo adapter-fixture-ok >/tmp/adapter-fixture-ok\n' >/tmp/arena-command.txt
+cd /tmp/frontier-harness-lite
+OPENAI_API_KEY=fixture PYTHONPATH=/path/to/ompig-slim \
+/tmp/harbor-venv/bin/harbor run \
+  -p frontier-harness-eval-lite/fix-code-vulnerability \
+  -a benchmarks.arena.ompig_harbor_agent:OmpigSlimAgent \
+  -m openai/fixture \
+  --base-url http://127.0.0.1:18081/v1 \
+  --api-format openai_chat_completions \
+  --ak binary_path=/path/to/ompig-slim/bin/ompig-slim-linux-amd64 \
+  --ak smoke_fixture_command_path=/tmp/arena-command.txt \
+  -o /tmp/harbor-jobs
+```
+
+The verifier normally fails because the harmless fixture command does not solve the task. The expected evidence is a completed agent run, one bash tool execution in `ompig-events.jsonl`, and token totals in Harbor's `result.json`. A passing verifier under this fixture proves plumbing only if the command happened to solve the task; it is still not a benchmark score.
+
+## Arena scoring differences
+
+Arena's public rules differ from the local harness suite:
+
+- timeouts are still graded and keep the verifier's result;
+- infrastructure errors are excluded;
+- reward hacking is counted as failure;
+- pass rate is verifier passes divided by scored attempts;
+- cost uses reported tokens times list prices.
+
+Do not compare Arena pass rates directly with `docs/harness-bench.md` strict passes. The local suite requires a completed terminal outcome and exact weighted artifacts; Arena grades whatever final container state the verifier sees.

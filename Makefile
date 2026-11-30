@@ -4,10 +4,15 @@ GOEXE := $(shell $(GO) env GOEXE)
 PREFIX ?= $(HOME)/.local
 BINDIR ?= $(PREFIX)/bin
 
-.PHONY: deps hooks build build-broker build-broker-image build-workspace-image run install check test race vet gate gate-quick smoke smoke-built release release-publish benchmark harness-bench test-harness-bench test-install test-self-update test-broker-container test-broker-cluster test-broker-codex-usage test-extensions
+.PHONY: deps hooks build build-broker build-arena-agent build-broker-image build-workspace-image run install check test race vet gate gate-quick smoke smoke-built release release-publish benchmark harness-bench test-harness-bench test-arena-adapter test-install test-self-update test-broker-container test-broker-cluster test-broker-codex-usage test-extensions
 
 build:
 	$(GO) build -mod=vendor -trimpath -ldflags="-s -w" -o bin/ompig-slim$(GOEXE) ./cmd/ompig-slim
+
+# Arena task images are linux/amd64. This static binary is the artifact uploaded
+# into Harbor task containers by benchmarks/arena/ompig_harbor_agent.py.
+build-arena-agent:
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -mod=vendor -trimpath -ldflags="-s -w" -o bin/ompig-slim-linux-amd64 ./cmd/ompig-slim
 
 # Unmodified dependencies are restored locally; the patched PiG tree stays tracked.
 deps:
@@ -27,7 +32,7 @@ else
 	fi
 endif
 
-build build-broker run install check test race vet: | deps hooks
+build build-arena-agent build-broker run install check test race vet: | deps hooks
 
 build-broker:
 	$(GO) build -mod=vendor -trimpath -ldflags="-s -w" -o bin/ompig-slim-broker$(GOEXE) ./cmd/ompig-slim-broker
@@ -192,3 +197,6 @@ harness-bench:
 test-harness-bench:
 	python3 scripts/test_harness_bench.py
 	python3 scripts/harness_bench.py --validate
+
+test-arena-adapter:
+	python3 scripts/test_arena_adapter.py
