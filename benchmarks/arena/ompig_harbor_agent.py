@@ -44,7 +44,7 @@ class OmpigSlimAgent(BaseInstalledAgent):
     )
     MODEL_CONNECTION = ModelConnectionSpec(
         base_url_destination_names={"default": None},
-        agent_provider_access=ProviderAccess(api_key_candidate_names=["OPENAI_API_KEY"]),
+        agent_provider_access=ProviderAccess(api_key_candidate_names=["OPENAI_API_KEY", "DEVIN_API_KEY"]),
         supported_api_formats=[
             ModelApiFormat.OPENAI_CHAT_COMPLETIONS,
             ModelApiFormat.OPENAI_RESPONSES,
@@ -155,6 +155,25 @@ class OmpigSlimAgent(BaseInstalledAgent):
         }}}
         return json.dumps(config, indent=2) + "\n"
 
+    def _devin_models_json(self, model_id: str) -> str:
+        context_window = 262_144 if model_id == "swe-2-1" else self.options.context_window
+        max_tokens = 65_536 if model_id == "swe-2-1" else self.options.max_output_tokens
+        config = {"providers": {"devin": {
+            "api": "devin-agent",
+            "baseUrl": "https://server.codeium.com",
+            "apiKey": "$OMPIG_DEVIN_API_KEY",
+            "models": [{
+                "id": model_id,
+                "name": model_id,
+                "reasoning": self.options.reasoning_effort not in (None, "off"),
+                "input": ["text"],
+                "contextWindow": context_window,
+                "maxTokens": max_tokens,
+                "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
+            }],
+        }}}
+        return json.dumps(config, indent=2) + "\n"
+
     @override
     async def configure(self, environment: BaseEnvironment) -> None:
         await self.exec_as_agent(
@@ -178,6 +197,15 @@ class OmpigSlimAgent(BaseInstalledAgent):
                 remote_path=f"{self._PROFILE_DIR}/models.json",
                 filename="models.json",
             )
+        elif self.model_name:
+            provider, model_id = self._parse_model_name(self.model_name)
+            if provider == "devin":
+                await self._upload_config_text(
+                    environment,
+                    content=self._devin_models_json(model_id),
+                    remote_path=f"{self._PROFILE_DIR}/models.json",
+                    filename="models.json",
+                )
 
     @with_prompt_template
     async def run(
@@ -208,6 +236,8 @@ class OmpigSlimAgent(BaseInstalledAgent):
             env["OMPIG_ARENA_API_KEY"] = self.model_connection.api_key or "arena-local-fixture"
             env["PI_OFFLINE"] = "1"
             env["PIG_OFFLINE"] = "1"
+        elif provider == "devin" and self.model_connection.api_key:
+            env["OMPIG_DEVIN_API_KEY"] = self.model_connection.api_key
 
         web_flags = "--exclude-tools web_search " if self.options and self.options.disable_web_search else ""
         thinking = f"--thinking {shlex.quote(self.options.reasoning_effort)} " if self.options and self.options.reasoning_effort else ""

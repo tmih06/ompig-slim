@@ -81,6 +81,25 @@ For an OpenAI-compatible endpoint or gateway, add:
 
 The adapter writes a temporary custom provider entry inside the isolated container profile. It does not modify the host profile. `context_window` and `max_output_tokens` can be overridden with `--ak` when the endpoint needs exact values.
 
+For Devin, export a direct Devin API credential as `DEVIN_API_KEY` and select it explicitly:
+
+```sh
+cd /tmp/frontier-harness-lite
+DEVIN_API_KEY=... PYTHONPATH=/path/to/ompig-slim \
+/tmp/harbor-venv/bin/harbor run \
+  -p frontier-harness-eval-lite/fix-code-vulnerability \
+  -a benchmarks.arena.ompig_harbor_agent:OmpigSlimAgent \
+  -m devin/swe-2-1 \
+  --api-key-name DEVIN_API_KEY \
+  --ak binary_path=/path/to/ompig-slim/bin/ompig-slim-linux-amd64 \
+  --job-name ompig-devin-fix-vuln \
+  -o /tmp/harbor-jobs
+```
+
+The adapter writes a container-local `devin` provider entry using the `devin-agent` transport. For `swe-2-1` it records a 262,144-token context window and 65,536 output tokens, matching the host-discovered model metadata. Devin usage currently reports zero prices in this configuration, so Harbor's `cost_usd` is not evidence that provider usage was free; use token counts as the efficiency signal.
+
+Like other Harbor agents, this injects the credential into the task container's agent execution environment. Run it only on tasks and machines whose container contents you trust, never commit the value, and inspect artifacts before sharing them. Harbor redacts sensitive environment values in its persisted configuration and scrubs exact matches from trial artifacts, but the model and task code can still observe the environment inside the container. This is the standard Harbor credential boundary, not a secret-safe sandbox.
+
 The adapter deliberately does not copy `~/.pi`, `~/.config`, broker state, stored OAuth accounts, or profile databases into the container. Pass explicit environment credentials instead. A host login to Devin or another OAuth provider is not automatically available inside Arena containers.
 
 Harbor writes:
@@ -93,6 +112,22 @@ Harbor writes:
 ```
 
 Inspect artifacts before sharing them. They can contain model output and task-file contents, although the adapter never writes credential values into `models.json`.
+
+## Local validation evidence
+
+Validated on 2026-11-30 with Harbor 0.27.0 on an ARM64 Linux host using QEMU amd64 emulation. Local artifacts were copied to the ignored `benchmark-results/arena/` directory; they are evidence for inspection, not committed test fixtures.
+
+| Run | Artifact | Result | Meaning |
+|---|---|---|---|
+| oracle `fix-code-vulnerability` | `benchmark-results/arena/oracle-fix-vuln/` | reward 1.0 | task and infrastructure coherent |
+| oracle `kv-store-grpc` | `benchmark-results/arena/oracle-kv-store/` | reward 1.0 | second task and infrastructure coherent |
+| oracle `fix-git` | `benchmark-results/arena/oracle-fix-git/` | oracle action completed; verifier crashed in `uvx` under QEMU | platform limitation, not an ompig-slim failure |
+| deterministic fixture `fix-code-vulnerability` | `benchmark-results/arena/ompig-final-fixture-vuln/` | reward 1.0 | adapter plumbing only; not a model result |
+| Devin `swe-2-1` `fix-code-vulnerability` | `benchmark-results/arena/ompig-devin-fix-vuln-modelcfg/` | reward 1.0, 1/1 trials | first real local ompig-slim Arena trial |
+
+The real Devin run finished in 2m42s total under emulation: 1m44s agent execution and about 44s verification. It used 80,763 whole-prompt input tokens by Harbor/Pi accounting (including 22,528 cache-read tokens), 1,622 output tokens, and 0 cache-write tokens across 11 assistant turns. Harbor reported `cost_usd: 0.0` because the Devin model metadata used in the container has zero prices; treat cost as unavailable rather than free. The run's `agent/ompig-stderr.log` is empty, the final event stream completed normally, and a literal scan of the copied artifacts found no occurrence of the credential value.
+
+This is a one-task local validation result. It is not an Arena leaderboard score, not four attempts per task, not the 25-task lite set, and not eligible for official submission because the official path requires Runta execution.
 
 ## Deterministic adapter fixture
 
