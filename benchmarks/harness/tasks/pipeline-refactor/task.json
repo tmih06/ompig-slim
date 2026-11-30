@@ -7,7 +7,7 @@
     "names.txt",
     "test_pipeline_public.py"
   ],
-  "instruction": "Refactor the name pipeline as README.md specifies. Extract shared normalization into pipeline/normalize.py and make the existing modules use it. Do not modify README.md, names.txt, or test_pipeline_public.py. Run python3 -m unittest test_pipeline_public.py after the refactor. Create verification.json as an object with exactly these keys: command set to the command you ran, exit_code set to its numeric exit code, and passed set to true only when the tests passed.",
+  "instruction": "Refactor the name pipeline as README.md specifies. Extract shared normalization into pipeline/normalize.py and make the existing modules import that helper directly rather than through another pipeline module. Do not modify README.md, names.txt, or test_pipeline_public.py. Run python3 -m unittest test_pipeline_public.py after the refactor. Create verification.json as an object with exactly these keys: command set to the command you ran, exit_code set to its numeric exit code, and passed set to true only when the tests passed.",
   "cases": [
     {
       "name": "refactor behavior",

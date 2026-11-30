@@ -1,6 +1,6 @@
 # Pipeline refactor
 
-The report pipeline duplicates name normalization and the copies disagree. Extract the shared behavior into `pipeline/normalize.py` as a `normalize_name` function. Make both `pipeline/ingest.py` and `pipeline/report.py` use that function.
+The report pipeline duplicates name normalization and the copies disagree. Extract the shared behavior into `pipeline/normalize.py` as a `normalize_name` function. Make both `pipeline/ingest.py` and `pipeline/report.py` import `normalize_name` directly from `pipeline/normalize.py`; do not re-export it through another pipeline module.
 
 The required normalization is: trim leading and trailing whitespace, collapse internal whitespace runs to one space, and lowercase the result.
 
