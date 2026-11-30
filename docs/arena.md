@@ -129,6 +129,10 @@ The real Devin run finished in 2m42s total under emulation: 1m44s agent executio
 
 This is a one-task local validation result. It is not an Arena leaderboard score, not four attempts per task, not the 25-task lite set, and not eligible for official submission because the official path requires Runta execution.
 
+## Next decision
+
+Choose whether FrontierHarness Arena should remain a local validation harness or become an official submission effort. Official participation needs a Runta evaluation on suitable x86-64 infrastructure, an explicitly approved portable provider credential, and a decision about who pays for or sponsors the full 25-task, four-attempt evaluation. The local ARM64+QEMU result proves the ompig-slim adapter and one real task execution, but it does not answer that submission question.
+
 ## Deterministic adapter fixture
 
 `benchmarks/arena/fixture_server.py` is an OpenAI-compatible fixture that emits one shell command read from `/tmp/arena-fixture-command.txt`, then stops. It exists to prove the adapter's upload, inference transport, tool-call execution, event accounting, and verifier plumbing without provider quota. It is not a model, does not measure capability, and must never be used for a reported benchmark result.
