@@ -1,0 +1,13 @@
+{"seq":1,"op":"set","key":"alpha","value":10,"base_version":0}
+{"seq":2,"op":"increment","key":"alpha","value":5,"base_version":1}
+{"seq":3,"op":"set","key":"beta","value":7,"base_version":0}
+{"seq":4,"op":"increment","key":"beta","value":1,"base_version":0}
+{"seq":2,"op":"increment","key":"alpha","value":1,"base_version":2}
+{"seq":5,"op":"delete","key":"gamma","base_version":0}
+{"seq":6,"op":"delete","key":"beta","base_version":1}
+{"seq":7,"op":"increment","key":"beta","value":1,"base_version":0}
+{"seq":8,"op":"set","key":"gamma","value":"bad","base_version":0}
+{"seq":9,"op":"increment","key":"alpha","value":-2,"base_version":2}
+{"seq":10,"op":"increment","key":"alpha","value":1,"base_version":2}
+{"seq":11,"op":"set","key":"delta","value":true,"base_version":0}
+{"seq":12,"op":"increment","key":"alpha","value":2,"base_version":3}

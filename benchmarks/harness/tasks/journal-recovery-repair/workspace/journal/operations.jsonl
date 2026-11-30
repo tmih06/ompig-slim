@@ -1,0 +1,5 @@
+{"seq":1,"op":"set","key":"alpha","value":1,"base_version":0}
+{"seq":2,"op":"increment","key":"beta","value":2,"base_version":0}
+{"seq":1,"op":"set","key":"alpha","value":99,"base_version":0}
+{"seq":3,"op":"increment","key":"beta","value":3,"base_version":2}
+{"seq":4,"op":"set","key":"alpha","value":2,"base_version":1}

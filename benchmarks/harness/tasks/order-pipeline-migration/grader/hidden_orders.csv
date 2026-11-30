@@ -1,0 +1,14 @@
+order_id,customer_email,sku,quantity,unit_price_cents,status,created_at
+ord-1, USER@EXAMPLE.COM , aa-1 ,1,100,paid,2025-04-01T10:00:00Z
+ord-1,user@example.com,BB-2,2,50,paid,2025-04-01T10:00:00Z
+ord-2,a@example.com,A-1,1,100,paid,2025-04-01T10:00:00Z
+ord-2,b@example.com,B-1,1,100,paid,2025-04-01T10:00:00Z
+bad,c@example.com,A-1,1,100,paid,2025-04-01T10:00:00Z
+ord-3,bad-email,A-1,1,100,paid,2025-04-01T10:00:00Z
+ord-4,c@example.com,bad!,1,100,paid,2025-04-01T10:00:00Z
+ord-5,c@example.com,A-1,0,100,paid,2025-04-01T10:00:00Z
+ord-6,c@example.com,A-1,1,-1,paid,2025-04-01T10:00:00Z
+ord-7,c@example.com,A-1,1,100,pending,2025-04-01T10:00:00Z
+ord-8,c@example.com,A-1,1,100,paid,04/01/2025
+ord-9,d@example.com,Z-9,2,30,placed,2025-04-02T11:00:00Z
+ord-9,d@example.com,z-9,3,20,placed,2025-04-02T11:00:00Z

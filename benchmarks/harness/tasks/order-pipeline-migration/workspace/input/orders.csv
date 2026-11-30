@@ -1,0 +1,4 @@
+order_id,customer_email,sku,quantity,unit_price_cents,status,created_at
+ord-1,USER@example.com, aa-1 ,1,100,paid,2025-04-01T10:00:00Z
+ord-1,user@example.com,BB-2,2,50,paid,2025-04-01T10:00:00Z
+ord-2,bad-email,A-1,1,100,paid,2025-04-01T10:00:00Z

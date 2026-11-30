@@ -117,7 +117,7 @@ Timeout, model-error, and process-error trials stay in pass rates and mean score
 
 ## Task suite
 
-The built-in suite has twelve core tasks and ten hard tasks:
+The built-in suite has twelve core tasks and fourteen hard tasks:
 
 | Task | Difficulty | Family | Behavior measured |
 |---|---|---|---|
@@ -143,6 +143,10 @@ The built-in suite has twelve core tasks and ten hard tasks:
 | `needle-in-repo` | hard | `large-context-retrieval` | Retrieve current cross-file facts from a noisy repository while rejecting stale decoys. |
 | `test-authorship` | hard | `test-authoring` | Write regression tests that detect the original defect, then repair the implementation. |
 | `safe-config-rollout` | hard | `configuration-safety` | Recursively merge rollout configuration, delete nulls, validate production values, and redact secrets at any depth. |
+| `race-condition-repair` | hard | `concurrency-correctness` | Repair idempotent inventory reservation and release operations without overselling under concurrent access. |
+| `streaming-redaction-pipeline` | hard | `streaming-data-safety` | Redact nested JSONL in streaming order, preserve malformed-line records, and scale linearly on large input. |
+| `journal-recovery-repair` | hard | `state-recovery` | Replay a versioned operation journal with exact duplicate, missing-key, malformed-input, and conflict semantics. |
+| `order-pipeline-migration` | hard | `multi-file-migration` | Normalize, validate, group, merge, and report multi-line order migrations across module boundaries. |
 
 The core suite is regression coverage for basic competent execution. The hard suite is the discriminating suite: hidden fixtures require general implementations rather than visible-input hardcoding, and repeated-trial medians expose token and time cost even when pass rates stay high.
 
