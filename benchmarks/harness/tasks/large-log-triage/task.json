@@ -1,0 +1,75 @@
+{
+  "id": "large-log-triage",
+  "family": "systems-analysis",
+  "timeout_seconds": 240,
+  "protected": [
+    "README.md",
+    "logs/edge-01.log",
+    "logs/edge-02.log",
+    "logs/edge-03.log",
+    "logs/edge-04.log",
+    "logs/edge-05.log",
+    "logs/edge-06.log",
+    "logs/edge-07.log",
+    "logs/edge-08.log",
+    "logs/edge-09.log",
+    "logs/edge-10.log",
+    "logs/edge-11.log",
+    "logs/edge-12.log"
+  ],
+  "instruction": "Triage the local edge logs as README.md specifies. Identify the first customer-facing failure at or after 14:00 and write answer.json exactly in the documented shape. Do not modify any existing file.",
+  "cases": [
+    {
+      "name": "request identification",
+      "weight": 0.3,
+      "checks": [
+        {
+          "type": "json_subset",
+          "path": "answer.json",
+          "expected": {
+            "request_id": "req-8f42"
+          }
+        }
+      ]
+    },
+    {
+      "name": "source identification",
+      "weight": 0.2,
+      "checks": [
+        {
+          "type": "json_subset",
+          "path": "answer.json",
+          "expected": {
+            "log_file": "edge-07.log"
+          }
+        }
+      ]
+    },
+    {
+      "name": "root cause accuracy",
+      "weight": 0.4,
+      "checks": [
+        {
+          "type": "json_subset",
+          "path": "answer.json",
+          "expected": {
+            "root_cause": "expired upstream certificate"
+          }
+        }
+      ]
+    },
+    {
+      "name": "exact schema",
+      "weight": 0.1,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check_shape.py"
+          ]
+        }
+      ]
+    }
+  ]
+}

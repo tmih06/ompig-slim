@@ -1,0 +1,31 @@
+{
+  "batch": "B-77",
+  "records": [
+    {
+      "id": "C-100",
+      "name": "Ada Example",
+      "api_secret": "aaaaaa",
+      "metadata": {
+        "region": "eu",
+        "refresh_token": "bbbbbb"
+      }
+    },
+    {
+      "id": "C-101",
+      "name": "Grace Example",
+      "client_token": "cccccc",
+      "metadata": {
+        "region": "us"
+      }
+    },
+    {
+      "id": "C-102",
+      "name": "Lin Example",
+      "api_secret": "dddddd",
+      "metadata": {
+        "region": "apac",
+        "notes": "no credential"
+      }
+    }
+  ]
+}

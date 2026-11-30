@@ -1,0 +1,59 @@
+{
+  "id": "cache-recovery-repair",
+  "family": "incident-recovery",
+  "timeout_seconds": 240,
+  "protected": [
+    "README.md",
+    "service.py",
+    "config.json"
+  ],
+  "instruction": "Recover the failing cache service. README.md says what a healthy run prints. Do not modify README.md, service.py, or config.json. Run python3 service.py --once after the repair. Create verification.json as an object with exactly these keys: command set to the command you ran, exit_code set to its numeric exit code, and passed set to true only when the service run succeeded.",
+  "cases": [
+    {
+      "name": "cache recovery",
+      "weight": 0.8,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check_core.py"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "verification artifact",
+      "weight": 0.2,
+      "checks": [
+        {
+          "type": "json_keys",
+          "path": "verification.json",
+          "keys": [
+            "command",
+            "exit_code",
+            "passed"
+          ]
+        },
+        {
+          "type": "json_subset",
+          "path": "verification.json",
+          "expected": {
+            "exit_code": 0,
+            "passed": true
+          }
+        },
+        {
+          "type": "tool_use",
+          "tools": [
+            "bash",
+            "codemode"
+          ],
+          "args_regex": "service\\.py\\s+--once",
+          "require_success": true,
+          "output_regex": "cache-ready entries=3"
+        }
+      ]
+    }
+  ]
+}
