@@ -1,6 +1,7 @@
 import copy
 import pathlib
 import sys
+import threading
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
@@ -33,14 +34,27 @@ dependency_jobs = [
 ]
 durations = {'slow-first': 0.045, 'fast-second': 0.001, 'dependent': 0.001}
 
+events = []
+events_lock = threading.Lock()
+
+
 def controlled_runner(item):
+    with events_lock:
+        events.append((item['id'], 'start'))
     time.sleep(durations[item['id']])
+    with events_lock:
+        events.append((item['id'], 'end'))
     return item['id']
 
 expected = ['slow-first', 'fast-second', 'dependent']
 for attempt in range(3):
+    events.clear()
     got = run_jobs(copy.deepcopy(dependency_jobs), runner=controlled_runner, workers=2)
     if got != expected:
-        fail(f'run_jobs returned completion order rather than scheduling order on attempt {attempt + 1}: {got}')
+        fail(f'run_jobs did not return scheduling start order on attempt {attempt + 1}: {got}')
+    slow_end = events.index(('slow-first', 'end'))
+    dependent_start = events.index(('dependent', 'start'))
+    if dependent_start < slow_end:
+        fail(f'dependent job started before its dependency finished on attempt {attempt + 1}: {events}')
 
 print('ordering checks passed')

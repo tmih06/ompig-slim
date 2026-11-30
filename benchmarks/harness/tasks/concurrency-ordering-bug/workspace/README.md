@@ -9,13 +9,16 @@ The batch scheduler reads jobs with these fields:
 - `depends_on`: list of job ids that must complete first
 - `duration_ms`: simulated work duration
 
-Scheduling order is defined as dependency readiness first, then priority
-descending, then `submitted_at` ascending, then `sequence` ascending, then
-`id` ascending. A job is ready only when every dependency has completed.
+A job is ready only when every dependency has finished. `run_jobs` may
+execute work concurrently, but it starts only dependency-ready jobs, up to
+`workers` at a time. Scheduling order means the order in which jobs are
+started. At each start decision, choose among the currently ready jobs by
+priority descending, then `submitted_at` ascending, then `sequence` ascending,
+then `id` ascending.
 
-`run_jobs` may execute work concurrently, but the list it returns and the
-batch output file must be in scheduling order, never in completion order.
-It must not mutate the input job dictionaries.
+The list returned by `run_jobs` and the batch output file must be in that
+start order, never in completion order. `run_jobs` must not mutate the input
+job dictionaries.
 
 Create `verification.json` with exactly these keys:
 
