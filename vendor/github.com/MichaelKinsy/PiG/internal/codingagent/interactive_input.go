@@ -919,10 +919,10 @@ func (m *InteractiveMode) interruptGestureKeyText(key interruptGestureKey) strin
 	return fallback
 }
 
-func (m *InteractiveMode) refreshInterruptGuide(now time.Time) {
+func (m *InteractiveMode) refreshInterruptGuide(now time.Time) bool {
 	indicator := m.activeStatusIndicator
 	if indicator == nil {
-		return
+		return false
 	}
 	hint := ""
 	if key, ok := m.interruptGesture.active(m.runGen, now); ok {
@@ -931,6 +931,13 @@ func (m *InteractiveMode) refreshInterruptGuide(now time.Time) {
 	if indicator.Hint != hint {
 		indicator.Hint = hint
 		m.reconfigureRemoteEditor()
+	}
+	return true
+}
+
+func (m *InteractiveMode) presentInterruptGuide(key interruptGestureKey, now time.Time) {
+	if !m.refreshInterruptGuide(now) {
+		m.showStatus("Press " + m.interruptGestureKeyText(key) + " again within half a second to interrupt")
 	}
 }
 
@@ -1052,7 +1059,7 @@ func (m *InteractiveMode) handleEditorAction(ctx context.Context, action keyActi
 			return nil
 		}
 		m.interruptGesture.arm(interruptGestureEscape, m.runGen, now)
-		m.refreshInterruptGuide(now)
+		m.presentInterruptGuide(interruptGestureEscape, now)
 		m.tuiInst.Render()
 
 	case outcomeWorkingClearOrInterrupt:
@@ -1062,7 +1069,7 @@ func (m *InteractiveMode) handleEditorAction(ctx context.Context, action keyActi
 		now := time.Now()
 		if !editorEmpty {
 			m.interruptGesture.arm(interruptGestureCtrlC, m.runGen, now)
-			m.refreshInterruptGuide(now)
+			m.presentInterruptGuide(interruptGestureCtrlC, now)
 			m.ClearEditor()
 			return nil
 		}
@@ -1071,7 +1078,7 @@ func (m *InteractiveMode) handleEditorAction(ctx context.Context, action keyActi
 			return nil
 		}
 		m.interruptGesture.arm(interruptGestureCtrlC, m.runGen, now)
-		m.refreshInterruptGuide(now)
+		m.presentInterruptGuide(interruptGestureCtrlC, now)
 		m.tuiInst.Render()
 
 	case outcomeClearEditor:

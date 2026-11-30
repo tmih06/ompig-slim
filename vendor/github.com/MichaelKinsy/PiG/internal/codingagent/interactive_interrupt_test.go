@@ -264,6 +264,20 @@ func TestCompactionEscapeDoesNotArmWorkingInterrupt(t *testing.T) {
 	}
 }
 
+func TestInterruptGuideFallsBackWhenStatusHidden(t *testing.T) {
+	m, session := newInterruptGestureTestMode(t, nil)
+	m.clearStatusIndicator("")
+
+	pressInterruptTestKey(t, m, "\x1b")
+	if session.aborts != 0 {
+		t.Fatal("first Escape without a status indicator aborted the run")
+	}
+	transcript := widthx.StripAnsi(strings.Join(m.chatContainer.Render(120), "\n"))
+	if !strings.Contains(transcript, "Press escape again within half a second to interrupt") {
+		t.Fatalf("hidden-status interrupt guide missing from transcript: %q", transcript)
+	}
+}
+
 func TestRetryWaitShowsInterruptGuide(t *testing.T) {
 	m, _ := newInterruptGestureTestMode(t, nil)
 	m.showRetryStatusIndicator(1, 2, 3000, "fixture quota reset")
