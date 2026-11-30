@@ -69,7 +69,7 @@ the binary:
 `openai-completions`, `openai-responses`, `azure-openai-responses`,
 `openai-codex-responses`, `anthropic-messages`, `google-generative-ai`,
 `google-vertex`, `bedrock-converse-stream`, `mistral-conversations`,
-`pi-messages`.
+`devin-agent`, `pi-messages`.
 
 `openai-completions` also decodes Mistral's structured streaming content:
 `text` parts become assistant text, and `thinking` parts become thinking blocks.
