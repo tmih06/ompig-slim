@@ -547,7 +547,7 @@ func NewSettingsSelectorComponent(config SettingsConfig, callbacks SettingsCallb
 		toggle("cache-miss-notices", "Cache miss notices", "Show transcript notices for cache costs and provider recovery diagnostics", config.ShowCacheMissNotices),
 		cycle("quiet-startup", "Quiet startup", "Disable verbose printing at startup (header: keep only the startup header)", config.QuietStartup.String(), "true", "header", "false"),
 		cycle("default-project-trust", "Default project trust", "Fallback behavior when no extension or saved trust decision decides project trust", defaultProjectTrustLabel(config.DefaultProjectTrust), trustLabels...),
-		cycle("double-escape-action", "Double-escape action", "Action when pressing Escape twice with empty editor", config.DoubleEscapeAction, doubleEscapeActions()...),
+		cycle("double-escape-action", "Double-escape action", "Action when pressing Escape twice while idle with an empty editor", config.DoubleEscapeAction, doubleEscapeActions()...),
 		cycle("tree-filter-mode", "Tree filter mode", "Default filter when opening /tree", config.TreeFilterMode, "default", "no-tools", "user-only", "labeled-only", "all"),
 		// pig divergence (D80): configurable input privacy leaves the upstream setting order intact.
 		toggle("mask-secret-input", "Mask secret input", "ompig-slim default: hide secret input with a count and last four characters; false shows the whole value.", config.MaskSecretInput),

@@ -149,9 +149,9 @@ func drawBuiltInHeader(in builtInHeaderKey, bindings *tui.TUIKeybindingsManager)
 	var instructions string
 	if expanded {
 		instructions = withLogo(join([]string{
-			hint("app.interrupt", "to interrupt"),
+			rawHint(key("app.interrupt")+" twice", "to interrupt"),
 			hint("app.clear", "to clear"),
-			rawHint(key("app.clear")+" twice", "to exit"),
+			rawHint(key("app.clear")+" twice", "to interrupt work or exit idle"),
 			hint("app.exit", "to exit (empty)"),
 			hint("app.suspend", "to suspend"),
 			hint("tui.editor.deleteToLineEnd", "to delete to end"),
@@ -171,7 +171,7 @@ func drawBuiltInHeader(in builtInHeaderKey, bindings *tui.TUIKeybindingsManager)
 		}, "\n"))
 	} else {
 		instructions = join([]string{
-			hint("app.interrupt", "interrupt"),
+			rawHint(key("app.interrupt")+" twice", "interrupt"),
 			rawHint(key("app.clear")+"/"+key("app.exit"), "clear/exit"),
 			rawHint("/", "commands"),
 			unless(bashStripped, rawHint("!", "bash")),

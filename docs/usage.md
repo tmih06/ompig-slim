@@ -42,7 +42,9 @@ appended to the conversation rather than rewriting its cached prefix.
 | `Alt+W` | fold the task/quota widget to its border control |
 | `Alt+A` | Agent Hub (live subagents) |
 | `↓` on an empty prompt | open the subagent tree below the status line; `↑`/`↓` select, `Enter` inspect, `Esc` close |
-| `Esc` | interrupt |
+| `Esc` twice quickly | interrupt active work; the first press shows the guide in the working status |
+| `Ctrl+C` while working | clear a non-empty prompt; press again quickly with an empty prompt to interrupt |
+| `Ctrl+C` while idle | clear a non-empty prompt; press again quickly to exit |
 
 Default shortcuts are the same on every OS. Your `~/.pi/agent/keybindings.json`
 overrides still apply. macOS calls the Alt key Option. Terminal key mappings can
@@ -59,7 +61,7 @@ counts, token usage, and recorded cost in your terminal. Saved sessions include 
 Use `/goal <objective>` (or `/goal set <objective>`) to start working autonomously;
 `/goal pause`, `/goal resume`, `/goal complete`, and `/goal drop` control it. An active goal continues on
 its own until you stop it, and a goal that reports the same blocker three times pauses itself and asks for
-the missing input ([goal contract](goal.md)). Interrupting with `Esc` or `/goal pause` takes effect
+the missing input ([goal contract](goal.md)). Interrupting with a quick double `Esc` or `/goal pause` takes effect
 immediately and starts no further turn, and an ordinary follow-up afterwards does not resume the objective:
 only `/goal resume` does, and it restarts the same paused objective. `ompig-slim --help` lists every flag.
 
