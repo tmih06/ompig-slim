@@ -52,7 +52,7 @@ The runner invokes the real executable in `--mode json` with no session persiste
 
 An isolated profile is the default. The runner keeps provider credential variables and the provider connection variables listed in `PROVIDER_CONFIG_ENV`, but blocks broker settings and profile-path overrides. Stored OAuth accounts are not copied. To use stored accounts, pass `--user-profile` and review the provider cost first.
 
-The isolated profile writes benchmark retry settings: `waitForUsageReset` is false and `maxDelayMs` is 15000. Waiting hours for a quota reset is useful interactively, but it would only consume the task timeout in a measured trial. `--user-profile` keeps the user's retry settings.
+The isolated profile writes benchmark retry settings: `waitForUsageReset` is false, `maxDelayMs` is 15000, and `maxRetries` is 2. Waiting hours for a quota reset is useful interactively, but it would only consume the task timeout in a measured trial. `--user-profile` keeps the user's retry settings.
 
 Before task trials, the runner sends one small readiness request (`PREFLIGHT_PROMPT`) through the same model, profile, and CLI flags. A missing credential, unresolved model, unavailable endpoint, or provider error aborts the run with exit status 2 instead of filling every task with meaningless failures. Preflight events and usage are written under `preflight/`; they are not included in task score or token aggregates. Use `--no-preflight` only when this extra model request is unacceptable.
 
@@ -112,8 +112,9 @@ Terminal outcomes mean different things:
 | `protocol_error` | The executable wrote malformed JSON events. |
 | `process_error` | The executable exited nonzero without a recorded model or protocol error. |
 | `infrastructure_error` | The benchmark runner could not execute or grade the trial. |
+| `provider_quota_error` | The final model error was provider quota, rate-limit, or usage-limit exhaustion. |
 
-Timeout, model-error, and process-error trials stay in pass rates and mean scores. Infrastructure errors are visible in terminal counts but excluded from score rates because they measure the benchmark machine rather than the agent. Rerun infrastructure errors before comparing results.
+Timeout, model-error, and process-error trials stay in pass rates and mean scores. Infrastructure and provider-quota errors are visible in terminal counts but excluded from score rates because they measure the benchmark machine or provider account capacity rather than the agent. Quota errors can appear after a run starts even when preflight passed; rerun those tasks before comparing results.
 
 ## Task suite
 

@@ -223,11 +223,18 @@ class HarnessBenchTests(unittest.TestCase):
              "cache_read_tokens": 0, "cache_write_tokens": 0, "cost_usd": 0.0,
              "wall_seconds": 0.0, "agent_seconds": 0.0, "score": 0.0, "passed": False,
              "tool_errors": 0, "compactions": 0, "auto_retries": 0},
+            {"task_id": "task", "family": "family", "terminal": "provider_quota_error",
+             "input_tokens": 0, "output_tokens": 0, "total_tokens": 0,
+             "cache_read_tokens": 0, "cache_write_tokens": 0, "cost_usd": 0.0,
+             "wall_seconds": 0.0, "agent_seconds": 0.0, "score": 0.0, "passed": False,
+             "tool_errors": 0, "compactions": 0, "auto_retries": 0},
         ]
         aggregate = harness_bench.aggregate(results)
         row = aggregate["tasks"][0]
-        self.assertEqual(row["trials"], 4)
+        self.assertEqual(row["trials"], 5)
         self.assertEqual(row["scored_trials"], 3)
+        self.assertEqual(row["unscored_trials"], 2)
+        self.assertEqual(row["infrastructure_trials"], 1)
         self.assertAlmostEqual(row["mean_score"], (1.0 + 0.5 + 1.0) / 3)
         self.assertEqual(row["median_score"], 1.0)
         self.assertAlmostEqual(row["pass_rate"], 2 / 3)
@@ -244,7 +251,9 @@ class HarnessBenchTests(unittest.TestCase):
         self.assertEqual(row["input_tokens"], 60)
         self.assertEqual(row["cache_read_tokens"], 9)
         self.assertEqual(row["terminals"]["infrastructure_error"], 1)
+        self.assertEqual(row["terminals"]["provider_quota_error"], 1)
         self.assertEqual(aggregate["overall"]["infrastructure_trials"], 1)
+        self.assertEqual(aggregate["overall"]["unscored_trials"], 2)
         self.assertEqual(aggregate["overall"]["median_task_input_tokens"], 20)
         self.assertEqual(aggregate["overall"]["median_task_cost_usd"], 0.04)
         self.assertEqual(aggregate["difficulties"][0]["difficulty"], "core")
@@ -266,6 +275,16 @@ class HarnessBenchTests(unittest.TestCase):
             skipped = harness_bench.copy_final_workspace(workspace, root / "copy")
             self.assertEqual(skipped, ["linked-secret"])
             self.assertFalse((root / "copy" / "linked-secret").exists())
+
+    def test_event_metrics_records_final_quota_error(self):
+        """Quota exhaustion is distinguishable from a genuine model-output failure."""
+        metrics = harness_bench.event_metrics([
+            {"type": "message_end", "message": {"role": "assistant", "content": [], "stopReason": "error",
+                                                "errorMessage": "Devin stream error resource_exhausted: rate limit"}},
+        ])
+        self.assertEqual(metrics["final_stop_reason"], "error")
+        self.assertIn("resource_exhausted", metrics["final_error_message"])
+        self.assertTrue(harness_bench.QUOTA_ERROR.search(metrics["final_error_message"]))
 
     def test_agent_command_disables_web_search_for_local_determinism(self):
         """Benchmark tasks are local-only, so the model cannot use web search as a shortcut."""

@@ -17,6 +17,8 @@ import tempfile
 import time
 
 PASS_THRESHOLD = 1.0
+UNSCORED_TERMINALS = {"infrastructure_error", "provider_quota_error"}
+QUOTA_ERROR = re.compile(r"(resource_exhausted|rate limit|usage limit|quota|429)", re.IGNORECASE)
 PREFLIGHT_PROMPT = "Reply with the single word ok."
 TASK_ID = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 BASIC_ENV = (
@@ -323,7 +325,7 @@ def event_metrics(events):
         "input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "cost_usd": 0.0,
         "cache_read_tokens": 0, "cache_write_tokens": 0,
         "tool_calls": {}, "tool_errors": 0, "turns": 0, "model_errors": 0,
-        "compactions": 0, "final_text": "", "final_stop_reason": "",
+        "compactions": 0, "final_text": "", "final_stop_reason": "", "final_error_message": "",
         "auto_retries": 0, "error_messages": [], "malformed_events": 0,
     }
     for event in events:
@@ -354,6 +356,7 @@ def event_metrics(events):
             if stop == "error":
                 metrics["model_errors"] += 1
                 error_message = str(message.get("errorMessage") or "")
+                metrics["final_error_message"] = error_message
                 if error_message and error_message not in metrics["error_messages"] and len(metrics["error_messages"]) < 5:
                     metrics["error_messages"].append(error_message)
             metrics["final_text"] = text_of(message)
@@ -590,7 +593,7 @@ def write_bench_settings(agent):
         "extensionsAutoUpgrade": False,
         # Benchmark trials must terminate. Waiting hours for a provider quota reset is
         # useful in an interactive session but only obscures the measured outcome here.
-        "retry": {"waitForUsageReset": False, "maxDelayMs": 15000},
+        "retry": {"waitForUsageReset": False, "maxDelayMs": 15000, "maxRetries": 2},
     }
     path = agent / "settings.json"
     path.write_text(json.dumps(settings, indent=2) + "\n")
@@ -730,7 +733,10 @@ def run_trial(task, trial_index, config):
             if malformed_events:
                 terminal = "protocol_error"
             elif metrics["final_stop_reason"] == "error":
-                terminal = "model_error"
+                if QUOTA_ERROR.search(metrics.get("final_error_message", "")):
+                    terminal = "provider_quota_error"
+                else:
+                    terminal = "model_error"
             elif returncode:
                 terminal = "process_error"
         grading = grade_task(task, workspace, events, trial_dir)
@@ -823,7 +829,7 @@ def aggregate(results):
         tasks.setdefault(result["task_id"], []).append(result)
     task_rows = []
     for task_id, rows in sorted(tasks.items()):
-        scored_rows = [row for row in rows if row["terminal"] != "infrastructure_error"]
+        scored_rows = [row for row in rows if row["terminal"] not in UNSCORED_TERMINALS]
         scores = [row["score"] for row in scored_rows]
         terminals = {}
         for row in rows:
@@ -834,7 +840,8 @@ def aggregate(results):
             "difficulty": rows[0].get("difficulty", "core"),
             "trials": len(rows),
             "scored_trials": len(scored_rows),
-            "infrastructure_trials": len(rows) - len(scored_rows),
+            "unscored_trials": len(rows) - len(scored_rows),
+            "infrastructure_trials": sum(1 for row in rows if row["terminal"] == "infrastructure_error"),
             "mean_score": sum(scores) / len(scores) if scores else 0.0,
             "median_score": statistics.median(scores) if scores else 0.0,
             "pass_rate": sum(1 for row in scored_rows if row["passed"]) / len(scored_rows) if scored_rows else 0.0,
@@ -892,6 +899,7 @@ def aggregate(results):
         "tasks": len(task_rows),
         "trials": sum(row["trials"] for row in task_rows),
         "scored_trials": sum(row["scored_trials"] for row in task_rows),
+        "unscored_trials": sum(row["unscored_trials"] for row in task_rows),
         "infrastructure_trials": sum(row["infrastructure_trials"] for row in task_rows),
         "input_tokens": sum(row["input_tokens"] for row in task_rows),
         "output_tokens": sum(row["output_tokens"] for row in task_rows),
