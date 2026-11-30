@@ -278,6 +278,21 @@ func TestInterruptGuideFallsBackWhenStatusHidden(t *testing.T) {
 	}
 }
 
+func TestInterruptGuideFallsBackWhenStatusCannotRenderHint(t *testing.T) {
+	m, session := newInterruptGestureTestMode(t, nil)
+	m.editor.SetWorkingStatusIndicator(nil)
+	m.activeWorkingIndicatorEmbedded = false
+
+	pressInterruptTestKey(t, m, "\x1b")
+	if session.aborts != 0 {
+		t.Fatal("first Escape with an unembedded status indicator aborted the run")
+	}
+	transcript := widthx.StripAnsi(strings.Join(m.chatContainer.Render(120), "\n"))
+	if !strings.Contains(transcript, "Press escape again within half a second to interrupt") {
+		t.Fatalf("unembedded-status interrupt guide missing from transcript: %q", transcript)
+	}
+}
+
 func TestRetryWaitShowsInterruptGuide(t *testing.T) {
 	m, _ := newInterruptGestureTestMode(t, nil)
 	m.showRetryStatusIndicator(1, 2, 3000, "fixture quota reset")

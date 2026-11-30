@@ -924,21 +924,35 @@ func (m *InteractiveMode) refreshInterruptGuide(now time.Time) bool {
 	if indicator == nil {
 		return false
 	}
+	live := m.interruptGesture.live(m.runGen, now)
+	if !live && !m.interruptGesture.at.IsZero() {
+		m.interruptGesture.reset()
+	}
 	hint := ""
-	if key, ok := m.interruptGesture.active(m.runGen, now); ok {
-		hint = "Press " + m.interruptGestureKeyText(key) + " again to interrupt"
+	if live {
+		hint = "Press " + m.interruptGestureKeyText(m.interruptGesture.key) + " again to interrupt"
 	}
 	if indicator.Hint != hint {
 		indicator.Hint = hint
+		indicator.Invalidate()
 		m.reconfigureRemoteEditor()
 	}
-	return true
+	return m.activeWorkingIndicatorEmbedded
 }
 
-func (m *InteractiveMode) presentInterruptGuide(key interruptGestureKey, now time.Time) {
+func (m *InteractiveMode) armInterruptGesture(key interruptGestureKey, now time.Time) {
+	m.interruptGesture.arm(key, m.runGen, now)
 	if !m.refreshInterruptGuide(now) {
 		m.showStatus("Press " + m.interruptGestureKeyText(key) + " again within half a second to interrupt")
 	}
+}
+
+func (m *InteractiveMode) disarmInterruptGesture() {
+	if m.interruptGesture.at.IsZero() {
+		return
+	}
+	m.interruptGesture.reset()
+	m.refreshInterruptGuide(time.Now())
 }
 
 // abortActiveRun preserves the existing interrupt effects after the deliberate
@@ -968,8 +982,7 @@ func (m *InteractiveMode) handleEditorAction(ctx context.Context, action keyActi
 	// delete-char-forward binding rather than exit.
 	editorEmpty := m.editor.Text() == ""
 	if action != actionInterrupt && action != actionClearEditor {
-		m.interruptGesture.reset()
-		m.refreshInterruptGuide(time.Now())
+		m.disarmInterruptGesture()
 	}
 	// pig divergence (D228): Terminal.app sends Option+Up as plain Up, so with an empty editor and a queued message plain Up is the dequeue key there.
 	if action == actionInsert && tui.MatchesKeyID(data, "up") && m.appleTerminalUpDequeues() {
@@ -983,7 +996,7 @@ func (m *InteractiveMode) handleEditorAction(ctx context.Context, action keyActi
 	if m.editor.AutocompleteOpen() {
 		switch action {
 		case actionInterrupt:
-			m.interruptGesture.reset()
+			m.disarmInterruptGesture()
 			m.editor.AutocompleteCancel()
 			m.tuiInst.Render()
 			return nil
@@ -1017,13 +1030,13 @@ func (m *InteractiveMode) handleEditorAction(ctx context.Context, action keyActi
 	// onEscape only while no autocomplete is showing (custom-editor.ts:106-113),
 	// so Escape over an open autocomplete closes it and compaction continues.
 	if action == actionInterrupt && m.isCompacting && m.branchSummaryCancel == nil && m.opts.SessionHandle != nil {
-		m.interruptGesture.reset()
+		m.disarmInterruptGesture()
 		m.opts.SessionHandle.AbortCompaction()
 		return nil
 	}
 
 	if action == actionInterrupt && m.branchSummaryCancel != nil {
-		m.interruptGesture.reset()
+		m.disarmInterruptGesture()
 		m.branchSummaryCancel()
 		m.opts.SessionHandle.AbortBranchSummary()
 		return nil
@@ -1032,7 +1045,7 @@ func (m *InteractiveMode) handleEditorAction(ctx context.Context, action keyActi
 	// Upstream onEscape aborts the running `!` command (session.abortBash) when no agent run streams, and asks nothing
 	// else to abort. A deferred command can outlive the run that was streaming when it started.
 	if action == actionInterrupt && m.bashCancel != nil && m.retryCountdownStop == nil && !m.runStreaming() {
-		m.interruptGesture.reset()
+		m.disarmInterruptGesture()
 		m.bashCancel()
 		return nil
 	}
@@ -1058,8 +1071,7 @@ func (m *InteractiveMode) handleEditorAction(ctx context.Context, action keyActi
 			m.abortActiveRun()
 			return nil
 		}
-		m.interruptGesture.arm(interruptGestureEscape, m.runGen, now)
-		m.presentInterruptGuide(interruptGestureEscape, now)
+		m.armInterruptGesture(interruptGestureEscape, now)
 		m.tuiInst.Render()
 
 	case outcomeWorkingClearOrInterrupt:
@@ -1068,8 +1080,7 @@ func (m *InteractiveMode) handleEditorAction(ctx context.Context, action keyActi
 		// a quick second press confirms it. New draft text makes clearing win again.
 		now := time.Now()
 		if !editorEmpty {
-			m.interruptGesture.arm(interruptGestureCtrlC, m.runGen, now)
-			m.presentInterruptGuide(interruptGestureCtrlC, now)
+			m.armInterruptGesture(interruptGestureCtrlC, now)
 			m.ClearEditor()
 			return nil
 		}
@@ -1077,8 +1088,7 @@ func (m *InteractiveMode) handleEditorAction(ctx context.Context, action keyActi
 			m.abortActiveRun()
 			return nil
 		}
-		m.interruptGesture.arm(interruptGestureCtrlC, m.runGen, now)
-		m.presentInterruptGuide(interruptGestureCtrlC, now)
+		m.armInterruptGesture(interruptGestureCtrlC, now)
 		m.tuiInst.Render()
 
 	case outcomeClearEditor:

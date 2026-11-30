@@ -267,7 +267,9 @@ func (m *InteractiveMode) tickStatusIndicators(now time.Time) {
 	if m.isIdle && m.activeStatusIndicator == nil {
 		return
 	}
-	m.refreshInterruptGuide(now)
+	if !m.interruptGesture.at.IsZero() || (m.activeStatusIndicator != nil && m.activeStatusIndicator.Hint != "") {
+		m.refreshInterruptGuide(now)
+	}
 	if m.statusLine != nil {
 		m.statusLine.Invalidate()
 	}
