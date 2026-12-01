@@ -58,7 +58,7 @@ Local inspection of the v4.1.0 tag shows:
 
 Harbor is the supported execution framework, and its documentation describes agents, tasks, isolated environments, artifacts, reward files, network policies, and job configuration. [Harbor documentation](https://docs.harborframework.com/jobs/run-a-job) [Terminal-Bench repository](https://github.com/harbor-framework/terminal-bench)
 
-**Reproducibility consequence:** this is the best hard external benchmark we can run now. It is still expensive: three attempts over even an eight-task stratified CPU subset is a substantial multi-hour evaluation.
+**Reproducibility consequence:** this is the best hard external benchmark we can run now. It is still expensive: three attempts over even a ten-task stratified CPU subset is a substantial multi-hour evaluation.
 
 ### SWE-Atlas-QnA-AA
 
