@@ -20,6 +20,7 @@ def load_module(name, path):
 
 
 ompig_events = load_module("ompig_events", REPO_ROOT / "benchmarks" / "arena" / "ompig_events.py")
+ompig_architecture = load_module("ompig_architecture", REPO_ROOT / "benchmarks" / "arena" / "ompig_architecture.py")
 fixture_server = load_module("fixture_server", REPO_ROOT / "benchmarks" / "arena" / "fixture_server.py")
 
 
@@ -31,6 +32,30 @@ class ArenaAdapterTests(unittest.TestCase):
                 cfile=str(pathlib.Path(directory) / "ompig_harbor_agent.pyc"),
                 doraise=True,
             )
+
+    def test_adapter_installs_ca_certificates_for_static_binary_tls(self):
+        source = (REPO_ROOT / "benchmarks" / "arena" / "ompig_harbor_agent.py").read_text()
+        self.assertIn('ensure_system_dependencies(environment, ("ca_certificates",))', source)
+
+    def test_adapter_rejects_architecture_mismatched_binary(self):
+        source = (REPO_ROOT / "benchmarks" / "arena" / "ompig_harbor_agent.py").read_text()
+        self.assertIn("binary_machine and normalized_machine(binary_machine) != container_machine", source)
+
+    def test_elf_machine_and_uname_aliases(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for machine_id, expected in ((62, "x86_64"), (183, "aarch64")):
+                header = bytearray(20)
+                header[:4] = b"\x7fELF"
+                header[5] = 1
+                header[18:20] = machine_id.to_bytes(2, "little")
+                path = pathlib.Path(directory) / f"binary-{machine_id}"
+                path.write_bytes(header)
+                self.assertEqual(ompig_architecture.elf_machine(path), expected)
+            non_elf = pathlib.Path(directory) / "script"
+            non_elf.write_text("#!/bin/sh\n")
+            self.assertIsNone(ompig_architecture.elf_machine(non_elf))
+        self.assertEqual(ompig_architecture.normalized_machine("amd64\n"), "x86_64")
+        self.assertEqual(ompig_architecture.normalized_machine("arm64"), "aarch64")
 
     def test_event_summary_counts_whole_prompt_and_final_error(self):
         usage = {"input": 100, "output": 7, "cacheRead": 20, "cacheWrite": 5,

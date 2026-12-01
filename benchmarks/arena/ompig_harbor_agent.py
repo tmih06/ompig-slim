@@ -20,6 +20,7 @@ from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 from harbor.models.model_api_format import ModelApiFormat
 
+from benchmarks.arena.ompig_architecture import elf_machine, normalized_machine
 from benchmarks.arena.ompig_events import summarize_events
 
 
@@ -95,11 +96,26 @@ class OmpigSlimAgent(BaseInstalledAgent):
         binary = Path(self.options.binary_path).expanduser()
         if not binary.is_file():
             raise FileNotFoundError(f"ompig-slim binary not found: {binary}")
+        # Minimal task images often omit the system CA bundle; the static Go
+        # binary cannot open provider HTTPS connections without it.
+        await self.ensure_system_dependencies(environment, ("ca_certificates",))
         await environment.upload_file(binary, self._REMOTE_BINARY)
         await self.exec_as_root(
             environment,
             command=f"chmod 755 {shlex.quote(self._REMOTE_BINARY)}",
         )
+        binary_machine = elf_machine(binary)
+        container_machine = normalized_machine(
+            (await self.exec_as_agent(environment, command="uname -m")).stdout or ""
+        )
+        if not container_machine:
+            raise RuntimeError("could not determine the task container architecture with uname -m")
+        if binary_machine and normalized_machine(binary_machine) != container_machine:
+            raise RuntimeError(
+                f"ompig-slim binary architecture {binary_machine} does not match the task "
+                f"container architecture {container_machine}. Running a mismatched binary under "
+                "user-mode emulation leaves its shell subprocesses architecture-incompatible."
+            )
         if self.options.smoke_fixture_command_path:
             await self._start_smoke_fixture(environment)
 

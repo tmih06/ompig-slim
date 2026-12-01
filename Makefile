@@ -9,10 +9,11 @@ BINDIR ?= $(PREFIX)/bin
 build:
 	$(GO) build -mod=vendor -trimpath -ldflags="-s -w" -o bin/ompig-slim$(GOEXE) ./cmd/ompig-slim
 
-# Arena task images are linux/amd64. This static binary is the artifact uploaded
-# into Harbor task containers by benchmarks/arena/ompig_harbor_agent.py.
+# Arena task images are linux/amd64. Harbor builds host-architecture images for
+# some other datasets, so ARENA_GOARCH can be overridden for those local runs.
+ARENA_GOARCH ?= amd64
 build-arena-agent:
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -mod=vendor -trimpath -ldflags="-s -w" -o bin/ompig-slim-linux-amd64 ./cmd/ompig-slim
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARENA_GOARCH) $(GO) build -mod=vendor -trimpath -ldflags="-s -w" -o bin/ompig-slim-linux-$(ARENA_GOARCH) ./cmd/ompig-slim
 
 # Unmodified dependencies are restored locally; the patched PiG tree stays tracked.
 deps:

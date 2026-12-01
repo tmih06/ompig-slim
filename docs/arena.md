@@ -2,7 +2,7 @@
 
 [FrontierHarness Arena](https://arena.frontierharness.org/) evaluates coding-agent harnesses on the public Harbor dataset `frontier-harness-eval/frontier-harness-eval-lite`: 25 command-line tasks, four attempts per task and model in the published leaderboard. Harbor tasks are not the same shape as the local `benchmarks/harness/tasks/` suite. Each Arena task has an `instruction.md`, a Docker environment, an optional oracle solution, and verifier tests.
 
-This repository has an optional Harbor adapter in `benchmarks/arena/`. It uploads a static Linux amd64 `ompig-slim` binary into each task container, runs it in `--mode json` with an isolated profile, records the raw event stream, and reports whole-prompt input tokens, output tokens, cache-read tokens, cost, and the final stop reason to Harbor.
+This repository has an optional Harbor adapter in `benchmarks/arena/`. It uploads a static Linux `ompig-slim` binary into each task container, verifies that the binary architecture matches the container architecture, runs it in `--mode json` with an isolated profile, records the raw event stream, and reports whole-prompt input tokens, output tokens, cache-read tokens, cost, and the final stop reason to Harbor.
 
 A local Harbor run is useful for task selection and adapter debugging. The official Arena participation path is Runta; submit only runs produced under the Arena rules.
 
@@ -54,7 +54,14 @@ make build-arena-agent
 file bin/ompig-slim-linux-amd64
 ```
 
-The target uses `CGO_ENABLED=0`, so the uploaded binary is static and does not depend on the task image's libc.
+The target uses `CGO_ENABLED=0`, so the uploaded binary is static and does not depend on the task image's libc. For Harbor datasets that build host-architecture images on an ARM64 machine, build the matching static binary explicitly:
+
+```sh
+make build-arena-agent ARENA_GOARCH=arm64
+file bin/ompig-slim-linux-arm64
+```
+
+The adapter reads the uploaded ELF architecture and compares it with `uname -m` inside the task container. A mismatch fails setup before the measured run. This guard exists because an emulated parent process can otherwise start successfully while its shell subprocesses are architecture-incompatible.
 
 ## Run ompig-slim on one Arena task
 
