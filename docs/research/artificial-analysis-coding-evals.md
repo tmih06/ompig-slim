@@ -107,12 +107,14 @@ No network-retrieval or benchmark-solution lookup was evident in either trajecto
 - the stock Devin trajectory contained no curl/wget/git-clone/GitHub/task-name retrieval arguments;
 - neither final artifact tree contained the task's Harbor canary.
 
-Local ephemeral evidence, not committed to the repository:
+Local evidence was copied to the ignored `benchmark-results/terminal-bench/` directory; it is not committed to the repository:
 
-- `/tmp/harbor-hard-jobs/ompig-bun-sourcemap-swe21-arm/`
-- `/tmp/harbor-hard-jobs/devin-bun-sourcemap-swe21-exact-arm/`
-- oracle/NOP controls under `/tmp/harbor-hard-jobs/oracle-bun-sourcemap*` and `/tmp/harbor-hard-jobs/nop-bun-sourcemap/`
-- architecture guard checks under `/tmp/harbor-hard-jobs/ompig-bun-fixture-arch-arm/` and `/tmp/harbor-hard-jobs/ompig-bun-fixture-arch-mismatch/`
+- `benchmark-results/terminal-bench/ompig-bun-sourcemap-swe21-arm/`
+- `benchmark-results/terminal-bench/devin-bun-sourcemap-swe21-exact-arm/`
+- oracle/NOP controls under `benchmark-results/terminal-bench/oracle-bun-sourcemap/` and `benchmark-results/terminal-bench/nop-bun-sourcemap/`
+- architecture guard checks under `benchmark-results/terminal-bench/ompig-bun-fixture-arch-arm/` and `benchmark-results/terminal-bench/ompig-bun-fixture-arch-mismatch/`
+
+A literal scan found no exact Devin credential value in the copied artifacts. Environment variable names such as `DEVIN_API_KEY` remain in Harbor configuration metadata; the secret value does not.
 
 In this table and the comparison below, input tokens are the Harbor/ATIF-style total prompt/input count including cached prompt tokens; cache tokens are the cached subset.
 
