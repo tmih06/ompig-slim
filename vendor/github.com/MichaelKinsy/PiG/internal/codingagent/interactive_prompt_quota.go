@@ -214,6 +214,10 @@ func (m *InteractiveMode) promptQuotaLabel(maxWidth int) string {
 
 // Follow the routed account's tier, falling back to the store's active account as the usage board does. Store reads happen during background refresh, never while rendering.
 func (m *InteractiveMode) promptQuotaTierReports(reports []ai.UsageReport, provider string) []ai.UsageReport {
+	// One account needs no route, so a model switch shows its quota at once.
+	if service, ok := m.opts.UsageService.(interface{ SelfAuthenticated(string) bool }); ok && service.SelfAuthenticated(provider) {
+		return reports
+	}
 	key, routed := m.usageAccountKey(provider)
 	if !routed {
 		if m.promptQuota == nil {

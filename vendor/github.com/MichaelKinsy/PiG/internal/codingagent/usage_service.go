@@ -327,6 +327,15 @@ func (service *UsageService) usageSnapshot(labels []usageSnapshotLabel, results 
 	return snapshot
 }
 
+// SelfAuthenticated reports whether a provider signs its quota probe in by
+// itself, so it has one account and no route to resolve. It reads no
+// credentials and is safe on the UI loop. ompig-slim addition.
+func (service *UsageService) SelfAuthenticated(providerID string) bool {
+	return slices.ContainsFunc(service.providers, func(provider *ai.UsageProvider) bool {
+		return provider != nil && provider.ID == providerID && provider.SelfAuthenticated
+	})
+}
+
 // ActiveAccount reads the identity of the account a provider currently uses,
 // without selecting or refreshing anything.
 func (service *UsageService) ActiveAccount(ctx context.Context, providerID string, accountKey ...*string) (ai.UsageActiveAccount, bool) {
@@ -334,9 +343,7 @@ func (service *UsageService) ActiveAccount(ctx context.Context, providerID strin
 		ctx = context.Background()
 	}
 	var key *string
-	if slices.ContainsFunc(service.providers, func(provider *ai.UsageProvider) bool {
-		return provider != nil && provider.ID == providerID && provider.SelfAuthenticated
-	}) {
+	if service.SelfAuthenticated(providerID) {
 		return ai.UsageActiveAccount{}, len(accountKey) == 0 || accountKey[0] == nil
 	}
 	if len(accountKey) > 0 {
