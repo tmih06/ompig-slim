@@ -87,6 +87,7 @@ I validated the public path rather than relying only on documentation:
    - the ompig-slim Harbor adapter;
    - Harbor's stock Devin CLI adapter.
 5. Validated the architecture guard with deterministic fixture runs: a static ARM64 binary completed setup and execution in the ARM64 task container, while an amd64 binary failed setup in 25 seconds with an explicit architecture mismatch before any model call.
+6. Implemented `scripts/terminal_bench_compare.py` and used it end-to-end for the `bun-sourcemap-leak` oracle/NOP controls: oracle reward **1.0**, NOP reward **0.0**. The runner writes provenance manifests, exact argv plans, control reports, per-trial metrics, aggregate tables, and structured integrity diagnostics.
 
 The pilot used `bun-sourcemap-leak`, a Terminal-Bench 4.1 software/systems task with a 1.5-hour expert estimate. The task asks the agent to repair a Bun/TypeScript release pipeline that leaks private source provenance through production artifacts. Hidden verifier variants rewrite the input application and test provenance, secrecy, source-map correctness, manifest structure, runtime behavior, and local-path leakage.
 
@@ -134,7 +135,7 @@ The existing `benchmarks/harness/` suite remains valuable because it is determin
 
 ### Add Terminal-Bench 4.1 as the primary external hard comparison
 
-Start with a ten-task CPU-only stratified subset rather than all 66 tasks. It covers every Terminal-Bench category while remaining software-heavy because the measurement target is a coding-agent harness:
+Start with the implemented ten-task CPU-only stratified subset in `benchmarks/arena/terminal-bench-cpu-subset.txt` rather than all 66 tasks. It covers every Terminal-Bench category while remaining software-heavy because the measurement target is a coding-agent harness:
 
 | Task | Category | Why it discriminates harness behavior | Expert estimate |
 |---|---|---|---:|
@@ -149,7 +150,7 @@ Start with a ten-task CPU-only stratified subset rather than all 66 tasks. It co
 | `freecad-platform-drawing` | hardware/CAD | geometric artifact construction and verifier-hardened acceptance | 1.5 h |
 | `music-harmony` | media/music | exact symbolic constraints and verifier-hardened acceptance | 1 h |
 
-Use one attempt per task per harness while validating the runner, then three attempts for a measured comparison. The measured comparison is 60 trials for two harnesses. Report:
+Use one attempt per task per harness while validating the runner, then three attempts for a measured comparison. The measured comparison is 60 trials for two harnesses. `scripts/terminal_bench_compare.py` implements the control validation, execution planning, provenance manifest, result aggregation, and integrity diagnostics; usage is documented in `docs/terminal-bench.md`. Report:
 
 - binary reward and pass frequency;
 - hidden criteria pass count as a diagnostic, never as a substitute for binary reward;
@@ -185,16 +186,17 @@ FrontierCode's tasks are private. We can adopt its scoring philosophy internally
 
 ## What can be implemented now
 
-Available now on this machine:
+Implemented in this repository:
 
-- Terminal-Bench 4.1 CPU-only oracle/NOP validation and real Harbor runs.
-- ompig-slim versus stock Devin CLI comparisons using exact `swe-2-1`.
+- `scripts/terminal_bench_compare.py` — controlled ompig-slim/stock-Devin comparison runner.
+- `benchmarks/arena/terminal-bench-cpu-subset.txt` — ten-task CPU-only stratified subset.
+- Oracle/NOP control validation through the runner; `bun-sourcemap-leak` passed locally with oracle 1.0 and NOP 0.0.
+- Exact `swe-2-1` pilot parsing and comparison data model for reward, hidden criteria, time, tokens, exceptions, and integrity flags.
 - Deterministic architecture validation in the ompig-slim Harbor adapter.
-- Token/time/tool accounting from ompig events and Devin ATIF trajectories.
-- Basic integrity scans for canaries and network-retrieval commands.
 
-Requires additional infrastructure or credentials:
+Additional validation still required:
 
+- Oracle/NOP validation for the other nine subset tasks on the target worker architecture.
 - x86-64 workers for closer comparability with common public benchmark infrastructure and for amd64-only task images.
 - GPU/Modal-like execution for the three Terminal-Bench GPU tasks.
 - Exact external judge access for faithful SWE-Atlas-QnA-AA scoring.
@@ -203,7 +205,7 @@ Requires additional infrastructure or credentials:
 
 ## Bottom line
 
-The first hard benchmark worth building is a **reproducible Terminal-Bench 4.1 harness-comparison runner**, not another synthetic internal suite. The single exact-model pilot already showed why: both harnesses produced the same binary failure on a genuinely difficult hidden-variant task, while their time and token costs differed by factors of four to five. That is exactly the harness-level signal our deterministic internal suite was designed too small to measure.
+The first hard benchmark worth building is a **reproducible Terminal-Bench 4.1 harness-comparison runner**, not another synthetic internal suite. That runner now exists in `scripts/terminal_bench_compare.py`; the remaining work is controlled execution at enough repetition to be statistically meaningful. The single exact-model pilot already showed why this matters: both harnesses produced the same binary failure on a genuinely difficult hidden-variant task, while their time and token costs differed by factors of four to five. That is exactly the harness-level signal our deterministic internal suite was designed too small to measure.
 
 ## Sources
 

@@ -2,7 +2,7 @@
 
 [FrontierHarness Arena](https://arena.frontierharness.org/) evaluates coding-agent harnesses on the public Harbor dataset `frontier-harness-eval/frontier-harness-eval-lite`: 25 command-line tasks, four attempts per task and model in the published leaderboard. Harbor tasks are not the same shape as the local `benchmarks/harness/tasks/` suite. Each Arena task has an `instruction.md`, a Docker environment, an optional oracle solution, and verifier tests.
 
-This repository has an optional Harbor adapter in `benchmarks/arena/`. It uploads a static Linux `ompig-slim` binary into each task container, verifies that the binary architecture matches the container architecture, runs it in `--mode json` with an isolated profile, records the raw event stream, and reports whole-prompt input tokens, output tokens, cache-read tokens, cost, and the final stop reason to Harbor.
+This repository has an optional Harbor adapter in `benchmarks/arena/`. It uploads a static Linux `ompig-slim` binary into each task container, verifies that the binary architecture matches the container architecture, runs it in `--mode json` with an isolated profile, records the raw event stream, and reports whole-prompt input tokens, output tokens, cache-read tokens, cost, and the final stop reason to Harbor. The same adapter is used by the harder Terminal-Bench comparison runner documented in [docs/terminal-bench.md](terminal-bench.md).
 
 A local Harbor run is useful for task selection and adapter debugging. The official Arena participation path is Runta; submit only runs produced under the Arena rules.
 
