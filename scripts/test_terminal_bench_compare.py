@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Tests for the Terminal-Bench harness comparison runner."""
+import contextlib
 import importlib.util
+import io
 import json
 import pathlib
 import tempfile
 import types
 import unittest
+from unittest import mock
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -230,6 +233,25 @@ class TerminalBenchCompareTests(unittest.TestCase):
                 runner.validate_existing_job_dirs([plan])
             (job_dir / "result.json").write_text("{}")
             runner.validate_existing_job_dirs([plan])
+
+    def test_control_launch_exception_is_reported_as_invalid_control_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            task_path = root / "tb" / "tasks" / "demo"
+            task_path.mkdir(parents=True)
+            args = types.SimpleNamespace(
+                harbor_bin="missing-harbor",
+                agent_timeout_multiplier=1.0,
+                env_file=None,
+                workers=1,
+            )
+            with mock.patch.object(runner, "execute_command", side_effect=FileNotFoundError("missing-harbor")), \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                valid = runner.validate_controls(args, ["demo"], {"demo": "abc"}, root / "tb", root / "out")
+            report = json.loads((root / "out" / "controls" / "control-validation.json").read_text())
+        self.assertFalse(valid)
+        self.assertFalse(report["valid"])
+        self.assertEqual(report["failures"], [{"task": "demo", "oracle_reward": None, "nop_reward": None}])
 
     def test_aggregate_excludes_missing_rewards_from_scored_statistics(self):
         observations = [
