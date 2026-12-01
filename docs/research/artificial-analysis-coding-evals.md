@@ -134,20 +134,22 @@ The existing `benchmarks/harness/` suite remains valuable because it is determin
 
 ### Add Terminal-Bench 4.1 as the primary external hard comparison
 
-Start with an eight-task CPU-only stratified subset rather than all 66 tasks:
+Start with a ten-task CPU-only stratified subset rather than all 66 tasks. It covers every Terminal-Bench category while remaining software-heavy because the measurement target is a coding-agent harness:
 
 | Task | Category | Why it discriminates harness behavior | Expert estimate |
 |---|---|---|---:|
 | `bun-sourcemap-leak` | software/systems | multi-file build pipeline, secrecy, hidden mutated inputs | 1.5 h |
-| `payments-pipeline-fix` | software/systems/distributed | distributed correctness and service interaction | 2 h |
+| `payments-pipeline-fix` | software/systems | distributed correctness and service interaction | 2 h |
 | `mvcc-lsm-compaction` | software/databases | storage invariants, concurrency, recovery | 4 h |
 | `vf2-speedup-networkx` | software/algorithms | algorithmic performance without sacrificing correctness | 4 h |
-| `nextjs-performance` | software/frontend | real framework performance and measurement discipline | 3 h |
 | `medical-claims-processing` | operations/claims | deterministic domain data processing and validation | 2 h |
-| `interleaved-vigenere` | security/crypto | inference, cryptanalysis, exact artifact production | 2 h |
+| `interleaved-vigenere` | security/cryptography | inference, cryptanalysis, exact artifact production | 2 h |
 | `protein-autointerp-disulfide` | science/biology | scientific data pipeline reasoning | 2 h |
+| `pretrain-shard-corruption` | machine learning/training | corrupted data pipeline diagnosis and recovery | 2 h |
+| `freecad-platform-drawing` | hardware/CAD | geometric artifact construction and verifier-hardened acceptance | 1.5 h |
+| `music-harmony` | media/music | exact symbolic constraints and verifier-hardened acceptance | 1 h |
 
-Use three attempts per task per harness. That is 48 trials for two harnesses. Report:
+Use one attempt per task per harness while validating the runner, then three attempts for a measured comparison. The measured comparison is 60 trials for two harnesses. Report:
 
 - binary reward and pass frequency;
 - hidden criteria pass count as a diagnostic, never as a substitute for binary reward;
@@ -197,7 +199,7 @@ Requires additional infrastructure or credentials:
 - GPU/Modal-like execution for the three Terminal-Bench GPU tasks.
 - Exact external judge access for faithful SWE-Atlas-QnA-AA scoring.
 - FrontierCode-AA itself, which is private.
-- Repeated statistically meaningful runs: even the eight-task subset is 48 trials for two harnesses and can consume many hours and substantial provider quota.
+- Repeated statistically meaningful runs: even the ten-task subset is 60 trials for two harnesses at three attempts and can consume many hours and substantial provider quota.
 
 ## Bottom line
 
