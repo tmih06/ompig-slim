@@ -21,11 +21,11 @@ The recommended next benchmark is therefore **not** to replace the deterministic
 | Terminal-Bench 4.1 | 1/3 | 66 public tasks | Binary task verifiers, averaged over 3 attempts | Yes, with Harbor and suitable workers |
 | SWE-Atlas-QnA-AA | 1/3 | 124 public QnA tasks | GPT-6 Luna xhigh judge, 5 votes per rubric, binary per task | Partially: tasks are public, judge credentials/configuration are external |
 
-Artificial Analysis runs three attempts per task, averages those attempt scores at task level, uses the model's recommended harness where available, enables web search/tools when the harness supports them, and gives each of the three benchmark components equal weight in the index. Its methodology page also notes an important harness effect: reasoning tokens are often not visible through harness APIs, so token counts can be incomplete. Token efficiency should therefore be treated as a secondary measurement, with correctness and completion time as primary evidence. [Artificial Analysis methodology](https://artificialanalysis.ai/methodology/coding-agents-benchmarking)
+Artificial Analysis runs three attempts per task, averages those attempt scores at task level, uses default or published harness settings where available, and gives each of the three benchmark components equal weight in the index. Its efficiency methodology reports input, cache, cache-write, reasoning, and output tokens where available, but excludes missing telemetry rather than counting it as zero. Token efficiency should therefore be treated as a secondary measurement, with correctness and completion time as primary evidence. [Artificial Analysis methodology](https://artificialanalysis.ai/methodology/coding-agents-benchmarking)
 
 ### FrontierCode-AA 2.0
 
-FrontierCode is Cognition's realistic software-engineering benchmark. Version 2.0 has 132 tasks derived from real open-source and internal work. Cognition reports a mean expert completion estimate of roughly 15 hours per task, large codebases, multiple correct solutions, underspecified instructions, and system-level rather than line-level evaluation.
+FrontierCode is Cognition's realistic software-engineering benchmark. Version 2.0 has 132 tasks derived from real open-source repositories. Cognition reports that more than 20 open-source developers each spent over 40 hours per task building and calibrating the evaluations. Relative to FrontierCode 1.1, reference solutions modify 67% more files and 89% more lines on average in codebases that are 25% larger.
 
 The key scoring rule is non-linear:
 
@@ -33,13 +33,13 @@ The key scoring rule is non-linear:
 - otherwise partial credit is restricted to **70–100**;
 - the rubric emphasizes mergeability, architectural fit, thoroughness, correctness, and adherence to existing patterns.
 
-This design intentionally penalizes plausible but unmergeable work. Cognition also describes scope blockers, reverse-classical grading, adaptive rubrics, explicit testing requirements, and contamination controls. [FrontierCode 2.0](https://cognition.com/blog/frontier-code-2.0) [FrontierCode 1.0](https://cognition.com/blog/frontier-code)
+This design intentionally penalizes plausible but unmergeable work. Cognition also describes scope blockers, reverse-classical grading, contamination controls, and an increased emphasis on thoroughness. [FrontierCode 2.0](https://cognition.com/blog/frontier-code-2.0) [FrontierCode 1.0](https://cognition.com/blog/frontier-code)
 
 **Reproducibility consequence:** the tasks are private. We can borrow the rubric philosophy for internal tasks, but we cannot claim FrontierCode-AA comparability.
 
 ### Terminal-Bench 4.1
 
-Terminal-Bench 4.1 is the current public release used in the Artificial Analysis index. The release has 66 tasks across software engineering, operations, security, science, data, games, media, and personal assistants. It is a minor release: no task instructions or agent-facing environments changed relative to 4.0, but the verifier was made harder to accidentally or deliberately game. [Terminal-Bench 4.1 release notes](https://www.tbench.ai/news/terminal-bench-4-1)
+Terminal-Bench 4.1 is the current public release used in the Artificial Analysis index. Local inspection of the v4.1.0 tag shows 66 tasks across seven categories: software, science, machine learning, operations, security, hardware, and media. It is a minor release: no task instructions or agent-facing environments changed relative to 4.0, but the verifier was made harder to accidentally or deliberately game. [Terminal-Bench 4.1 release notes](https://www.tbench.ai/news/terminal-bench-4-1)
 
 Important v4.1 integrity properties:
 
@@ -70,7 +70,7 @@ SWE-Atlas is Scale's benchmark for professional software-engineering work. The p
 
 Artificial Analysis uses only the QnA lane as SWE-Atlas-QnA-AA. That lane asks realistic questions requiring repository exploration and multi-file reasoning. It uses 1,306 binary rubrics across 124 questions. Artificial Analysis reports judging with GPT-6 Luna xhigh, majority vote over five votes per rubric, and binary task credit only when all rubrics pass. [SWE-Atlas-QnA-AA dataset](https://huggingface.co/datasets/ArtificialAnalysis/SWE-Atlas-QnA-AA) [SWE-Atlas repository](https://github.com/scaleapi/SWE-Atlas) [SWE-Atlas paper](https://arxiv.org/abs/2605.08366)
 
-Local inspection of the upstream repository shows Harbor-compatible task packages, prebuilt amd64 image references, task-level network allowlists, CPU-only resource requests in the inspected metadata, and a mixture of deterministic validators plus LLM rubric graders.
+Local inspection of the upstream repository shows Harbor-compatible task packages, prebuilt amd64 image references, task-level network allowlists, CPU-only resource requests across all 284 task definitions, and a mixture of deterministic validators plus LLM rubric graders.
 
 **Reproducibility consequence:** useful later, especially for underspecified exploration and explanation quality, but it should not be the first external comparison because faithful scoring depends on an external judge model and exact judge configuration.
 
@@ -97,7 +97,7 @@ The pilot used `bun-sourcemap-leak`, a Terminal-Bench 4.1 software/systems task 
 | ompig-slim adapter | `swe-2-1` | 0.0 | 28/37 passed | 370.6 s | 189,139 | 170,944 | 13,582 | 10 bash, 11 read, 5 todo, 1 write |
 | stock Devin CLI | `swe-2-1` | 0.0 | 28/37 passed | 1,492.9 s | 993,282 | 846,784 | 32,080 | 21 exec, 4 todo_write, 2 edit, 1 read, 1 write |
 
-The ompig-slim adapter ran the minimal headless configuration used for controlled harness measurement: `--mode json`, no session persistence, no project context files, no skills, no prompt templates, no themes, no extensions, and no MCP. `web_search` remained available because Artificial Analysis enables harness web tools when supported. The stock Devin run used Harbor's Devin CLI integration in noninteractive print/yolo mode. The token comparison therefore measures these two headless harness configurations, not ompig-slim's interactive default profile.
+The ompig-slim adapter ran the minimal headless configuration used for controlled harness measurement: `--mode json`, no session persistence, no project context files, no skills, no prompt templates, no themes, no extensions, and no MCP. `web_search` remained available because Terminal-Bench's integrity rules permit ordinary network/documentation use while forbidding retrieval of the task answer. The stock Devin run used Harbor's Devin CLI integration in noninteractive print/yolo mode. The token comparison therefore measures these two headless harness configurations, not ompig-slim's interactive default profile.
 
 Both harnesses failed the same nine hidden criteria, so the binary correctness outcome was identical. The efficiency difference was large in this single trial: ompig-slim used about **5.25× fewer input tokens**, **2.36× fewer output tokens**, and **4.03× less agent execution time**. Cache reads accounted for about 90.4% of ompig-slim input tokens and 85.3% of stock-Devin input tokens.
 
@@ -143,7 +143,7 @@ Start with an eight-task CPU-only stratified subset rather than all 66 tasks:
 | `nextjs-performance` | software/frontend | real framework performance and measurement discipline | 3 h |
 | `medical-claims-processing` | operations/claims | deterministic domain data processing and validation | 2 h |
 | `interleaved-vigenere` | security/crypto | inference, cryptanalysis, exact artifact production | 2 h |
-| `evolutionary-assembly` | science/bioinformatics | scientific data pipeline reasoning | 2 h |
+| `protein-autointerp-disulfide` | science/biology | scientific data pipeline reasoning | 2 h |
 
 Use three attempts per task per harness. That is 48 trials for two harnesses. Report:
 
