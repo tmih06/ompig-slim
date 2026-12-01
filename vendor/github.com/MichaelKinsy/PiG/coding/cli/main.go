@@ -713,6 +713,12 @@ type MainOptions struct {
 	SyncedDocuments <-chan struct{}
 	// SyncConflicts supplies per-file hosted/local choices to the interactive dialog.
 	SyncConflicts <-chan any
+	// NativeProviders returns providers the program registers on every model
+	// registry as soon as it exists, before startup's local refresh, model
+	// resolution and --list-models. Extension registrations arrive later, after
+	// that point. ompig-slim addition: upstream registers providers only from
+	// extensions.
+	NativeProviders func() []*ai.ModelsProvider
 }
 
 // ProfileLoginOption configures a local-only profile-storage login dialog.
@@ -749,8 +755,10 @@ func Main(args []string, options *MainOptions) {
 	timings.ResetTimings()
 	// main.ts:575: the built-in extensions, then the program's own.
 	var programExtensions []extension.InlineExtension
+	var nativeProviders func() []*ai.ModelsProvider
 	if options != nil {
 		programExtensions = options.ExtensionFactories
+		nativeProviders = options.NativeProviders
 		// pig additive: an embedding program's base system prompt, set before any
 		// session builds its prompt. Empty keeps this build's default.
 		if options.SystemPromptPreamble != "" {
@@ -1208,7 +1216,7 @@ func Main(args []string, options *MainOptions) {
 		shadowedPiglet:  piglet.ShadowedWorkspacePiglet(requestedPigletName(flags.UnknownFlags), flags.ProjectTrustOverride),
 		settingsManager: startupSettingsManager, settingsDiagnostics: startupSettingsDiagnostics,
 		startupUIOptions: startupUIOpts, trustStore: codingagent.NewProjectTrustStore(agentDir),
-		trustByCWD: map[string]bool{}, extensionFactories: programExtensions,
+		trustByCWD: map[string]bool{}, extensionFactories: programExtensions, nativeProviders: nativeProviders,
 		stageExtensionSDKs: func() error {
 			// Staged before the first extension load that starts an extension, including the pre-trust load, so out-of-tree `-e` builds and packed
 			// cells resolve the SDKs on a clean host with no PiG checkout. A run that loads no extension reads no SDK, so it neither hashes nor

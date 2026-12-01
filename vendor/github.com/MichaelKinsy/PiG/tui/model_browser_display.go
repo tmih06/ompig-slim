@@ -122,9 +122,12 @@ func browserFacts(item ModelSelectorItem) string {
 		facts = append(facts, browserNumber(n)+" out")
 	}
 	cost := GetModelMetricCells(model).Cost
-	if cost == "free" {
+	switch cost {
+	case "free":
 		facts = append(facts, "free")
-	} else {
+	case acpCostLabel:
+		facts = append(facts, acpCostFact)
+	default:
 		facts = append(facts, cost+" per M")
 	}
 	if model.ProviderMeta.Reasoning {

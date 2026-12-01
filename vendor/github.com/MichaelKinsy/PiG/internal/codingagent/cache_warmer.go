@@ -456,7 +456,10 @@ func (w *CacheWarmer) Start(request CacheWarmRequest, isCurrent func() bool) {
 	if ttlDelayMs > 0 {
 		idleDeadlineAt = saturateToMillis(float64(startedAt) + ttlDelayMs)
 	}
-	idleArmed := w.idleCompaction != nil && w.idlePolicyEnabled() && (idleDeadlineAt > 0 || w.idlePolicyDelayMs() > 0)
+	// ompig-slim addition: an ACP harness owns its context and prompt cache, so
+	// idle compaction would only push a summarization prompt into its session.
+	acpHarness := request.Model != nil && request.Model.ProviderMeta.API == ai.APIACP
+	idleArmed := !acpHarness && w.idleCompaction != nil && w.idlePolicyEnabled() && (idleDeadlineAt > 0 || w.idlePolicyDelayMs() > 0)
 	ctx, cancel := context.WithCancel(context.Background())
 	run := &cacheWarmingRun{
 		CacheWarmRequest: request,

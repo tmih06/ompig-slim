@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"ompig-slim/internal/acp"
 	"ompig-slim/internal/agentstate"
 	"ompig-slim/internal/broker"
 	"ompig-slim/internal/loopguard"
@@ -124,6 +125,17 @@ func main() {
 		}
 		return
 	}
+	// Harness processes started over ACP live until the program exits.
+	harnessCtx, stopHarnesses := context.WithCancel(context.Background())
+	harnesses := acp.NewManager(harnessCtx, coding.DefaultAgentDir(), os.Getenv)
+	beforeExit := func() error {
+		stopHarnesses()
+		err := harnesses.Close()
+		if finishSync != nil {
+			err = errors.Join(err, finishSync())
+		}
+		return err
+	}
 	// PiG owns the terminal, signals, and delegated arguments. The inline
 	// extensions below are hidden program machinery, not user-managed resources.
 	cli.Main(args, &cli.MainOptions{
@@ -147,12 +159,16 @@ func main() {
 				Name: "goal", Factory: goalext.Extension, Hidden: true,
 			},
 			extension.NamedInlineExtension{
+				Name: "acp", Factory: harnesses.Extension, Hidden: true,
+			},
+			extension.NamedInlineExtension{
 				Name:    "agent-state",
 				Factory: agentstateext.Extension(agentstate.NewPublisher()),
 				Hidden:  true,
 			},
 		},
-		BeforeExit: finishSync,
+		BeforeExit:      beforeExit,
+		NativeProviders: harnesses.Providers,
 		ProfileLogin: &cli.ProfileLoginOption{
 			ID: broker.LoginProviderID, Name: broker.LoginProviderName, Login: broker.Login,
 		},

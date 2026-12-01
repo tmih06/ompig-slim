@@ -84,6 +84,8 @@ type cliRuntimeBuilder struct {
 	stageSDKs          sync.Once
 	// extensionFactories are MainOptions.ExtensionFactories, the compiled-in extensions the program's main adds after the built-in ones (main.ts:575).
 	extensionFactories []extension.InlineExtension
+	// nativeProviders is MainOptions.NativeProviders.
+	nativeProviders func() []*ai.ModelsProvider
 }
 
 // cliBuildInput selects one build.
@@ -303,6 +305,13 @@ func (b *cliRuntimeBuilder) buildResources(ctx context.Context, in cliBuildInput
 		DeferInitialAvailabilityRefresh: b.mode == appModeInteractive,
 		ExtensionFlagValues:             flags.extensionFlagValues(),
 		RegistryReady: func(registry *codingagent.ModelRegistry, settingsManager *coding.SettingsManager) {
+			if b.nativeProviders != nil {
+				for _, provider := range b.nativeProviders() {
+					if err := registry.RegisterNativeModelsProvider(provider); err != nil {
+						fmt.Fprintf(os.Stderr, "Warning: provider %q not registered: %v\n", provider.ID, err)
+					}
+				}
+			}
 			if resolveTrust {
 				startPreTrustLoad(registry, settingsManager)
 			}

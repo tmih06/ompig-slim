@@ -1,0 +1,177 @@
+package acp
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/MichaelKinsy/PiG/ai"
+)
+
+type testConversation struct {
+	t        *testing.T
+	bridge   *bridge
+	model    *ai.Model
+	session  string
+	thinking ai.ThinkingLevel
+}
+
+func newTestConversation(t *testing.T) *testConversation {
+	t.Helper()
+	b := newBridge(harness{id: "fake", name: "Fake"}, fakeLaunch(), &rosterCache{})
+	t.Cleanup(func() {
+		if err := b.Close(); err != nil {
+			t.Errorf("close: %v", err)
+		}
+	})
+	models := roster{Models: []rosterModel{{ID: "m1"}, {ID: "m2"}}, Levels: map[string]string{"low": "low", "high": "high"}}.models("acp-fake")
+	return &testConversation{t: t, bridge: b, model: models[0], session: "pi-session-1"}
+}
+
+func (c *testConversation) send(ctx context.Context, messages ...ai.Message) *ai.AssistantMessage {
+	c.t.Helper()
+	stream, err := c.bridge.stream(ctx, c.model, ai.NormalizeContext(ai.Context{Messages: messages}), ai.StreamOptions{SessionID: c.session, Thinking: c.thinking})
+	if err != nil {
+		c.t.Fatalf("stream: %v", err)
+	}
+	waitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	message, err := stream.ResultContext(waitCtx)
+	if err != nil {
+		c.t.Fatalf("result: %v", err)
+	}
+	return message
+}
+
+func user(text string, at int64) ai.UserMessage {
+	return ai.UserMessage{Content: ai.UserText(text), Timestamp: at}
+}
+
+func textOf(message *ai.AssistantMessage) string {
+	parts := []string{}
+	for _, block := range message.Content {
+		if text, ok := block.(ai.TextContent); ok {
+			parts = append(parts, text.Text)
+		}
+	}
+	return strings.Join(parts, "")
+}
+
+func TestHarnessToolCallsBecomeSettledPiToolCalls(t *testing.T) {
+	c := newTestConversation(t)
+	ask := user("please TOOL", 1)
+	first := c.send(t.Context(), ask)
+	if first.StopReason != ai.StopReasonToolUse || first.Provider != "acp-fake" || first.API != ai.APIACP {
+		t.Fatalf("first response = %+v, want an acp-fake toolUse message", first)
+	}
+	call, ok := first.Content[len(first.Content)-1].(ai.ToolCall)
+	if !ok || call.Name != "Bash" || call.Arguments["command"] != "echo hi" || !strings.HasPrefix(call.ID, "acp_fake_") {
+		t.Fatalf("tool call = %+v, want Bash {command: echo hi} with a bridge ID", first.Content)
+	}
+	execute := ai.TakeExternalToolCall(call.ID)
+	if execute == nil {
+		t.Fatal("the bridge did not claim its tool call")
+	}
+	result, err := execute(t.Context(), nil)
+	if err != nil || result.IsError || len(result.Content) != 1 || result.Content[0].(ai.TextContent).Text != "hi via yes" {
+		t.Fatalf("tool result = %+v, %v; want the harness output after an allow_once grant", result, err)
+	}
+	toolResult := ai.ToolResultMessage{ToolCallID: call.ID, ToolName: call.Name, Content: result.Content, Timestamp: 3}
+	final := c.send(t.Context(), ask, *first, toolResult)
+	if final.StopReason != ai.StopReasonStop || textOf(final) != "finished" {
+		t.Fatalf("final response = %q (%s), want the harness's closing text", textOf(final), final.StopReason)
+	}
+	usage := final.Usage
+	if usage.Input != 10 || usage.Output != 7 || usage.CacheRead != 7 || usage.TotalTokens != 300 || usage.Cost.Total != 0.25 {
+		t.Fatalf("usage = %+v, want the turn's reported tokens, context size and cost", usage)
+	}
+}
+
+func TestOtherModelsTurnsReachTheHarnessOnce(t *testing.T) {
+	c := newTestConversation(t)
+	hello := user("hello", 1)
+	first := c.send(t.Context(), hello)
+	if !strings.Contains(textOf(first), "hello") {
+		t.Fatalf("first reply = %q", textOf(first))
+	}
+	foreign := ai.AssistantMessage{Provider: "openai", Model: "gpt", Content: []ai.AssistantContentBlock{ai.TextContent{Text: "FOREIGN-ANSWER"}}, StopReason: ai.StopReasonStop, Timestamp: 5}
+	reply := textOf(c.send(t.Context(), hello, *first, user("next question", 4), foreign, user("follow up", 6)))
+	for _, want := range []string{"<conversation_history>", "next question", "FOREIGN-ANSWER", "follow up"} {
+		if !strings.Contains(reply, want) {
+			t.Errorf("harness prompt %q lacks %q", reply, want)
+		}
+	}
+	if strings.Contains(reply, "hello") {
+		t.Errorf("harness prompt %q repeats a message it already received", reply)
+	}
+}
+
+func TestRequestSelectsModelAndThinkingLevel(t *testing.T) {
+	c := newTestConversation(t)
+	c.model = roster{Models: []rosterModel{{ID: "m1"}, {ID: "m2"}}, Levels: map[string]string{"low": "low", "high": "high"}}.models("acp-fake")[1]
+	c.thinking = ai.ThinkingLevelHigh
+	if reply := textOf(c.send(t.Context(), user("hi", 1))); !strings.Contains(reply, "[s1 model=m2 thought=high]") {
+		t.Fatalf("reply = %q, want model m2 at high thinking", reply)
+	}
+}
+
+func TestAbortingAHarnessToolCancelsItsTurn(t *testing.T) {
+	c := newTestConversation(t)
+	slow := user("SLOW please", 1)
+	first := c.send(t.Context(), slow)
+	call, ok := first.Content[len(first.Content)-1].(ai.ToolCall)
+	if !ok {
+		t.Fatalf("first response = %+v, want a tool call", first.Content)
+	}
+	execute := ai.TakeExternalToolCall(call.ID)
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	if _, err := execute(ctx, nil); err == nil {
+		t.Fatal("an aborted harness tool reported success")
+	}
+	aborted := ai.ToolResultMessage{ToolCallID: call.ID, ToolName: call.Name, Content: []ai.ToolResultMessageContent{ai.TextContent{Text: "Operation aborted"}}, IsError: true, Timestamp: 2}
+	if reply := textOf(c.send(t.Context(), slow, *first, aborted, user("after", 3))); !strings.Contains(reply, "after") {
+		t.Fatalf("reply after abort = %q, want the harness to answer the new message", reply)
+	}
+}
+
+func TestSteeringMessageInterruptsTheRunningTurn(t *testing.T) {
+	c := newTestConversation(t)
+	ask := user("please TOOL", 1)
+	first := c.send(t.Context(), ask)
+	call, ok := first.Content[len(first.Content)-1].(ai.ToolCall)
+	if !ok {
+		t.Fatalf("first response = %+v, want a tool call", first.Content)
+	}
+	result, err := ai.TakeExternalToolCall(call.ID)(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	toolResult := ai.ToolResultMessage{ToolCallID: call.ID, ToolName: call.Name, Content: result.Content, Timestamp: 3}
+	reply := textOf(c.send(t.Context(), ask, *first, toolResult, user("change of plan", 4)))
+	if !strings.Contains(reply, "[s1 ") || !strings.Contains(reply, "change of plan") || strings.Contains(reply, "finished") {
+		t.Fatalf("reply = %q, want the same harness session answering the steering message", reply)
+	}
+}
+
+func TestDivergedTranscriptRestartsTheHarnessSession(t *testing.T) {
+	c := newTestConversation(t)
+	original := user("original", 1)
+	first := c.send(t.Context(), original)
+	summary := user("SUMMARY of earlier work", 10)
+	reply := textOf(c.send(t.Context(), summary, user("continue", 11)))
+	if !strings.Contains(reply, "[s2 ") || !strings.Contains(reply, "SUMMARY") || strings.Contains(reply, "original") {
+		t.Fatalf("reply = %q, want a new harness session seeded from the compacted transcript (first %q)", reply, textOf(first))
+	}
+}
+
+func TestOneShotRequestsUseAThrowawaySession(t *testing.T) {
+	c := newTestConversation(t)
+	c.session = ""
+	system := ai.SystemMessage{Content: ai.SystemText("Summarize precisely."), Timestamp: 0}
+	reply := textOf(c.send(t.Context(), system, user("conversation text", 1)))
+	if !strings.Contains(reply, "Summarize precisely.") || !strings.Contains(reply, "conversation text") {
+		t.Fatalf("one-shot reply = %q, want the instructions and the request", reply)
+	}
+}
