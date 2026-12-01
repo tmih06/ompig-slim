@@ -1,0 +1,12 @@
+# Terminal-Bench 4.1 ten-task CPU-only stratified subset.
+# See docs/research/artificial-analysis-coding-evals.md for selection rationale.
+bun-sourcemap-leak
+payments-pipeline-fix
+mvcc-lsm-compaction
+vf2-speedup-networkx
+medical-claims-processing
+interleaved-vigenere
+protein-autointerp-disulfide
+pretrain-shard-corruption
+freecad-platform-drawing
+music-harmony

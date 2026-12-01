@@ -4,7 +4,7 @@ GOEXE := $(shell $(GO) env GOEXE)
 PREFIX ?= $(HOME)/.local
 BINDIR ?= $(PREFIX)/bin
 
-.PHONY: deps hooks build build-broker build-arena-agent build-broker-image build-workspace-image run install check test race vet gate gate-quick smoke smoke-built release release-publish benchmark harness-bench test-harness-bench test-arena-adapter test-install test-self-update test-broker-container test-broker-cluster test-broker-codex-usage test-extensions
+.PHONY: deps hooks build build-broker build-arena-agent build-broker-image build-workspace-image run install check test race vet gate gate-quick smoke smoke-built release release-publish benchmark harness-bench test-harness-bench test-arena-adapter test-terminal-bench-compare test-install test-self-update test-broker-container test-broker-cluster test-broker-codex-usage test-extensions
 
 build:
 	$(GO) build -mod=vendor -trimpath -ldflags="-s -w" -o bin/ompig-slim$(GOEXE) ./cmd/ompig-slim
@@ -201,3 +201,6 @@ test-harness-bench:
 
 test-arena-adapter:
 	python3 scripts/test_arena_adapter.py
+
+test-terminal-bench-compare:
+	python3 scripts/test_terminal_bench_compare.py
