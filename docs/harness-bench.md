@@ -216,4 +216,4 @@ Write tasks so the reference solution can pass without editing protected inputs.
 python3 scripts/harness_bench.py --validate --tasks task-id
 ```
 
-The design sources and trade-offs are in `docs/research/harness-bench-evals.md`.
+The design sources and trade-offs are in `docs/research/harness-bench-evals.md`. The external hard-benchmark comparison path informed by Artificial Analysis is in `docs/research/artificial-analysis-coding-evals.md`.
