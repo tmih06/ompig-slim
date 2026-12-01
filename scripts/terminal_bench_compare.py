@@ -757,7 +757,10 @@ def validate_controls(args, tasks: list[str], task_hashes: dict[str, str], termi
         task, control, job_dir, command = item
         if not (job_dir / "result.json").is_file():
             print(f"run {job_dir.name}", flush=True)
-            execute_command(command, cwd=REPO_ROOT, log_path=job_dir.parent / f"{job_dir.name}.harbor.log", extra_env={})
+            try:
+                execute_command(command, cwd=REPO_ROOT, log_path=job_dir.parent / f"{job_dir.name}.harbor.log", extra_env={})
+            except Exception as exc:
+                print(f"infrastructure error launching {job_dir.name}: {exc}", file=sys.stderr, flush=True)
         return task, control, control_reward(job_dir, task)
 
     results = {}
@@ -902,7 +905,11 @@ def main(argv=None) -> int:
             futures = {executor.submit(run_plan, plan, env_notes): plan for plan in plans}
             for future in concurrent.futures.as_completed(futures):
                 plan = futures[future]
-                returncodes[plan.job_name] = future.result()
+                try:
+                    returncodes[plan.job_name] = future.result()
+                except Exception as exc:
+                    print(f"infrastructure error launching {plan.job_name}: {exc}", file=sys.stderr, flush=True)
+                    returncodes[plan.job_name] = 127
     else:
         for plan in plans:
             write_plan_record(plan, env_notes)
