@@ -239,6 +239,9 @@ func (s *session) prompt(ctx context.Context, blocks []contentBlock) {
 		defer p.tasks.Done()
 		var response promptResponse
 		err := p.conn.call(turnCtx, "session/prompt", request, &response)
+		if err == nil {
+			err = response.failure()
+		}
 		s.mu.Lock()
 		s.turnOver = true
 		s.broadcastLocked()

@@ -2,10 +2,12 @@ package acp
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,9 +19,9 @@ import (
 // errRequestAborted ends a response the user cancelled.
 var errRequestAborted = errors.New("request was aborted")
 
-// bridge serves one harness as a pi provider. It owns at most one running
-// agent process, shared by every conversation, and maps each pi session to its
-// own ACP session.
+// bridge serves one harness as a pi provider. It owns one running agent
+// process per routed harness account, shared by that account's conversations,
+// and maps each pi session to its own ACP session.
 type bridge struct {
 	spec   harness
 	launch launch
@@ -30,7 +32,7 @@ type bridge struct {
 	interruptTimeout time.Duration
 
 	mu    sync.Mutex
-	proc  *process
+	procs map[string]*process
 	convs map[string]*conversation
 
 	rosterMu    sync.Mutex
@@ -44,6 +46,10 @@ type bridge struct {
 
 	seq   atomic.Int64
 	tasks sync.WaitGroup
+
+	// accountSecret authenticates the internal account handoff through
+	// StreamOptions.Env. It is process-local and never persisted.
+	accountSecret string
 }
 
 // conversation is the ACP side of one pi session. lock serializes requests;
@@ -61,11 +67,14 @@ type conversation struct {
 	required []string
 	// issued maps pi tool call IDs to the harness tool calls they stand for.
 	issued map[string]string
-	inTurn bool
+	// accountKey is the routed harness account whose process owns sess. The
+	// empty key is the harness's ambient sign-in.
+	accountKey string
+	inTurn     bool
 }
 
 func newBridge(spec harness, command launch, cache *rosterCache) *bridge {
-	return &bridge{spec: spec, launch: command, cache: cache, convs: map[string]*conversation{}, interruptTimeout: 15 * time.Second}
+	return &bridge{spec: spec, launch: command, cache: cache, procs: map[string]*process{}, convs: map[string]*conversation{}, interruptTimeout: 15 * time.Second, accountSecret: rand.Text()}
 }
 
 func (b *bridge) providerID() string { return ai.ACPProviderPrefix + b.spec.id }
@@ -146,29 +155,52 @@ func (b *bridge) learnContextWindow(modelID string, size int) {
 	}
 }
 
-// process returns the running agent, starting or restarting it as needed. The
-// agent outlives the request that starts it; Close stops it.
-func (b *bridge) process(ctx context.Context) (*process, error) {
+// process returns the running agent for one account launch, starting or
+// restarting it as needed. Agents outlive the requests that start them; Close
+// stops the pool.
+func (b *bridge) process(ctx context.Context, key string, spec launch) (*process, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	var reapErr error
-	if b.proc != nil && b.proc.alive() {
-		return b.proc, nil
-	}
-	if b.proc != nil {
-		reapErr = b.proc.Close()
-		b.proc = nil
+	if current := b.procs[key]; current != nil {
+		if current.alive() {
+			return current, nil
+		}
+		reapErr = current.Close()
+		delete(b.procs, key)
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("acp: working directory: %w", err), reapErr)
 	}
-	proc, err := startProcess(context.WithoutCancel(ctx), b.launch, cwd)
+	proc, err := startProcess(context.WithoutCancel(ctx), spec, cwd)
 	if err != nil {
 		return nil, errors.Join(err, reapErr)
 	}
-	b.proc = proc
+	b.procs[key] = proc
 	return proc, nil
+}
+
+// retireAccount stops every harness process owned by accountKey. Logout uses
+// it before deleting the machine-local profile so the harness cannot refresh
+// its in-memory token back onto disk. Conversations are not edited here: their
+// next request observes the dead process and resets through the normal path.
+func (b *bridge) retireAccount(accountKey string) error {
+	prefix := accountKey + "\x00"
+	b.mu.Lock()
+	retired := []*process{}
+	for key, proc := range b.procs {
+		if strings.HasPrefix(key, prefix) {
+			retired = append(retired, proc)
+			delete(b.procs, key)
+		}
+	}
+	b.mu.Unlock()
+	var err error
+	for _, proc := range retired {
+		err = errors.Join(err, proc.Close())
+	}
+	return err
 }
 
 // Close stops discovery and the agent and persists a learned roster.
@@ -179,12 +211,12 @@ func (b *bridge) Close() error {
 	}
 	b.rosterMu.Unlock()
 	b.mu.Lock()
-	proc := b.proc
-	b.proc = nil
+	procs := b.procs
+	b.procs = map[string]*process{}
 	b.mu.Unlock()
 	var err error
-	if proc != nil {
-		err = proc.Close()
+	for _, proc := range procs {
+		err = errors.Join(err, proc.Close())
 	}
 	b.tasks.Wait()
 	b.rosterMu.Lock()
@@ -205,6 +237,62 @@ func (b *bridge) conversation(key string) *conversation {
 		b.convs[key] = conv
 	}
 	return conv
+}
+
+// launchForOptions resolves the account routed for this request and derives
+// its process launch. Internal routing keys never reach the harness. Other
+// resolved provider env is passed through, with the account's own isolation
+// values applied last so a request cannot escape its routed profile.
+func (b *bridge) launchForOptions(values map[string]string) (string, launch, accountProfile, error) {
+	account, err := b.accountFromEnv(values)
+	if err != nil {
+		return "", launch{}, accountProfile{}, err
+	}
+	resolved := b.launch
+	resolved.env = mergeEnvSlice(resolved.env, envPairs(values))
+	resolved = resolved.forAccount(b.spec, account)
+	fingerprint := shortSecretHash(strings.Join(resolved.args, "\x00") + "\x01" + strings.Join(sortedStrings(resolved.env), "\x00"))
+	if account.key == "" {
+		return "ambient\x00" + fingerprint, resolved, account, nil
+	}
+	return account.key + "\x00" + fingerprint, resolved, account, nil
+}
+
+func envPairs(values map[string]string) []string {
+	if len(values) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		if key == accountKeyEnv || key == accountDirEnv || key == accountSigEnv {
+			continue
+		}
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	out := make([]string, 0, len(keys))
+	for _, key := range keys {
+		out = append(out, key+"="+values[key])
+	}
+	return out
+}
+
+func mergeEnvSlice(base, overlay []string) []string {
+	out := append([]string(nil), base...)
+	for _, entry := range overlay {
+		key, value, ok := strings.Cut(entry, "=")
+		if !ok {
+			continue
+		}
+		out = mergeEnv(out, key, value)
+	}
+	return out
+}
+
+func sortedStrings(values []string) []string {
+	out := append([]string(nil), values...)
+	sort.Strings(out)
+	return out
 }
 
 // stream is the provider's StreamSimple: it answers on the returned stream
@@ -236,12 +324,17 @@ func (b *bridge) respond(ctx context.Context, model *ai.Model, messages []ai.Mes
 	}
 	defer func() { <-conv.lock }()
 
-	proc, err := b.process(ctx)
+	processKey, processLaunch, account, routeErr := b.launchForOptions(opts.Env)
+	if routeErr != nil {
+		w.fail(ai.StopReasonError, routeErr)
+		return
+	}
+	proc, err := b.process(ctx, processKey, processLaunch)
 	if err != nil {
 		w.fail(ai.StopReasonError, err)
 		return
 	}
-	if conv.sess != nil && (conv.sess.proc != proc || !conv.inSync(messages)) {
+	if conv.sess != nil && (conv.sess.proc != proc || conv.accountKey != account.key || !conv.inSync(messages)) {
 		w.diagnose("acp_session_close", conv.reset(ctx))
 	}
 	history, users := conv.pending(messages)
@@ -251,7 +344,7 @@ func (b *bridge) respond(ctx context.Context, model *ai.Model, messages []ai.Mes
 		w.diagnose("acp_cancel", b.interrupt(ctx, conv))
 	}
 	if !conv.inTurn {
-		if err := b.startTurn(ctx, proc, conv, model, opts.Thinking, history, users); err != nil {
+		if err := b.startTurn(ctx, proc, conv, account, model, opts.Thinking, history, users); err != nil {
 			w.fail(ai.StopReasonError, err)
 			return
 		}
@@ -262,7 +355,7 @@ func (b *bridge) respond(ctx context.Context, model *ai.Model, messages []ai.Mes
 
 // startTurn opens the conversation's session if needed, selects the model and
 // thinking level, and sends the unseen history and new user input.
-func (b *bridge) startTurn(ctx context.Context, proc *process, conv *conversation, model *ai.Model, thinking ai.ThinkingLevel, history, users []ai.Message) error {
+func (b *bridge) startTurn(ctx context.Context, proc *process, conv *conversation, account accountProfile, model *ai.Model, thinking ai.ThinkingLevel, history, users []ai.Message) error {
 	if conv.sess == nil {
 		cwd, err := os.Getwd()
 		if err != nil {
@@ -274,6 +367,10 @@ func (b *bridge) startTurn(ctx context.Context, proc *process, conv *conversatio
 		}
 		conv.sess = sess
 	}
+	if conv.accountKey != account.key {
+		// A new session after a reset belongs to the request's routed account.
+		bindAccount(conv, account)
+	}
 	if err := configure(ctx, conv.sess, model, thinking); err != nil {
 		return err
 	}
@@ -281,6 +378,11 @@ func (b *bridge) startTurn(ctx context.Context, proc *process, conv *conversatio
 	conv.sess.prompt(ctx, buildPrompt(history, users, "", proc.caps))
 	conv.inTurn = true
 	return nil
+}
+
+// bindAccount records which routed account owns the conversation's session.
+func bindAccount(conv *conversation, account accountProfile) {
+	conv.accountKey = account.key
 }
 
 // consume streams the running turn into w until the harness calls a tool or
@@ -433,7 +535,12 @@ func (b *bridge) interrupt(ctx context.Context, conv *conversation) error {
 // other single completions) in a throwaway ACP session. Tool calls the harness
 // makes stay inside the harness; only its text is returned.
 func (b *bridge) oneShot(ctx context.Context, model *ai.Model, messages []ai.Message, opts ai.StreamOptions, w *messageWriter) {
-	proc, err := b.process(ctx)
+	processKey, processLaunch, _, routeErr := b.launchForOptions(opts.Env)
+	if routeErr != nil {
+		w.fail(ai.StopReasonError, routeErr)
+		return
+	}
+	proc, err := b.process(ctx, processKey, processLaunch)
 	if err != nil {
 		w.fail(ai.StopReasonError, err)
 		return

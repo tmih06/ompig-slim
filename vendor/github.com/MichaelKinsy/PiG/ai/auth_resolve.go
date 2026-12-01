@@ -264,6 +264,12 @@ func ResolveProviderAuth(ctx context.Context, providerID string, auth ProviderAu
 		}
 		return nil, nil
 	}
+	if overrides.AccountKeySet {
+		// An explicit account selection is exact. If that row disappears after
+		// routing, ambient provider auth must not quietly replace it with another
+		// account or key.
+		return nil, NewModelsError(ModelsErrorAuth, fmt.Sprintf("The selected account is no longer stored for provider %s.", providerID), nil)
+	}
 	if auth.APIKey == nil {
 		return nil, nil
 	}

@@ -343,9 +343,6 @@ func (service *UsageService) ActiveAccount(ctx context.Context, providerID strin
 		ctx = context.Background()
 	}
 	var key *string
-	if service.SelfAuthenticated(providerID) {
-		return ai.UsageActiveAccount{}, len(accountKey) == 0 || accountKey[0] == nil
-	}
 	if len(accountKey) > 0 {
 		// One argument names the exact account; a nil key is an identity-less
 		// account, not the store's selection.
@@ -359,13 +356,18 @@ func (service *UsageService) ActiveAccount(ctx context.Context, providerID strin
 		}
 		return service.activeAccount(credential, key)
 	}
-	// No argument asks for the store's selected account.
+	// No argument asks for the store's selected account. A self-signing
+	// provider falls back to its ambient sign-in only when no stored account
+	// exists; an imported account is the active account once present.
 	if service.options.Credentials == nil {
-		return ai.UsageActiveAccount{}, false
+		return ai.UsageActiveAccount{}, service.SelfAuthenticated(providerID)
 	}
 	credential, err := service.options.Credentials.Read(ctx, providerID)
-	if err != nil || credential == nil {
+	if err != nil {
 		return ai.UsageActiveAccount{}, false
+	}
+	if credential == nil {
+		return ai.UsageActiveAccount{}, service.SelfAuthenticated(providerID)
 	}
 	// Read resolves the selection, which may be a named account: report its key
 	// when the store can describe it.
@@ -788,6 +790,7 @@ func (service *UsageService) probe(ctx context.Context, key string, target usage
 	params := ai.UsageFetchParams{
 		Provider:   target.provider,
 		Credential: target.credential,
+		AccountKey: target.accountKey,
 		BaseURL:    target.baseURL,
 	}
 	if !target.impl.SupportsCredential(params) {

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -63,26 +64,39 @@ func (m *Manager) UsageProviders() []*ai.UsageProvider {
 		// The ACP command may be an adapter or an override; quota is asked of
 		// the CLI itself.
 		if command, ok := commands[b.spec.id]; ok && b.launch.cli != "" {
-			providers = append(providers, usageProvider(b.providerID(), launch{path: b.launch.cli, args: command.args}, filepath.Dir(m.cache.path), command))
+			providers = append(providers, usageProvider(b, filepath.Dir(m.cache.path), command))
 		}
 	}
 	return providers
 }
 
-func usageProvider(providerID string, spec launch, dir string, command quotaCommand) *ai.UsageProvider {
+func usageProvider(b *bridge, agentDir string, command quotaCommand) *ai.UsageProvider {
 	// A CLI too old for the command may treat it as a prompt and spend quota,
 	// so one unrecognized reply stops further probes in this process.
 	unsupported := &atomic.Bool{}
+	providerID := b.providerID()
 	return &ai.UsageProvider{
-		ID:                providerID,
+		ID: providerID,
+		// The CLI signs the ambient probe in itself. Imported accounts still
+		// receive AccountKey so the same CLI runs against their isolated profile.
 		SelfAuthenticated: true,
-		FetchUsage: func(ctx context.Context, _ ai.UsageFetchParams, _ ai.UsageFetchContext) (*ai.UsageReport, error) {
+		FetchUsage: func(ctx context.Context, params ai.UsageFetchParams, _ ai.UsageFetchContext) (*ai.UsageReport, error) {
 			if unsupported.Load() {
 				return nil, errNotQuotaReply
 			}
+			spec := launch{path: b.launch.cli, args: append([]string(nil), command.args...)}
+			var account accountProfile
+			if params.AccountKey != nil && *params.AccountKey != "" {
+				account = profileForAccount(profileRoot(agentDir), b.spec.id, *params.AccountKey)
+				if err := validateProfileForProbe(b.spec, account.dir); err != nil {
+					return nil, err
+				}
+			}
+			spec = spec.forQuota(b.spec, account)
 			cmd := harnessCommand(ctx, spec.path, spec.args)
+			cmd.Env = mergeEnvSlice(os.Environ(), spec.env)
 			// A neutral directory keeps project settings out of the probe.
-			cmd.Dir = dir
+			cmd.Dir = agentDir
 			cmd.Stdin = strings.NewReader(command.stdin)
 			cmd.WaitDelay = time.Second
 			stderr := &tailBuffer{limit: 512}
@@ -98,6 +112,20 @@ func usageProvider(providerID string, spec launch, dir string, command quotaComm
 			return report, err
 		},
 	}
+}
+
+func validateProfileForProbe(spec harness, dir string) error {
+	if !supportsAccountImport(spec.id) {
+		return nil
+	}
+	required := filepath.Join(dir, ".credentials.json")
+	if spec.id == harnessAgy {
+		required = filepath.Join(dir, ".gemini", "antigravity-cli", "antigravity-oauth-token")
+	}
+	if _, err := os.Stat(required); err != nil {
+		return fmt.Errorf("%s account profile is missing on this machine; run /login %s again", spec.name, ai.ACPProviderPrefix+spec.id)
+	}
+	return nil
 }
 
 type claudeWindow struct {
@@ -183,8 +211,20 @@ func parseAgyUsage(output []byte, providerID string) (*ai.UsageReport, error) {
 				} `json:"groups"`
 			} `json:"data"`
 		} `json:"command"`
+		Status string `json:"status"`
+		Error  string `json:"error"`
 	}
-	if err := json.Unmarshal(output, &reply); err != nil || reply.Command.Name != "usage" {
+	if err := json.Unmarshal(output, &reply); err != nil {
+		return nil, errNotQuotaReply
+	}
+	if reply.Command.Name != "usage" {
+		if reply.Status != "" || reply.Error != "" {
+			message := strings.TrimSpace(reply.Error)
+			if message == "" {
+				message = "harness command failed"
+			}
+			return nil, fmt.Errorf("acp: agy quota: %s", message)
+		}
 		return nil, errNotQuotaReply
 	}
 	report := newQuotaReport(providerID, "")
@@ -203,7 +243,7 @@ func parseAgyUsage(output []byte, providerID string) (*ai.UsageReport, error) {
 			} else if window != window5h {
 				label = window
 			}
-			addQuota(report, quota{id: "agy:" + bucket.ID, label: group.Name + " " + label, window: window, used: 1 - *bucket.RemainingFraction, resetsAt: bucket.ResetTime})
+			addQuota(report, quota{id: "agy:" + bucket.ID, label: group.Name + " " + label, window: window, tier: group.Name, used: 1 - *bucket.RemainingFraction, resetsAt: bucket.ResetTime})
 		}
 	}
 	return nonEmpty(report), nil
@@ -233,6 +273,9 @@ func nonEmpty(report *ai.UsageReport) *ai.UsageReport {
 }
 
 func addQuota(report *ai.UsageReport, q quota) {
+	// Harness CLI output is external data even when it is numeric: clamp a
+	// malformed fraction before it becomes routing or prompt-bar state.
+	q.used = max(0, min(1, q.used))
 	window := &ai.UsageWindow{ID: q.window, Label: q.window}
 	switch q.window {
 	case window5h:
@@ -240,7 +283,7 @@ func addQuota(report *ai.UsageReport, q quota) {
 	case window7d:
 		window.Label, window.DurationMs = "7 Day", new((7 * 24 * time.Hour).Milliseconds())
 	}
-	if reset, err := time.Parse(time.RFC3339, q.resetsAt); err == nil {
+	if reset, err := time.Parse(time.RFC3339, q.resetsAt); err == nil && reset.UnixMilli() > 0 {
 		window.ResetsAt = new(reset.UnixMilli())
 	}
 	status := ai.UsageStatusOK

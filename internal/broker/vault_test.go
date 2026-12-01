@@ -263,6 +263,24 @@ func TestVaultBackgroundRefresh(t *testing.T) {
 	}
 }
 
+// TestVaultSweepSkipsOAuthWithoutExpiry pins harness-owned credentials: an
+// account with no expires property is never due for broker refresh, even when
+// its provider exists only on the client machine.
+func TestVaultSweepSkipsOAuthWithoutExpiry(t *testing.T) {
+	_, _, server := testClients(t)
+	host := server.Config.Handler.(*Store)
+	ctx := context.Background()
+	credential := ai.Credential{Type: ai.CredentialOAuth, Access: "harness-owned"}
+	credential.ClearExpires()
+	key := "harness-account"
+	if _, err := host.vault.SaveAccount(ctx, "acp-fixture", &key, credential); err != nil {
+		t.Fatal(err)
+	}
+	if err := host.sweep(ctx); err != nil {
+		t.Fatal("expiry-less harness credential entered broker refresh", err)
+	}
+}
+
 // TestRefreshSurvivesDisconnect proves that a lost HTTP response cannot discard
 // the provider's already-rotated token, and retrying reuses the persisted result.
 func TestRefreshSurvivesDisconnect(t *testing.T) {

@@ -3,6 +3,7 @@ package broker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/url"
 
 	"github.com/MichaelKinsy/PiG/ai"
@@ -130,14 +131,44 @@ func (s *remoteStore) DeleteAccount(ctx context.Context, provider, key string) (
 
 // DeleteAccountIdentity retires one identity on the host; nil names its NULL row.
 func (s *remoteStore) DeleteAccountIdentity(ctx context.Context, provider string, key *string) (bool, error) {
+	credential, err := s.ReadAccount(ctx, provider, key)
+	if err != nil {
+		return false, err
+	}
 	var result bool
-	err := s.operation(ctx, vaultRequest{Operation: "delete-account", Provider: provider, AccountKey: key}, &result)
-	return result, err
+	err = s.operation(ctx, vaultRequest{Operation: "delete-account", Provider: provider, AccountKey: key}, &result)
+	if err != nil || !result || credential == nil {
+		return result, err
+	}
+	if cleanupErr := ai.CleanupCredentialArtifacts(context.WithoutCancel(ctx), s.client.dir, provider, *credential); cleanupErr != nil {
+		return true, cleanupErr
+	}
+	return result, nil
 }
 
 // Delete retires every stored account for provider on the host.
 func (s *remoteStore) Delete(ctx context.Context, provider string) error {
-	return s.operation(ctx, vaultRequest{Operation: "delete", Provider: provider}, nil)
+	entries, err := s.snapshot(ctx)
+	if err != nil {
+		return err
+	}
+	var artifacts []ai.Credential
+	for _, entry := range entries {
+		if entry.Info.ProviderID == provider {
+			artifacts = append(artifacts, entry.Credential)
+		}
+	}
+	if err := s.operation(ctx, vaultRequest{Operation: "delete", Provider: provider}, nil); err != nil {
+		return err
+	}
+	cleanup := context.WithoutCancel(ctx)
+	var cleanupErrors []error
+	for _, credential := range artifacts {
+		if err := ai.CleanupCredentialArtifacts(cleanup, s.client.dir, provider, credential); err != nil {
+			cleanupErrors = append(cleanupErrors, err)
+		}
+	}
+	return errors.Join(cleanupErrors...)
 }
 
 // modify evaluates a non-refresh callback once and submits a CAS write. A

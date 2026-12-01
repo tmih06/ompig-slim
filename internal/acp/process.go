@@ -49,7 +49,7 @@ type process struct {
 func startProcess(ctx context.Context, spec launch, cwd string) (*process, error) {
 	cmd := harnessCommand(ctx, spec.path, spec.args)
 	cmd.Dir = cwd
-	cmd.Env = append(os.Environ(), spec.env...)
+	cmd.Env = mergeEnvSlice(os.Environ(), spec.env)
 	cmd.WaitDelay = 3 * time.Second
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -76,9 +76,16 @@ func startProcess(ctx context.Context, spec launch, cwd string) (*process, error
 	defer cancel()
 	var init initializeResponse
 	err = p.conn.call(initCtx, "initialize", map[string]any{
-		"protocolVersion":    protocolVersion,
-		"clientCapabilities": map[string]any{"fs": map[string]bool{"readTextFile": false, "writeTextFile": false}, "terminal": false},
-		"clientInfo":         map[string]string{"name": "ompig-slim", "title": "ompig-slim", "version": "1"},
+		"protocolVersion": protocolVersion,
+		"clientCapabilities": map[string]any{
+			"fs":       map[string]bool{"readTextFile": false, "writeTextFile": false},
+			"terminal": false,
+			// claude-agent-acp gates typed terminal failures behind the AIR
+			// capability namespace; ompig-slim consumes only the terminal error,
+			// not the transcript-record presentation.
+			"_meta": map[string]any{"jetbrains": map[string]any{"air": map[string]any{"version": 1, "capabilities": []string{"sessionFailure"}}}},
+		},
+		"clientInfo": map[string]string{"name": "ompig-slim", "title": "ompig-slim", "version": "1"},
 	}, &init)
 	if err != nil {
 		closeErr := p.Close()

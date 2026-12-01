@@ -327,6 +327,26 @@ func TestConnectionSourcesAreOrdered(t *testing.T) {
 	}
 }
 
+func TestHasSavedConnectionIsConservative(t *testing.T) {
+	setupEnv(t)
+	dir := t.TempDir()
+	if HasSavedConnection(dir) {
+		t.Fatal("empty dir reported a broker connection")
+	}
+	mustWrite(t, filepath.Join(dir, connectionFile), `{broken`)
+	if !HasSavedConnection(dir) {
+		t.Fatal("invalid connection file did not preserve artifact-cleanup authority")
+	}
+	mustWrite(t, filepath.Join(dir, connectionFile), `{"url":"https://saved.example.com","secret":"saved-secret"}`)
+	if !HasSavedConnection(dir) {
+		t.Fatal("saved connection was not reported")
+	}
+	t.Setenv(EnvURL, "https://env.example.com")
+	if !HasSavedConnection(t.TempDir()) {
+		t.Fatal("environment connection was not reported")
+	}
+}
+
 // TestMissingSecretFileFailsLoudly pins that a client pointed at a mounted secret
 // refuses instead of falling back: a silent fallback would sync to the saved
 // service with the saved secret while the operator believes the mount is in use.

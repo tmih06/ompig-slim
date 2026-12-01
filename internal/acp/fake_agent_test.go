@@ -20,7 +20,7 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	if mode := os.Getenv("ACP_FAKE_QUOTA"); mode != "" {
-		runFakeQuotaCLI(mode, os.Stdin, os.Stdout)
+		runFakeQuotaCLI(mode, os.Args[1:], os.Stdin, os.Stdout)
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
@@ -31,16 +31,17 @@ func fakeLaunch() launch {
 }
 
 type fakeAgent struct {
-	out      *json.Encoder
-	mu       sync.Mutex
-	next     int
-	model    map[string]string
-	thought  map[string]string
-	cancel   map[string]chan struct{}
-	replies  map[string]chan json.RawMessage
-	sessions int
-	prompts  sync.WaitGroup
-	wedged   bool
+	out            *json.Encoder
+	mu             sync.Mutex
+	next           int
+	model          map[string]string
+	thought        map[string]string
+	cancel         map[string]chan struct{}
+	replies        map[string]chan json.RawMessage
+	sessions       int
+	prompts        sync.WaitGroup
+	wedged         bool
+	sessionFailure bool
 }
 
 // wedgeOnce reports whether this is the first wedged prompt the agent sees.
@@ -116,6 +117,16 @@ func (a *fakeAgent) handle(msg rpcMessage) {
 	session, _ := params["sessionId"].(string)
 	switch msg.Method {
 	case "initialize":
+		capabilities, _ := params["clientCapabilities"].(map[string]any)
+		meta, _ := capabilities["_meta"].(map[string]any)
+		jetbrains, _ := meta["jetbrains"].(map[string]any)
+		air, _ := jetbrains["air"].(map[string]any)
+		declared, _ := air["capabilities"].([]any)
+		for _, capability := range declared {
+			if capability == "sessionFailure" {
+				a.sessionFailure = true
+			}
+		}
 		a.reply(msg.ID, map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"promptCapabilities": map[string]any{"image": true}, "sessionCapabilities": map[string]any{"close": map[string]any{}}}})
 	case "session/new":
 		a.mu.Lock()
@@ -193,6 +204,16 @@ func (a *fakeAgent) prompt(id json.RawMessage, session string, params map[string
 		a.update(session, map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "finished"}})
 		a.update(session, map[string]any{"sessionUpdate": "usage_update", "used": 300, "size": 1000, "cost": map[string]any{"amount": 0.25, "currency": "USD"}})
 		a.reply(id, map[string]any{"stopReason": "end_turn", "usage": map[string]any{"inputTokens": 10, "outputTokens": 5, "thoughtTokens": 2, "cachedReadTokens": 7}})
+	case strings.Contains(text, "LIMITFAIL"):
+		// claude-agent-acp's AIR sessionFailure extension reports a terminal
+		// limit as successful end_turn transport with typed metadata, but only
+		// after the client negotiates that capability.
+		if !a.sessionFailure {
+			a.reply(id, map[string]any{"stopReason": "end_turn"})
+		} else {
+			failure := map[string]any{"id": "turn-1:error", "revision": 1, "category": "limit", "severity": "error", "title": "Plan capacity is exhausted", "actions": []string{}}
+			a.reply(id, map[string]any{"stopReason": "end_turn", "_meta": map[string]any{"jetbrains": map[string]any{"air": map[string]any{"version": 1, "sessionFailure": failure}}}})
+		}
 	case strings.Contains(text, "SLOW"):
 		a.update(session, map[string]any{"sessionUpdate": "tool_call", "toolCallId": "call-slow", "title": "sleep", "kind": "execute", "status": "in_progress", "rawInput": map[string]any{"command": "sleep 60"}})
 		timer := time.NewTimer(20 * time.Second)
@@ -216,8 +237,12 @@ func (a *fakeAgent) prompt(id json.RawMessage, session string, params map[string
 		a.mu.Lock()
 		label := fmt.Sprintf("[%s model=%s thought=%s]", session, a.model[session], a.thought[session])
 		a.mu.Unlock()
+		profile := ""
+		if value := os.Getenv("CLAUDE_CONFIG_DIR"); value != "" {
+			profile = " cfg=" + value
+		}
 		a.update(session, map[string]any{"sessionUpdate": "agent_thought_chunk", "content": map[string]any{"type": "text", "text": "thinking"}})
-		a.update(session, map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "ECHO" + label + ": " + text}})
+		a.update(session, map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "ECHO" + label + profile + ": " + text}})
 		a.reply(id, map[string]any{"stopReason": "end_turn"})
 	}
 }

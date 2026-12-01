@@ -261,7 +261,7 @@ func (s *Store) sweep(ctx context.Context) error {
 			failed = true
 			continue
 		}
-		if credential == nil || credential.ExpiresMillis() > float64(time.Now().Add(5*time.Minute).UnixMilli()) {
+		if credential == nil || !credential.HasExpires() || credential.ExpiresMillis() > float64(time.Now().Add(5*time.Minute).UnixMilli()) {
 			continue
 		}
 		// RefreshVaultCredential owns the detached timeout and waits through

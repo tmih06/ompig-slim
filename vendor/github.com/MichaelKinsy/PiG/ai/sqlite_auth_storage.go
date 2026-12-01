@@ -934,6 +934,7 @@ func (s *SQLiteAuthStorage) DeleteAccountIdentity(ctx context.Context, providerI
 		return false, err
 	}
 	removed := false
+	var artifact *Credential
 	err = s.withTx(ctx, func(tx *sql.Tx) error {
 		// Scrub and tombstone rather than DELETE, so OMP and this store agree the account is gone
 		// while the identity stays available to OMP's disabled-credential listing.
@@ -946,6 +947,14 @@ func (s *SQLiteAuthStorage) DeleteAccountIdentity(ctx context.Context, providerI
 		}
 		if err != nil {
 			return err
+		}
+		if row.Data != "" {
+			var credential Credential
+			// A malformed row is still logout-worthy; malformed JSON only means its
+			// optional artifact location cannot be recovered.
+			if err := json.Unmarshal([]byte(row.Data), &credential); err == nil {
+				artifact = &credential
+			}
 		}
 		result, err := tx.ExecContext(ctx, `UPDATE auth_credentials
 			SET data = '{}', disabled_cause = ?, updated_at = `+sqliteNow+`
@@ -967,6 +976,13 @@ func (s *SQLiteAuthStorage) DeleteAccountIdentity(ctx context.Context, providerI
 	})
 	if err != nil {
 		return false, err
+	}
+	if removed && artifact != nil {
+		// The credential row is already committed. Cleanup is deliberately detached
+		// from caller cancellation so a Ctrl-C cannot leave live profile copies behind.
+		if cleanupErr := CleanupCredentialArtifacts(context.WithoutCancel(ctx), filepath.Dir(s.path), providerID, *artifact); cleanupErr != nil {
+			return true, cleanupErr
+		}
 	}
 	return removed, context.Cause(ctx)
 }
@@ -1549,7 +1565,38 @@ func (s *SQLiteAuthStorage) Delete(ctx context.Context, providerID string) error
 	if err := s.assertWritable(); err != nil {
 		return err
 	}
-	return s.withTx(ctx, func(tx *sql.Tx) error {
+	var artifacts []Credential
+	err := s.withTx(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `SELECT data FROM auth_credentials
+			WHERE provider = ? AND disabled_cause IS NULL`, providerID)
+		if err != nil {
+			return err
+		}
+		var scanErr error
+		for rows.Next() {
+			var data string
+			if err := rows.Scan(&data); err != nil {
+				scanErr = err
+				break
+			}
+			var credential Credential
+			// Malformed rows are still logout-worthy; malformed JSON only means
+			// their optional artifact locations cannot be recovered.
+			if err := json.Unmarshal([]byte(data), &credential); err == nil {
+				artifacts = append(artifacts, credential)
+			}
+		}
+		iterateErr := rows.Err()
+		closeErr := rows.Close()
+		if scanErr != nil {
+			return scanErr
+		}
+		if iterateErr != nil {
+			return iterateErr
+		}
+		if closeErr != nil {
+			return closeErr
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE auth_credentials
 			SET data = '{}', disabled_cause = ?, updated_at = `+sqliteNow+`
 			WHERE provider = ? AND disabled_cause IS NULL`, logoutCause, providerID); err != nil {
@@ -1557,6 +1604,17 @@ func (s *SQLiteAuthStorage) Delete(ctx context.Context, providerID string) error
 		}
 		return s.clearSelection(ctx, tx, providerID)
 	})
+	if err != nil {
+		return err
+	}
+	cleanup := context.WithoutCancel(ctx)
+	var cleanupErrors []error
+	for _, credential := range artifacts {
+		if err := CleanupCredentialArtifacts(cleanup, filepath.Dir(s.path), providerID, credential); err != nil {
+			cleanupErrors = append(cleanupErrors, err)
+		}
+	}
+	return errors.Join(cleanupErrors...)
 }
 
 // clearSelection drops a provider's recorded selection; Read then falls back to OMP's default.

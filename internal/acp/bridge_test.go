@@ -2,6 +2,9 @@ package acp
 
 import (
 	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -116,6 +119,14 @@ func TestRequestSelectsModelAndThinkingLevel(t *testing.T) {
 	}
 }
 
+func TestSessionFailureRecordFailsTheTurnAsQuota(t *testing.T) {
+	c := newTestConversation(t)
+	reply := c.send(t.Context(), user("LIMITFAIL", 1))
+	if reply.StopReason != ai.StopReasonError || !ai.IsAccountQuotaErrorMessage(reply.ErrorMessage) {
+		t.Fatalf("reply = %+v, want a quota-classified harness failure", reply)
+	}
+}
+
 func TestAbortingAHarnessToolCancelsItsTurn(t *testing.T) {
 	c := newTestConversation(t)
 	slow := user("SLOW please", 1)
@@ -198,5 +209,82 @@ func TestOneShotRequestsUseAThrowawaySession(t *testing.T) {
 	reply := textOf(c.send(t.Context(), system, user("conversation text", 1)))
 	if !strings.Contains(reply, "Summarize precisely.") || !strings.Contains(reply, "conversation text") {
 		t.Fatalf("one-shot reply = %q, want the instructions and the request", reply)
+	}
+}
+func TestRoutedAccountsUseSeparateHarnessProcesses(t *testing.T) {
+	c := newTestConversation(t)
+	c.bridge.spec.id = harnessClaude
+	c.session = ""
+	send := func(key, dir string) string {
+		t.Helper()
+		stream, err := c.bridge.stream(t.Context(), c.model, ai.NormalizeContext(ai.Context{Messages: []ai.Message{user("hello", 1)}}), ai.StreamOptions{Env: testAccountEnv(c.bridge, key, dir)})
+		if err != nil {
+			t.Fatalf("stream: %v", err)
+		}
+		waitCtx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 30*time.Second)
+		defer cancel()
+		message, err := stream.ResultContext(waitCtx)
+		if err != nil {
+			t.Fatalf("result: %v", err)
+		}
+		return textOf(message)
+	}
+	first := send("acct-a", "/profiles/a")
+	second := send("acct-a", "/profiles/a")
+	third := send("acct-b", "/profiles/b")
+	if !strings.Contains(first, "cfg=/profiles/a") || !strings.Contains(second, "cfg=/profiles/a") || !strings.Contains(third, "cfg=/profiles/b") {
+		t.Fatalf("profile replies = %q / %q / %q", first, second, third)
+	}
+	c.bridge.mu.Lock()
+	processes := len(c.bridge.procs)
+	c.bridge.mu.Unlock()
+	if processes != 2 {
+		t.Fatalf("harness processes = %d, want one per routed account", processes)
+	}
+}
+
+func TestCredentialCleanupStopsHarnessProcess(t *testing.T) {
+	agentDir := t.TempDir()
+	b := newBridge(harness{id: harnessClaude, name: "Claude Code"}, fakeLaunch(), &rosterCache{path: filepath.Join(agentDir, rosterCacheName)})
+	t.Cleanup(func() {
+		if err := b.Close(); err != nil {
+			t.Errorf("close: %v", err)
+		}
+	})
+	accountKey := "account-cleanup"
+	profile := profileForAccount(profileRoot(agentDir), harnessClaude, accountKey)
+	writeFixtureFile(t, filepath.Join(profile.dir, ".credentials.json"), `{"fixture":"token"}`)
+	model := roster{Models: []rosterModel{{ID: "m1"}}}.models(ai.ACPProviderPrefix + harnessClaude)[0]
+	stream, err := b.stream(t.Context(), model, ai.NormalizeContext(ai.Context{Messages: []ai.Message{user("hello", 1)}}), ai.StreamOptions{Env: testAccountEnv(b, accountKey, profile.dir)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitCtx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 30*time.Second)
+	defer cancel()
+	if _, err := stream.ResultContext(waitCtx); err != nil {
+		t.Fatal(err)
+	}
+	credential := ai.Credential{
+		Type:      ai.CredentialOAuth,
+		AccountID: accountKey,
+		Extra: map[string]json.RawMessage{
+			credentialHarnessKey: jsonClaim(harnessClaude),
+			credentialProfileKey: jsonClaim(filepath.ToSlash(profile.rel)),
+			"acpAccountKey":      jsonClaim(accountKey),
+		},
+	}
+	manager := &Manager{cache: b.cache, bridges: []*bridge{b}}
+	registerArtifactHandlers(manager)
+	if err := ai.CleanupCredentialArtifacts(t.Context(), agentDir, ai.ACPProviderPrefix+harnessClaude, credential); err != nil {
+		t.Fatal(err)
+	}
+	b.mu.Lock()
+	processes := len(b.procs)
+	b.mu.Unlock()
+	if processes != 0 {
+		t.Fatalf("harness processes after cleanup = %d, want 0", processes)
+	}
+	if _, err := os.Stat(profile.dir); !os.IsNotExist(err) {
+		t.Fatalf("profile survived cleanup: %v", err)
 	}
 }

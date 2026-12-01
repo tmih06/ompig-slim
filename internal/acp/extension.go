@@ -31,6 +31,7 @@ type Manager struct {
 	cache     *rosterCache
 	getenv    func(string) string
 	once      sync.Once
+	bridgesMu sync.RWMutex
 	bridges   []*bridge
 	providers []*ai.ModelsProvider
 }
@@ -38,7 +39,9 @@ type Manager struct {
 // NewManager creates the bridge owner. ctx bounds every harness process and
 // discovery; agentDir holds the roster cache.
 func NewManager(ctx context.Context, agentDir string, getenv func(string) string) *Manager {
-	return &Manager{lifetime: func() context.Context { return ctx }, cache: &rosterCache{path: filepath.Join(agentDir, rosterCacheName)}, getenv: getenv}
+	m := &Manager{lifetime: func() context.Context { return ctx }, cache: &rosterCache{path: filepath.Join(agentDir, rosterCacheName)}, getenv: getenv}
+	registerArtifactHandlers(m)
+	return m
 }
 
 // Providers returns one provider per installed harness, for registration on
@@ -65,7 +68,9 @@ func (m *Manager) start() {
 	pending := []<-chan struct{}{}
 	for i, h := range found {
 		b := newBridge(h, commands[i], m.cache)
+		m.bridgesMu.Lock()
 		m.bridges = append(m.bridges, b)
+		m.bridgesMu.Unlock()
 		m.providers = append(m.providers, b.provider(m.getenv))
 		known, ok := cached[h.id]
 		if ok {
@@ -93,10 +98,24 @@ func (m *Manager) start() {
 	}
 }
 
+func (m *Manager) bridgeFor(harnessID string) *bridge {
+	m.bridgesMu.RLock()
+	defer m.bridgesMu.RUnlock()
+	for _, b := range m.bridges {
+		if b.spec.id == harnessID {
+			return b
+		}
+	}
+	return nil
+}
+
 // Close stops discoveries and harness processes.
 func (m *Manager) Close() error {
 	var err error
-	for _, b := range m.bridges {
+	m.bridgesMu.RLock()
+	bridges := append([]*bridge(nil), m.bridges...)
+	m.bridgesMu.RUnlock()
+	for _, b := range bridges {
 		err = errors.Join(err, b.Close())
 	}
 	return err
@@ -130,21 +149,42 @@ const placeholderAPIKey = "acp-harness-sign-in"
 func (b *bridge) provider(getenv func(string) string) *ai.ModelsProvider {
 	name := b.spec.name + " (ACP)"
 	source := b.spec.name + " CLI sign-in"
+	auth := ai.ProviderAuth{APIKey: &ai.APIKeyAuth{
+		Name: source,
+		Check: func(context.Context, ai.APIKeyAuthInput) (*ai.AuthCheck, error) {
+			return &ai.AuthCheck{Type: ai.CredentialAPIKey, Source: source}, nil
+		},
+		// The harness authenticates itself; the key is a placeholder the
+		// runtime requires to treat the provider as configured.
+		Resolve: func(context.Context, ai.APIKeyAuthInput) (*ai.AuthResult, error) {
+			return &ai.AuthResult{Auth: ai.ModelAuth{APIKey: placeholderAPIKey}, Source: source}, nil
+		},
+	}}
+	if supportsAccountImport(b.spec.id) {
+		auth.OAuth = &ai.OAuthAuth{
+			Name:           b.spec.name + " imported account",
+			IsSubscription: true,
+			LoginLabel:     "Import current " + b.spec.name + " sign-in",
+			Login:          b.login,
+			// The harness owns refresh inside its isolated profile. The credential
+			// row deliberately has no token or expiry for the core to refresh.
+			Refresh: func(_ context.Context, credential ai.Credential) (ai.Credential, error) {
+				return credential, nil
+			},
+			ToAuth: func(credential ai.Credential) (ai.ModelAuth, error) {
+				if err := b.validateCredentialProfile(credential); err != nil {
+					return ai.ModelAuth{}, err
+				}
+				return ai.ModelAuth{APIKey: placeholderAPIKey}, nil
+			},
+			Env: b.credentialEnv,
+		}
+	}
 	provider := ai.CreateProvider(ai.CreateProviderOptions{
 		ID:   b.providerID(),
 		Name: &name,
-		Auth: ai.ProviderAuth{APIKey: &ai.APIKeyAuth{
-			Name: source,
-			Check: func(context.Context, ai.APIKeyAuthInput) (*ai.AuthCheck, error) {
-				return &ai.AuthCheck{Type: ai.CredentialAPIKey, Source: source}, nil
-			},
-			// The harness authenticates itself; the key is a placeholder the
-			// runtime requires to treat the provider as configured.
-			Resolve: func(context.Context, ai.APIKeyAuthInput) (*ai.AuthResult, error) {
-				return &ai.AuthResult{Auth: ai.ModelAuth{APIKey: placeholderAPIKey}, Source: source}, nil
-			},
-		}},
-		API: &ai.ProviderStreams{Stream: b.stream, StreamSimple: b.stream},
+		Auth: auth,
+		API:  &ai.ProviderStreams{Stream: b.stream, StreamSimple: b.stream},
 	})
 	// The bridge owns the roster: the runtime reads it live, so a background
 	// discovery is visible as soon as it lands.

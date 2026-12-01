@@ -2,7 +2,10 @@ package acp
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
+
+	"github.com/MichaelKinsy/PiG/ai"
 )
 
 // The subset of the Agent Client Protocol (protocol version 1) this client
@@ -162,8 +165,57 @@ type sessionUpdate struct {
 }
 
 type promptResponse struct {
-	StopReason string       `json:"stopReason"`
-	Usage      *promptUsage `json:"usage"`
+	StopReason string                     `json:"stopReason"`
+	Usage      *promptUsage               `json:"usage"`
+	Meta       map[string]json.RawMessage `json:"_meta"`
+}
+
+// sessionFailureRecord is claude-agent-acp's AIR extension for a typed
+// terminal failure. The adapter reports a usage-limit rejection here with
+// stopReason end_turn rather than as a JSON-RPC error.
+type sessionFailureRecord struct {
+	Category string `json:"category"`
+	Severity string `json:"severity"`
+	Title    string `json:"title"`
+	Details  string `json:"details"`
+	Reason   string `json:"reason"`
+}
+
+func (r promptResponse) failure() error {
+	raw := r.Meta["jetbrains"]
+	if len(raw) == 0 {
+		return nil
+	}
+	var envelope struct {
+		Air struct {
+			Failure sessionFailureRecord `json:"sessionFailure"`
+		} `json:"air"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err == nil {
+		return envelope.Air.Failure.terminalError()
+	}
+	// Malformed metadata carries no terminal failure.
+	return nil
+}
+
+// terminalError renders an error-severity record as the turn's failure.
+func (f sessionFailureRecord) terminalError() error {
+	if f.Severity != "error" {
+		return nil
+	}
+	text := strings.TrimSpace(f.Title)
+	if text == "" {
+		text = strings.TrimSpace(f.Details)
+	}
+	if text == "" {
+		text = "the harness reported a " + f.Category + " failure"
+	}
+	if f.Category == "limit" && !ai.IsAccountQuotaErrorMessage(text) {
+		// The category is the typed signal; keep it authoritative even when a
+		// future harness words a limit differently from the core's text rules.
+		text = "usage limit reached: " + text
+	}
+	return errors.New(text)
 }
 
 type promptUsage struct {

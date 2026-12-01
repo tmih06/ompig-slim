@@ -310,6 +310,7 @@ func (b *cliRuntimeBuilder) buildResources(ctx context.Context, in cliBuildInput
 		DeferInitialAvailabilityRefresh: b.mode == appModeInteractive,
 		ExtensionFlagValues:             flags.extensionFlagValues(),
 		RegistryReady: func(registry *codingagent.ModelRegistry, settingsManager *coding.SettingsManager) {
+			registry.SetUsageProviders(b.usageProviders)
 			if b.nativeProviders != nil {
 				for _, provider := range b.nativeProviders() {
 					if err := registry.RegisterNativeModelsProvider(provider); err != nil {
