@@ -10,6 +10,7 @@ import (
 	"errors"
 	"math/rand/v2"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -308,7 +309,9 @@ func (service *UsageService) usageSnapshot(labels []usageSnapshotLabel, results 
 			reason = "no usage reported"
 		}
 		unavailable := ai.UsageUnavailableAccount{Provider: entry.probe.provider, Reason: reason}
-		if entry.account == nil {
+		if entry.probe.impl.SelfAuthenticated {
+			unavailable.Label = entry.probe.provider
+		} else if entry.account == nil {
 			unavailable.Label = entry.probe.provider + " (environment)"
 			unavailable.Ambient = true
 		} else {
@@ -331,6 +334,11 @@ func (service *UsageService) ActiveAccount(ctx context.Context, providerID strin
 		ctx = context.Background()
 	}
 	var key *string
+	if slices.ContainsFunc(service.providers, func(provider *ai.UsageProvider) bool {
+		return provider != nil && provider.ID == providerID && provider.SelfAuthenticated
+	}) {
+		return ai.UsageActiveAccount{}, len(accountKey) == 0 || accountKey[0] == nil
+	}
 	if len(accountKey) > 0 {
 		// One argument names the exact account; a nil key is an identity-less
 		// account, not the store's selection.
@@ -594,6 +602,10 @@ func usageAccountResult(result usageProbeResult, accountKey *string) usageProbeR
 
 // fetchAmbient probes the environment/runtime key when no account is stored.
 func (service *UsageService) fetchAmbient(ctx context.Context, probe *usageProviderProbe, force bool) (usageProbeResult, error) {
+	if probe.impl.SelfAuthenticated {
+		target := usageProbeTarget{provider: probe.provider, impl: probe.impl}
+		return service.fetchCached(ctx, usageCacheKey(target, "self"), target, force)
+	}
 	if service.options.GetAuth == nil {
 		return usageProbeResult{reason: NoConfiguredCredential}, nil
 	}

@@ -19,6 +19,8 @@ type launch struct {
 	path string
 	args []string
 	env  []string
+	// cli is the harness's own executable, empty when only an override exists.
+	cli string
 }
 
 func (l launch) String() string { return strings.Join(append([]string{l.path}, l.args...), " ") }

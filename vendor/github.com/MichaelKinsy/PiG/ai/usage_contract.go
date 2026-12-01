@@ -201,6 +201,10 @@ type UsageProvider struct {
 	// RetainLastGoodOnFailure nil means true.
 	RetainLastGoodOnFailure *bool
 	FailureBackoffMs        int64
+	// SelfAuthenticated marks a provider whose FetchUsage signs in by itself, as
+	// an ACP harness CLI does: it is probed without a stored credential and its
+	// one account is always the active one. ompig-slim addition.
+	SelfAuthenticated bool
 }
 
 // SupportsCredential reports whether this provider handles params.

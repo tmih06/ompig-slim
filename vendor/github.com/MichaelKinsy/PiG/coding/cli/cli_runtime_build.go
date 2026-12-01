@@ -86,6 +86,8 @@ type cliRuntimeBuilder struct {
 	extensionFactories []extension.InlineExtension
 	// nativeProviders is MainOptions.NativeProviders.
 	nativeProviders func() []*ai.ModelsProvider
+	// usageProviders is MainOptions.UsageProviders.
+	usageProviders func() []*ai.UsageProvider
 }
 
 // cliBuildInput selects one build.
@@ -103,6 +105,9 @@ type cliBuildInput struct {
 
 // cliBuild is everything one Session runtime owns besides the Session itself.
 type cliBuild struct {
+	// usageProviders is MainOptions.UsageProviders.
+	usageProviders func() []*ai.UsageProvider
+
 	EventBus extension.EventBus
 	// ExtensionFlagValues are the validated values extensions read with getFlag.
 	ExtensionFlagValues map[string]any
@@ -185,7 +190,7 @@ func (b *cliRuntimeBuilder) buildResources(ctx context.Context, in cliBuildInput
 	if err != nil {
 		return nil, cliCLIError("%v", err)
 	}
-	build := &cliBuild{CWD: cwd, ResourceFlags: resourceFlags}
+	build := &cliBuild{CWD: cwd, ResourceFlags: resourceFlags, usageProviders: b.usageProviders}
 	hasTrustResources := codingagent.HasTrustRequiringProjectResources(cwd)
 	// pig additive (D211): a Piglet that withholds an untrusted project's context files makes a project that has one need a decision.
 	if !hasTrustResources && flags.ContextFilesTrustedOnly {

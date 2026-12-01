@@ -67,6 +67,25 @@ results, and no model can call them.
 Escape interrupts the harness turn with `session/cancel`. A message sent while
 the harness is working interrupts its turn and continues with the new input.
 
+## Plan quota
+
+The prompt box quota bar and `/usage` show harness plan limits next to your
+other accounts. ACP carries no quota, so each harness CLI is asked directly
+with a command that makes no model request. The CLI signs the request in;
+ompig-slim never sees its credentials.
+
+| Provider | Source | Windows |
+|---|---|---|
+| `acp-claude` | Claude Code's `get_usage` control request, with hooks and MCP servers off | 5 hour, 7 day, per-model 7 day |
+| `acp-agy` | `agy -p /usage --output-format json` | 5 hour and weekly per model group |
+| `acp-devin`, `acp-opencode`, `acp-codex` | none | not shown |
+
+Like other quota, it refreshes every minute while the TUI runs, which starts
+those CLIs briefly even when the selected model is not theirs. Offline mode
+does not probe. If a CLI is too old to recognize the command, probing stops for
+the rest of the process. With several agy model groups, `/usage` lists them
+all and the prompt bar shows the first.
+
 ## Switching models and resuming
 
 The bridge tracks which transcript messages each harness session has seen:

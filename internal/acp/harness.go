@@ -23,15 +23,21 @@ type harness struct {
 	cliEnv string
 }
 
+// Harnesses whose CLI also reports plan quota.
+const (
+	harnessClaude = "claude"
+	harnessAgy    = "agy"
+)
+
 // acpSubcommand starts the native ACP server of the CLIs that have one.
 const acpSubcommand = "acp"
 
 // supportedHarnesses are the coding agents ompig-slim can drive, in display order.
 func supportedHarnesses() []harness {
 	return []harness{
-		{id: "claude", name: "Claude Code", cli: "claude", adapter: "claude-agent-acp", adapterPackage: "@agentclientprotocol/claude-agent-acp", cliEnv: "CLAUDE_CODE_EXECUTABLE"},
+		{id: harnessClaude, name: "Claude Code", cli: harnessClaude, adapter: "claude-agent-acp", adapterPackage: "@agentclientprotocol/claude-agent-acp", cliEnv: "CLAUDE_CODE_EXECUTABLE"},
 		{id: "codex", name: "Codex", cli: "codex", adapter: "codex-acp", adapterPackage: "@zed-industries/codex-acp"},
-		{id: "agy", name: "Antigravity", cli: "agy", args: []string{acpSubcommand}},
+		{id: harnessAgy, name: "Antigravity", cli: harnessAgy, args: []string{acpSubcommand}},
 		{id: "devin", name: "Devin", cli: "devin", args: []string{acpSubcommand}},
 		{id: "opencode", name: "OpenCode", cli: "opencode", args: []string{acpSubcommand}},
 	}
@@ -49,27 +55,32 @@ func (h harness) detect(lookPath func(string) (string, error), getenv func(strin
 		if err != nil {
 			return launch{}, false
 		}
-		return launch{path: path, args: fields[1:]}, true
+		// The CLI is optional here; without it only quota is unavailable.
+		cli, err := lookPath(h.cli)
+		if err != nil {
+			cli = ""
+		}
+		return launch{path: path, args: fields[1:], cli: cli}, true
 	}
 	cli, err := lookPath(h.cli)
 	if err != nil {
 		return launch{}, false
 	}
 	if h.adapter == "" {
-		return launch{path: cli, args: h.args}, true
+		return launch{path: cli, args: h.args, cli: cli}, true
 	}
 	env := []string{}
 	if h.cliEnv != "" {
 		env = append(env, h.cliEnv+"="+cli)
 	}
 	if adapter, err := lookPath(h.adapter); err == nil {
-		return launch{path: adapter, env: env}, true
+		return launch{path: adapter, env: env, cli: cli}, true
 	}
 	npx, err := lookPath("npx")
 	if err != nil {
 		return launch{}, false
 	}
-	return launch{path: npx, args: []string{"--yes", h.adapterPackage}, env: env}, true
+	return launch{path: npx, args: []string{"--yes", h.adapterPackage}, env: env, cli: cli}, true
 }
 
 // detectInstalled returns the installed harnesses and their ACP commands.

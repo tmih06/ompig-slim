@@ -19,6 +19,10 @@ func TestMain(m *testing.M) {
 		runFakeAgent(os.Stdin, os.Stdout)
 		os.Exit(0)
 	}
+	if mode := os.Getenv("ACP_FAKE_QUOTA"); mode != "" {
+		runFakeQuotaCLI(mode, os.Stdin, os.Stdout)
+		os.Exit(0)
+	}
 	os.Exit(m.Run())
 }
 

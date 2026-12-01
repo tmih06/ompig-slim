@@ -719,6 +719,9 @@ type MainOptions struct {
 	// that point. ompig-slim addition: upstream registers providers only from
 	// extensions.
 	NativeProviders func() []*ai.ModelsProvider
+	// UsageProviders returns quota probes the program adds to the built-in ones
+	// behind /usage and the prompt quota bar. ompig-slim addition.
+	UsageProviders func() []*ai.UsageProvider
 }
 
 // ProfileLoginOption configures a local-only profile-storage login dialog.
@@ -756,9 +759,11 @@ func Main(args []string, options *MainOptions) {
 	// main.ts:575: the built-in extensions, then the program's own.
 	var programExtensions []extension.InlineExtension
 	var nativeProviders func() []*ai.ModelsProvider
+	var usageProviders func() []*ai.UsageProvider
 	if options != nil {
 		programExtensions = options.ExtensionFactories
 		nativeProviders = options.NativeProviders
+		usageProviders = options.UsageProviders
 		// pig additive: an embedding program's base system prompt, set before any
 		// session builds its prompt. Empty keeps this build's default.
 		if options.SystemPromptPreamble != "" {
@@ -1216,7 +1221,7 @@ func Main(args []string, options *MainOptions) {
 		shadowedPiglet:  piglet.ShadowedWorkspacePiglet(requestedPigletName(flags.UnknownFlags), flags.ProjectTrustOverride),
 		settingsManager: startupSettingsManager, settingsDiagnostics: startupSettingsDiagnostics,
 		startupUIOptions: startupUIOpts, trustStore: codingagent.NewProjectTrustStore(agentDir),
-		trustByCWD: map[string]bool{}, extensionFactories: programExtensions, nativeProviders: nativeProviders,
+		trustByCWD: map[string]bool{}, extensionFactories: programExtensions, nativeProviders: nativeProviders, usageProviders: usageProviders,
 		stageExtensionSDKs: func() error {
 			// Staged before the first extension load that starts an extension, including the pre-trust load, so out-of-tree `-e` builds and packed
 			// cells resolve the SDKs on a clean host with no PiG checkout. A run that loads no extension reads no SDK, so it neither hashes nor

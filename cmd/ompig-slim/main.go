@@ -125,17 +125,7 @@ func main() {
 		}
 		return
 	}
-	// Harness processes started over ACP live until the program exits.
-	harnessCtx, stopHarnesses := context.WithCancel(context.Background())
-	harnesses := acp.NewManager(harnessCtx, coding.DefaultAgentDir(), os.Getenv)
-	beforeExit := func() error {
-		stopHarnesses()
-		err := harnesses.Close()
-		if finishSync != nil {
-			err = errors.Join(err, finishSync())
-		}
-		return err
-	}
+	harnesses, beforeExit := newHarnesses(finishSync)
 	// PiG owns the terminal, signals, and delegated arguments. The inline
 	// extensions below are hidden program machinery, not user-managed resources.
 	cli.Main(args, &cli.MainOptions{
@@ -169,8 +159,24 @@ func main() {
 		},
 		BeforeExit:      beforeExit,
 		NativeProviders: harnesses.Providers,
+		UsageProviders:  harnesses.UsageProviders,
 		ProfileLogin: &cli.ProfileLoginOption{
 			ID: broker.LoginProviderID, Name: broker.LoginProviderName, Login: broker.Login,
 		},
 	})
+}
+
+// newHarnesses creates the ACP harness manager, whose processes live until the
+// program exits, and the exit hook that stops them before finishSync.
+func newHarnesses(finishSync func() error) (*acp.Manager, func() error) {
+	ctx, stop := context.WithCancel(context.Background())
+	harnesses := acp.NewManager(ctx, coding.DefaultAgentDir(), os.Getenv)
+	return harnesses, func() error {
+		stop()
+		err := harnesses.Close()
+		if finishSync != nil {
+			err = errors.Join(err, finishSync())
+		}
+		return err
+	}
 }
