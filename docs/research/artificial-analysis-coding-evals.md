@@ -45,7 +45,7 @@ Important v4.1 integrity properties:
 
 - 44 affected tasks now execute agent-produced code in a low-privilege worker rather than in the verifier process.
 - Environment mode is `separate`: verifier dependencies are not present in the agent image.
-- Tasks embed Harbor canaries so leaked verifier or task internals can be detected in model outputs.
+- Harbor canaries are present in task and verifier material so leaked benchmark internals can be detected in model outputs.
 - The release authors regraded the TB 4.0 leaderboard with the v4.1 verifiers: 162 of 11,550 trials changed score, and all 35 agents stayed within their original 95% confidence intervals. The hardening fixed verifier fragility without changing the intended task difficulty.
 
 Local inspection of the v4.1.0 tag shows:
@@ -70,7 +70,7 @@ SWE-Atlas is Scale's benchmark for professional software-engineering work. The p
 
 Artificial Analysis uses only the QnA lane as SWE-Atlas-QnA-AA. That lane asks realistic questions requiring repository exploration and multi-file reasoning. It uses 1,306 binary rubrics across 124 questions. Artificial Analysis reports judging with GPT-6 Luna xhigh, majority vote over five votes per rubric, and binary task credit only when all rubrics pass. [SWE-Atlas-QnA-AA dataset](https://huggingface.co/datasets/ArtificialAnalysis/SWE-Atlas-QnA-AA) [SWE-Atlas repository](https://github.com/scaleapi/SWE-Atlas) [SWE-Atlas paper](https://arxiv.org/abs/2605.08366)
 
-Local inspection of the upstream repository shows Harbor-compatible task packages, prebuilt amd64 image references, task-level network allowlists, CPU-only resource requests across all 284 task definitions, and a mixture of deterministic validators plus LLM rubric graders.
+Local inspection of the upstream repository shows Harbor-compatible task packages, prebuilt GHCR image references (the inspected manifest was linux/amd64), task-level network allowlists, CPU-only resource requests across all 284 task definitions, and a mixture of deterministic validators plus LLM rubric graders.
 
 **Reproducibility consequence:** useful later, especially for underspecified exploration and explanation quality, but it should not be the first external comparison because faithful scoring depends on an external judge model and exact judge configuration.
 
@@ -118,7 +118,7 @@ In this table and the comparison below, input tokens are the Harbor/ATIF-style t
 
 ### Pilot limitations
 
-This is not yet a benchmark result. It is one task and one attempt per harness on an ARM64 host. Harbor builds host-architecture images by default, so these local containers were ARM64 variants; Artificial Analysis does not fully specify worker CPU architecture in the public methodology. The result is useful for feasibility and instrumentation, not for leaderboard comparison.
+This is not yet a benchmark result. It is one task and one attempt per harness on an ARM64 host. Harbor builds host-architecture images by default, so these local containers were ARM64 variants; Artificial Analysis does not fully specify worker CPU architecture in the public methodology. The valid ompig-slim pilot used the host-built ARM64 binary; the static ARM64 container target was added afterward for future runs. The result is useful for feasibility and instrumentation, not for leaderboard comparison.
 
 One infrastructure failure was important: the first ompig-slim attempt accidentally uploaded a linux/amd64 binary into an ARM64 task image. The binary itself could start under user-mode emulation, but shell subprocesses were architecture-incompatible. The model then attempted to repair the environment destructively inside the disposable container, including overwriting `/bin/bash`. That run was discarded. The adapter now rejects an ELF binary whose architecture does not match the task container before the measured run starts.
 
