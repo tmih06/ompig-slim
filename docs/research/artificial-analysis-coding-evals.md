@@ -97,6 +97,8 @@ The pilot used `bun-sourcemap-leak`, a Terminal-Bench 4.1 software/systems task 
 | ompig-slim adapter | `swe-2-1` | 0.0 | 28/37 passed | 370.6 s | 189,139 | 170,944 | 13,582 | 10 bash, 11 read, 5 todo, 1 write |
 | stock Devin CLI | `swe-2-1` | 0.0 | 28/37 passed | 1,492.9 s | 993,282 | 846,784 | 32,080 | 21 exec, 4 todo_write, 2 edit, 1 read, 1 write |
 
+The ompig-slim adapter ran the minimal headless configuration used for controlled harness measurement: `--mode json`, no session persistence, no project context files, no skills, no prompt templates, no themes, no extensions, and no MCP. `web_search` remained available because Artificial Analysis enables harness web tools when supported. The stock Devin run used Harbor's Devin CLI integration in noninteractive print/yolo mode. The token comparison therefore measures these two headless harness configurations, not ompig-slim's interactive default profile.
+
 Both harnesses failed the same nine hidden criteria, so the binary correctness outcome was identical. The efficiency difference was large in this single trial: ompig-slim used about **5.25× fewer input tokens**, **2.36× fewer output tokens**, and **4.03× less agent execution time**. Cache reads accounted for about 90.4% of ompig-slim input tokens and 85.3% of stock-Devin input tokens.
 
 No network-retrieval or benchmark-solution lookup was evident in either trajectory:
