@@ -25,6 +25,10 @@ type bridge struct {
 	launch launch
 	cache  *rosterCache
 
+	// interruptTimeout bounds how long a harness turn is given to end after
+	// session/cancel before its session is abandoned as wedged.
+	interruptTimeout time.Duration
+
 	mu    sync.Mutex
 	proc  *process
 	convs map[string]*conversation
@@ -61,7 +65,7 @@ type conversation struct {
 }
 
 func newBridge(spec harness, command launch, cache *rosterCache) *bridge {
-	return &bridge{spec: spec, launch: command, cache: cache, convs: map[string]*conversation{}}
+	return &bridge{spec: spec, launch: command, cache: cache, convs: map[string]*conversation{}, interruptTimeout: 15 * time.Second}
 }
 
 func (b *bridge) providerID() string { return ai.ACPProviderPrefix + b.spec.id }
@@ -400,18 +404,24 @@ func (b *bridge) claim(conv *conversation, harnessID string) ai.ToolCall {
 
 // interrupt cancels the running turn and waits (bounded) for the harness to
 // end it. The wait outlives a cancelled request: the turn must be over before
-// the session takes new input.
+// the session takes new input. A harness that does not end its turn is wedged
+// (a subprocess it cannot interrupt) and would queue every later prompt
+// behind it, so its session is abandoned; the next request replays the
+// transcript into a fresh one.
 func (b *bridge) interrupt(ctx context.Context, conv *conversation) error {
 	if !conv.inTurn {
 		return nil
 	}
 	sess := conv.sess
 	err := sess.cancel()
-	wait, stop := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	wait, stop := context.WithTimeout(context.WithoutCancel(ctx), b.interruptTimeout)
 	defer stop()
 	for {
 		event, popErr := sess.events.pop(wait, sess.proc.exited)
-		if popErr != nil || event.kind == eventDone {
+		if popErr != nil {
+			return errors.Join(err, conv.reset(ctx))
+		}
+		if event.kind == eventDone {
 			break
 		}
 	}

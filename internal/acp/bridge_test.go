@@ -155,6 +155,31 @@ func TestSteeringMessageInterruptsTheRunningTurn(t *testing.T) {
 	}
 }
 
+func TestWedgedTurnAbandonsItsHarnessSession(t *testing.T) {
+	c := newTestConversation(t)
+	c.bridge.interruptTimeout = 200 * time.Millisecond
+	wedged := user("please WEDGE", 1)
+	ctx, cancel := context.WithCancel(t.Context())
+	stream, err := c.bridge.stream(ctx, c.model, ai.NormalizeContext(ai.Context{Messages: []ai.Message{wedged}}), ai.StreamOptions{SessionID: c.session})
+	if err != nil {
+		t.Fatalf("stream: %v", err)
+	}
+	// The harness turn wedges (a subprocess it cannot interrupt). Cancelling
+	// the request must not leave the session behind: every later prompt would
+	// queue behind the wedged turn and never be answered.
+	time.Sleep(100 * time.Millisecond)
+	cancel()
+	waitCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer stop()
+	if _, err := stream.ResultContext(waitCtx); err != nil {
+		t.Fatalf("cancelled wedged turn never settled: %v", err)
+	}
+	reply := textOf(c.send(t.Context(), wedged, user("after the wedge", 2)))
+	if !strings.Contains(reply, "[s2 ") || !strings.Contains(reply, "after the wedge") {
+		t.Fatalf("reply = %q, want a fresh harness session answering after the wedged turn was abandoned", reply)
+	}
+}
+
 func TestDivergedTranscriptRestartsTheHarnessSession(t *testing.T) {
 	c := newTestConversation(t)
 	original := user("original", 1)

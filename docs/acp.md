@@ -66,6 +66,10 @@ results, and no model can call them.
 
 Escape interrupts the harness turn with `session/cancel`. A message sent while
 the harness is working interrupts its turn and continues with the new input.
+If the harness does not end its turn within 15 seconds of a cancel — stuck in
+a subprocess it cannot interrupt — its ACP session is abandoned and the next
+message replays the transcript into a fresh one. Without this every prompt
+would queue behind the wedged turn and never be answered.
 
 ## Plan quota
 

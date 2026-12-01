@@ -40,6 +40,18 @@ type fakeAgent struct {
 	replies  map[string]chan json.RawMessage
 	sessions int
 	prompts  sync.WaitGroup
+	wedged   bool
+}
+
+// wedgeOnce reports whether this is the first wedged prompt the agent sees.
+func (a *fakeAgent) wedgeOnce() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.wedged {
+		return false
+	}
+	a.wedged = true
+	return true
 }
 
 func runFakeAgent(in io.Reader, out io.Writer) {
@@ -191,6 +203,15 @@ func (a *fakeAgent) prompt(id json.RawMessage, session string, params map[string
 		}
 		a.update(session, map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "call-slow", "status": "failed"})
 		a.reply(id, map[string]any{"stopReason": "cancelled"})
+	case strings.Contains(text, "WEDGE") && a.wedgeOnce():
+		// A turn that ignores session/cancel forever, like a harness stuck in a
+		// subprocess it cannot interrupt. It never ends, so the process exits
+		// with the prompt unanswered when the bridge kills it. Replays of the
+		// same message do not wedge again: a re-run is not the same hang.
+		a.update(session, map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "wedging"}})
+		timer := time.NewTimer(time.Hour)
+		defer timer.Stop()
+		<-timer.C
 	default:
 		a.mu.Lock()
 		label := fmt.Sprintf("[%s model=%s thought=%s]", session, a.model[session], a.thought[session])
