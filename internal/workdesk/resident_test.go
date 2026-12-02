@@ -535,3 +535,59 @@ func TestResidentCrashAndResume(t *testing.T) {
 	}
 	assertNoDuplicateEvents(t, eventsPath)
 }
+
+func TestResidentDeduplicatesUnsequencedMessagesAfterRestart(t *testing.T) {
+	var calls atomic.Int32
+	state, cwd := fixture(t, func(w http.ResponseWriter, _ *http.Request) {
+		answer(w, fmt.Sprintf("reply-%d", calls.Add(1)))
+	})
+	controlPath := filepath.Join(state, "control.jsonl")
+	start := func(args ...string) (*lineRecorder, func()) {
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+		rec := newLineRecorder()
+		done := make(chan error, 1)
+		go func() { done <- workdesk.Run(ctx, args, rec) }()
+		return rec, func() {
+			cancel()
+			if err := <-done; err != nil {
+				t.Fatalf("shutdown: %v", err)
+			}
+		}
+	}
+
+	rec, stop := start("run", "--resident", "--state", state, "--cwd", cwd,
+		"--model", "desk-fixture/fixture", "--request-id", "res-unseq", "turn 1")
+	rec.nextResult(t)
+	appendControlLine(t, controlPath, map[string]any{"content": "unsequenced"})
+	if res := rec.nextResult(t); res.Turn != 2 {
+		t.Fatalf("turn 2 = %+v", res)
+	}
+	stop()
+
+	rec, stop = start("resume", "--resident", "--state", state)
+	rec.nextResult(t)
+	appendControlLine(t, controlPath, map[string]any{"content": "after restart"})
+	if res := rec.nextResult(t); res.Turn != 3 {
+		t.Fatalf("replayed line ran again: %+v", res)
+	}
+	stop()
+	if calls.Load() != 3 {
+		t.Fatalf("calls=%d want 3", calls.Load())
+	}
+}
+
+func TestResumeRejectsResidentForOneShotAssignment(t *testing.T) {
+	state, cwd := fixture(t, func(w http.ResponseWriter, _ *http.Request) { answer(w, "once") })
+	run := []string{"run", "--state", state, "--cwd", cwd, "--model", "desk-fixture/fixture", "--request-id", "one-shot", "work"}
+	if err := workdesk.Run(context.Background(), run, new(bytes.Buffer)); err != nil {
+		t.Fatal(err)
+	}
+	// Bounded so a regression that enters resident mode fails instead of hanging.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	err := workdesk.Run(ctx, []string{"resume", "--resident", "--state", state}, new(bytes.Buffer))
+	if err == nil || !strings.Contains(err.Error(), "resident assignment") {
+		t.Fatalf("resume --resident error = %v", err)
+	}
+}

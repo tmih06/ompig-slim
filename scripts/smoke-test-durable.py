@@ -8,6 +8,7 @@ credentials, inference services, or Kubernetes cluster are required.
 import json
 import os
 from pathlib import Path
+import queue
 import signal
 import subprocess
 import sys
@@ -300,8 +301,22 @@ def resident(binary):
                     handle.write(json.dumps(payload) + "\n")
                     handle.flush()
 
-            def read_receipt_line(proc):
-                line = proc.stdout.readline()
+            def receipt_queue(proc):
+                lines = queue.Queue()
+
+                def pump():
+                    for line in proc.stdout:
+                        lines.put(line)
+                    lines.put("")
+
+                threading.Thread(target=pump, daemon=True).start()
+                return lines
+
+            def read_receipt_line(proc, lines):
+                try:
+                    line = lines.get(timeout=25)
+                except queue.Empty:
+                    raise AssertionError("worker emitted no receipt within 25s") from None
                 assert line, f"worker exited early: {proc.stderr.read()}"
                 return json.loads(line)
 
@@ -314,7 +329,8 @@ def resident(binary):
             ]
             with subprocess.Popen(run_cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as proc:
                 try:
-                    r1 = read_receipt_line(proc)
+                    lines = receipt_queue(proc)
+                    r1 = read_receipt_line(proc, lines)
                     assert r1["status"] == "done" and r1["turn"] == 1 and r1["waiting"] is True, r1
                     assert r1["question"] == "" and r1["last_seq"] == 0 and r1["events_offset"] > 0, r1
 
@@ -325,17 +341,17 @@ def resident(binary):
                     # Send 3 messages (turns 2-4), plus a duplicate seq=1 replay.
                     prev_offset = st["events_offset"]
                     append_control({"seq": 1, "id": "m1", "content": "follow-up-1"})
-                    r2 = read_receipt_line(proc)
+                    r2 = read_receipt_line(proc, lines)
                     assert r2["turn"] == 2 and r2["waiting"] is True and r2["last_seq"] == 1, r2
 
                     # Duplicate seq=1 must be ignored; seq=2 becomes turn 3.
                     append_control({"seq": 1, "id": "m1-dup", "content": "duplicate-1"})
                     append_control({"seq": 2, "id": "m2", "text": "follow-up-2"})
-                    r3 = read_receipt_line(proc)
+                    r3 = read_receipt_line(proc, lines)
                     assert r3["turn"] == 3 and r3["waiting"] is True and r3["last_seq"] == 2, r3
 
                     append_control({"seq": 3, "id": "m3", "content": "follow-up-3"})
-                    r4 = read_receipt_line(proc)
+                    r4 = read_receipt_line(proc, lines)
                     assert r4["turn"] == 4 and r4["waiting"] is True and r4["last_seq"] == 3, r4
 
                     st4 = read_status()
@@ -365,11 +381,12 @@ def resident(binary):
             resume_cmd = [binary, "durable", "resume", "--resident", "--state", str(state)]
             with subprocess.Popen(resume_cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as proc:
                 try:
-                    r5 = read_receipt_line(proc)
+                    lines = receipt_queue(proc)
+                    r5 = read_receipt_line(proc, lines)
                     assert r5["status"] == "done" and r5["turn"] == 5 and r5["waiting"] is True and r5["last_seq"] == 4, r5
 
                     append_control({"seq": 5, "id": "m5", "content": "post-resume-turn"})
-                    r6 = read_receipt_line(proc)
+                    r6 = read_receipt_line(proc, lines)
                     assert r6["status"] == "done" and r6["turn"] == 6 and r6["waiting"] is True and r6["last_seq"] == 5, r6
 
                     st6 = read_status()

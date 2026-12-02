@@ -167,34 +167,40 @@ func seedSeenEvents(path string) (map[string]struct{}, error) {
 	}
 }
 
-func readNewControlMessages(path string, offset int64) ([]controlMessage, int64) {
+func readNewControlMessages(path string, offset int64) ([]controlMessage, int64, error) {
 	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, offset, nil
+	}
 	if err != nil {
-		return nil, offset
+		return nil, offset, fmt.Errorf("stat control file: %w", err)
 	}
 	size := info.Size()
 	if size < offset {
 		offset = 0
 	}
 	if size <= offset {
-		return nil, offset
+		return nil, offset, nil
 	}
 	file, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, offset, nil
+	}
 	if err != nil {
-		return nil, offset
+		return nil, offset, fmt.Errorf("open control file: %w", err)
 	}
 	defer file.Close()
 	if offset > 0 {
 		if _, err := file.Seek(offset, io.SeekStart); err != nil {
-			return nil, offset
+			return nil, offset, fmt.Errorf("seek control file: %w", err)
 		}
 	}
 	data, err := io.ReadAll(file)
-	if err != nil || len(data) == 0 {
-		return nil, offset
+	if err != nil {
+		return nil, offset, fmt.Errorf("read control file: %w", err)
 	}
-	messages, consumed := decodeControlMessages(data)
-	return messages, offset + consumed
+	messages, consumed := decodeControlMessages(data, offset)
+	return messages, offset + consumed, nil
 }
 
 type controlWatcher struct {
@@ -203,6 +209,8 @@ type controlWatcher struct {
 	baseRequestID string
 	admittedSeqs  map[int64]struct{}
 	notify        chan<- struct{}
+	diagnostics   io.Writer
+	lastFailure   string
 	offset        int64
 }
 
@@ -225,6 +233,7 @@ func startControlWatcher(
 		baseRequestID: baseRequestID,
 		admittedSeqs:  seen,
 		notify:        notify,
+		diagnostics:   os.Stderr,
 	}
 	wg.Add(1)
 	go func() {
@@ -247,10 +256,12 @@ func (w *controlWatcher) run(ctx context.Context) {
 	}
 }
 
+// poll admits new control lines. A failure leaves the offset in place so the
+// next tick retries; stable request IDs make the replayed lines idempotent.
 func (w *controlWatcher) poll(ctx context.Context) {
-	messages, nextOffset := readNewControlMessages(w.path, w.offset)
-	if len(messages) == 0 {
-		w.offset = nextOffset
+	messages, nextOffset, err := readNewControlMessages(w.path, w.offset)
+	if err != nil {
+		w.report(ctx, err)
 		return
 	}
 	admittedAny := false
@@ -258,15 +269,18 @@ func (w *controlWatcher) poll(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		admitted, ok := w.admit(ctx, msg)
-		if !ok {
-			return
+		var admitted bool
+		if admitted, err = w.admit(ctx, msg); err != nil {
+			break
 		}
-		if admitted {
-			admittedAny = true
-		}
+		admittedAny = admittedAny || admitted
 	}
-	w.offset = nextOffset
+	if err != nil {
+		w.report(ctx, err)
+	} else {
+		w.offset = nextOffset
+		w.lastFailure = ""
+	}
 	if admittedAny && w.notify != nil {
 		select {
 		case w.notify <- struct{}{}:
@@ -275,15 +289,30 @@ func (w *controlWatcher) poll(ctx context.Context) {
 	}
 }
 
-func (w *controlWatcher) admit(ctx context.Context, msg controlMessage) (bool, bool) {
+// report writes one JSON diagnostic per distinct failure, not one per tick.
+func (w *controlWatcher) report(ctx context.Context, failure error) {
+	if ctx.Err() != nil || failure.Error() == w.lastFailure {
+		return
+	}
+	w.lastFailure = failure.Error()
+	// A diagnostic that cannot be written has nowhere else to go; polling continues.
+	_ = json.NewEncoder(w.diagnostics).Encode(struct {
+		Level       string `json:"level"`
+		Source      string `json:"source"`
+		ControlFile string `json:"control_file"`
+		Error       string `json:"error"`
+	}{"error", "control", w.path, w.lastFailure})
+}
+
+func (w *controlWatcher) admit(ctx context.Context, msg controlMessage) (bool, error) {
 	var requestID string
 	if msg.Seq > 0 {
 		if _, exists := w.admittedSeqs[msg.Seq]; exists {
-			return false, true
+			return false, nil
 		}
 		requestID = controlRequestID(w.baseRequestID, msg.Seq)
 	} else {
-		requestID = "control-" + strconv.FormatInt(time.Now().UnixNano(), 10)
+		requestID = w.baseRequestID + "/offset-" + strconv.FormatInt(msg.offset, 10)
 	}
 	draft := durable.SubmissionDraft{
 		Type:      durable.SubmissionTypeInput,
@@ -292,12 +321,12 @@ func (w *controlWatcher) admit(ctx context.Context, msg controlMessage) (bool, b
 		WhenBusy:  durable.WhenBusySteer,
 	}
 	if _, err := w.conversation.Submit(ctx, draft); err != nil {
-		return false, false
+		return false, fmt.Errorf("submit control message %s: %w", requestID, err)
 	}
 	if msg.Seq > 0 {
 		w.admittedSeqs[msg.Seq] = struct{}{}
 	}
-	return true, true
+	return true, nil
 }
 
 func waitForUnsettled(ctx context.Context, h harness.Harness, root harness.Conversation, unsettled []durable.SubmissionRecord) error {

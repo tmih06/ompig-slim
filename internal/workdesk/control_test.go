@@ -1,10 +1,86 @@
 package workdesk
 
-import "testing"
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/MichaelKinsy/PiG/durable"
+	"github.com/MichaelKinsy/PiG/durable/harness"
+)
+
+// flakyConversation fails the next failures admissions of any line but the first.
+type flakyConversation struct {
+	harness.Conversation
+
+	failures   int
+	requestIDs []string
+}
+
+func (c *flakyConversation) Submit(_ context.Context, draft durable.SubmissionDraft) (durable.Submission, error) {
+	c.requestIDs = append(c.requestIDs, *draft.RequestId)
+	if *draft.RequestId != "job/offset-0" && c.failures > 0 {
+		c.failures--
+		return nil, errors.New("journal unavailable")
+	}
+	return nil, nil
+}
+
+func TestControlWatcherReportsSubmitFailureAndRetriesWithSameID(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "control.jsonl")
+	first := `{"content":"first"}` + "\r\n"
+	if err := os.WriteFile(path, []byte(first+`{"content":"second"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	conversation := &flakyConversation{failures: 2}
+	var diagnostics bytes.Buffer
+	notify := make(chan struct{}, 1)
+	watcher := &controlWatcher{conversation: conversation, path: path, baseRequestID: "job", notify: notify, diagnostics: &diagnostics}
+
+	watcher.poll(context.Background())
+	if len(notify) != 1 {
+		t.Fatal("the admitted line before the failure did not notify")
+	}
+	watcher.poll(context.Background())
+	if n := strings.Count(diagnostics.String(), "\n"); n != 1 {
+		t.Fatalf("diagnostics=%d want 1 for a repeated failure: %s", n, diagnostics.String())
+	}
+	var diagnostic map[string]string
+	if err := json.Unmarshal(diagnostics.Bytes(), &diagnostic); err != nil || !strings.Contains(diagnostic["error"], "journal unavailable") {
+		t.Fatalf("diagnostic=%q err=%v", diagnostics.String(), err)
+	}
+
+	second := "job/offset-" + strconv.Itoa(len(first))
+	want := []string{"job/offset-0", second, "job/offset-0", second}
+	if !slices.Equal(conversation.requestIDs, want) {
+		t.Fatalf("request IDs=%q want %q", conversation.requestIDs, want)
+	}
+}
+
+func TestControlWatcherReportsUnreadableFileButNotMissingFile(t *testing.T) {
+	var diagnostics bytes.Buffer
+	watcher := &controlWatcher{path: filepath.Join(t.TempDir(), "absent.jsonl"), diagnostics: &diagnostics}
+	watcher.poll(context.Background())
+	if diagnostics.Len() != 0 {
+		t.Fatalf("missing control file was reported: %s", diagnostics.String())
+	}
+	watcher.path = "invalid\x00path"
+	watcher.poll(context.Background())
+	if !strings.Contains(diagnostics.String(), "stat control file") {
+		t.Fatalf("stat failure was not reported: %q", diagnostics.String())
+	}
+}
 
 func TestDecodeControlMessagesDoesNotConsumePartialJSONL(t *testing.T) {
 	messages, consumed := decodeControlMessages([]byte(`{"content":"first"}
-{"content":"partial"`))
+{"content":"partial"`), 0)
 	if len(messages) != 1 || messages[0].Content != "first" || consumed != int64(len(`{"content":"first"}
 `)) {
 		t.Fatalf("messages=%+v consumed=%d", messages, consumed)
@@ -18,7 +94,7 @@ func TestDecodeControlMessagesNormalizesTextAndSkipsBlank(t *testing.T) {
 {"seq":4,"content":"   ","text":"  "}
 not json
 {"seq":5,"text":"partial"`
-	messages, consumed := decodeControlMessages([]byte(input))
+	messages, consumed := decodeControlMessages([]byte(input), 0)
 	wantConsumed := int64(len(input) - len(`{"seq":5,"text":"partial"`))
 	if consumed != wantConsumed {
 		t.Fatalf("consumed=%d want %d", consumed, wantConsumed)

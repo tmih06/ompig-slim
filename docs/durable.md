@@ -62,14 +62,22 @@ SQLite/WAL state remains authoritative.
 
 Pass `--resident` to `durable run` (or `durable resume` on a resident workdesk)
 to keep the worker process alive across turns instead of exiting after the first
-answer.
+answer. `resume --resident` is refused for a workdesk created without
+`--resident`.
 
 - If `--control-file` is omitted in resident mode, it defaults to
   `<state>/control.jsonl`.
 - Messages with a positive integer `seq` are admitted under the deterministic
   request ID `<request-id>/<seq>`. Already-admitted sequences are seeded from
   SQLite on startup and dropped on live or post-restart replay. Messages without
-  a positive `seq` retain the one-shot timestamped fallback.
+  a positive `seq` use `<request-id>/offset-<n>`, where `<n>` is the line's byte
+  offset in the control file, in both one-shot and resident mode. Replays and
+  retries of the same line therefore reuse its submission. Offsets repeat after
+  truncation, so a producer that rotates or truncates the control file must use
+  `seq`; otherwise a new line at a used offset is dropped.
+- A control file that cannot be read, or a message that cannot be submitted,
+  produces a JSON diagnostic on stderr, once per distinct error, and is retried
+  on the next poll. A missing control file is not an error.
 - Control messages are submitted with `WhenBusySteer`: while a turn is active,
   they steer that turn through PiG Durable's inbox; while the worker is waiting
   between turns, they start the next turn in the same conversation.

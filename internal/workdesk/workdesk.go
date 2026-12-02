@@ -240,6 +240,9 @@ func loadOrSaveAssignment(opts runOptions) (assignment, error) {
 		if opts.command == cmdRun && !saved.sameAssignment(opts.job) {
 			return assignment{}, errors.New("state belongs to another assignment; use resume or a new state directory")
 		}
+		if opts.command == cmdResume && opts.resident && !saved.Resident {
+			return assignment{}, errors.New("--resident requires a resident assignment; resume without it or use a new state directory")
+		}
 		return saved, nil
 	}
 	if opts.command == cmdRun && errors.Is(err, os.ErrNotExist) {
@@ -314,9 +317,7 @@ func executeWorkdesk(ctx context.Context, opts runOptions, job assignment, out i
 		defer observation.Detach()
 		eventWriter.writeEntries(observation.Value().Entries)
 	}
-	resident := job.Resident || opts.resident
-	if resident {
-		job.Resident = true
+	if job.Resident {
 		controlPath := opts.controlPath
 		if controlPath == "" {
 			controlPath = filepath.Join(opts.statePath, defaultControlFile)
@@ -398,6 +399,7 @@ type controlMessage struct {
 	ID      string `json:"id,omitempty"`
 	Content string `json:"content"`
 	Text    string `json:"text,omitempty"`
+	offset  int64  // byte position of the line in the control file
 }
 
 func (m controlMessage) messageText() string {
@@ -407,14 +409,17 @@ func (m controlMessage) messageText() string {
 	return m.Text
 }
 
-func decodeControlMessages(data []byte) ([]controlMessage, int64) {
+func decodeControlMessages(data []byte, base int64) ([]controlMessage, int64) {
 	last := bytes.LastIndexByte(data, '\n')
 	if last < 0 {
 		return nil, 0
 	}
 	consumed := int64(last + 1)
 	var messages []controlMessage
+	next := base
 	for _, line := range strings.Split(string(data[:last]), "\n") {
+		offset := next
+		next += int64(len(line)) + 1
 		line = strings.TrimSuffix(line, "\r")
 		var message controlMessage
 		if json.Unmarshal([]byte(line), &message) != nil {
@@ -425,6 +430,7 @@ func decodeControlMessages(data []byte) ([]controlMessage, int64) {
 			continue
 		}
 		message.Content = text
+		message.offset = offset
 		messages = append(messages, message)
 	}
 	return messages, consumed
