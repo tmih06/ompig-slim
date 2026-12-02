@@ -31,8 +31,29 @@ type accountModelCatalog struct {
 	// collapse wire effort lanes into logical family models so rosters
 	// persisted before the collapse port still load projected.
 	project func(models []*Model) []*Model
-	mu      sync.RWMutex
-	rosters map[string]accountModelRoster
+	// acceptAPIKey allows API-key credentials (e.g. MISTRAL_API_KEY) alongside
+	// OAuth credentials when the provider's model catalog authenticates both
+	// with the same bearer token.
+	acceptAPIKey bool
+	mu           sync.RWMutex
+	rosters      map[string]accountModelRoster
+}
+
+func (c *accountModelCatalog) acceptsCredential(credential *Credential) bool {
+	if credential == nil {
+		return false
+	}
+	return credential.Type == CredentialOAuth || (c.acceptAPIKey && credential.Type == CredentialAPIKey)
+}
+
+func (c *accountModelCatalog) credentialToken(credential *Credential) string {
+	if credential == nil {
+		return ""
+	}
+	if credential.Type == CredentialAPIKey {
+		return credential.Key
+	}
+	return credential.Access
 }
 
 type accountModelRoster struct {
@@ -158,7 +179,7 @@ func withAccountModelDiscovery(provider *ModelsProvider, catalog *accountModelCa
 				return err
 			}
 		}
-		if !refresh.AllowNetwork || signal.Err() != nil || refresh.Credential.Type != CredentialOAuth {
+		if !refresh.AllowNetwork || signal.Err() != nil || !catalog.acceptsCredential(refresh.Credential) {
 			return nil
 		}
 		models, etag, err := fetch(signal, refresh.BaseURL, refresh.Credential)
@@ -184,7 +205,7 @@ func (c *accountModelCatalog) endpointID(baseURL string) (string, bool) {
 }
 
 func (c *accountModelCatalog) Scope(baseURL string, credential *Credential) ModelsCatalogScope {
-	if credential == nil || credential.Type != CredentialOAuth {
+	if !c.acceptsCredential(credential) {
 		return ModelsCatalogScope{}
 	}
 	endpointID, ok := c.endpointID(baseURL)
@@ -193,10 +214,11 @@ func (c *accountModelCatalog) Scope(baseURL string, credential *Credential) Mode
 	}
 	identity, stable := c.identity(*credential)
 	if !stable {
-		if credential.Access == "" {
+		token := c.credentialToken(credential)
+		if token == "" {
 			return ModelsCatalogScope{}
 		}
-		encoded, _ := json.Marshal([]string{"ephemeral-access-token", credential.Access})
+		encoded, _ := json.Marshal([]string{"ephemeral-access-token", token})
 		identity = string(encoded)
 	}
 	id := c.providerID + ":" + c.scopeLabel + ":" + accountModelsDigest(c.providerID, endpointID+"\x00"+identity)

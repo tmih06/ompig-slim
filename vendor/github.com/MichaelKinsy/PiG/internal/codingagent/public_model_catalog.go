@@ -29,7 +29,7 @@ type publicModelCatalog struct {
 // and account-scoped rosters cannot be authorized by this unauthenticated feed.
 func (r *ModelRegistry) publicCatalogAdditions(provider string) []*ai.Model {
 	policy, known := ai.OMPProviderCatalogPolicy(provider)
-	if !known || policy.AccountScoped || provider == "github-copilot" {
+	if !known || policy.AccountScoped || provider == "github-copilot" || provider == "mistral" {
 		return nil
 	}
 	service := r.modelMetadata()

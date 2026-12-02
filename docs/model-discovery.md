@@ -50,6 +50,19 @@ inherit bundled catalog pricing and metadata for known IDs. The roster is
 scoped per account and endpoint and restored offline from `models-store.json`;
 a scope with no roster yet keeps the bundled baseline.
 
+Mistral uses the authenticated Vibe Code catalog endpoint
+(`GET /v1/model-catalog?surface=vibe-code`), matching `mistralai/mistral-vibe`,
+for both Mistral browser sign-in accounts and `MISTRAL_API_KEY` credentials.
+Entries locked behind a higher plan or unknown requirement (any non-null
+`requires`), entries served by another provider, and non-tool-calling entries
+are excluded, so a free-tier account lists only the models it can actually run
+(such as `zai-glm-5-3-flash-vibe-free`) instead of the full bundled catalog.
+Discovered models keep Mistral's `openai-completions` transport and
+compatibility flags, zero out token costs for `-free`/`-vibe-free` IDs, and
+fall back to the bundled catalog before the first successful fetch. The roster
+is scoped per account/key and endpoint and restored offline from
+`models-store.json`.
+
 The ClinePass catalog omits `cline-free/` promotions. [Cline reserves those
 models for its IDE extension and CLI](https://docs.cline.bot/getting-started/free-models#api-access).
 

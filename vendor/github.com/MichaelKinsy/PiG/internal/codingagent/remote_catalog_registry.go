@@ -292,7 +292,11 @@ func (r *ModelRegistry) refreshRemoteCollection(ctx context.Context, collection 
 
 func (r *ModelRegistry) codexRefreshAccounts(ctx context.Context, providerID string, provider *ai.ModelsProvider) ([]codexRefreshAccount, bool, error) {
 	if key, ok := r.RuntimeAPIKey(providerID); ok && key != "" {
-		return nil, true, nil
+		scope := provider.ModelCatalog.Scope(provider.BaseURL, &ai.Credential{Type: ai.CredentialAPIKey, Key: key})
+		if scope.ID == "" {
+			return nil, true, nil
+		}
+		return []codexRefreshAccount{{scopeID: scope.ID}}, false, nil
 	}
 	accounts := registryCredentialAccounts{registry: r}
 	if store := accounts.store(); store != nil {
@@ -309,9 +313,6 @@ func (r *ModelRegistry) codexRefreshAccounts(ctx context.Context, providerID str
 			if err != nil {
 				return nil, true, err
 			}
-			if credential == nil || credential.Type != ai.CredentialOAuth {
-				continue
-			}
 			scope := provider.ModelCatalog.Scope(provider.BaseURL, credential)
 			if scope.ID == "" {
 				continue
@@ -323,17 +324,39 @@ func (r *ModelRegistry) codexRefreshAccounts(ctx context.Context, providerID str
 			}
 			targets = append(targets, codexRefreshAccount{key: key, keySet: true, scopeID: scope.ID})
 		}
+		if len(targets) == 0 {
+			if scopeID := r.envAPIKeyCatalogScopeID(ctx, provider); scopeID != "" {
+				return []codexRefreshAccount{{scopeID: scopeID}}, false, nil
+			}
+		}
 		return targets, true, nil
 	}
 	credential, err := (registryCredentials{r}).Read(ctx, providerID)
 	if err != nil {
 		return nil, false, err
 	}
-	var scopeID string
-	if credential != nil && credential.Type == ai.CredentialOAuth {
-		scopeID = provider.ModelCatalog.Scope(provider.BaseURL, credential).ID
+	scopeID := provider.ModelCatalog.Scope(provider.BaseURL, credential).ID
+	if scopeID == "" {
+		scopeID = r.envAPIKeyCatalogScopeID(ctx, provider)
 	}
 	return []codexRefreshAccount{{scopeID: scopeID}}, false, nil
+}
+
+// envAPIKeyCatalogScopeID resolves an environment API key for providers whose
+// ModelCatalog accepts API keys (such as Mistral's MISTRAL_API_KEY) when no
+// stored account exists.
+func (r *ModelRegistry) envAPIKeyCatalogScopeID(ctx context.Context, provider *ai.ModelsProvider) string {
+	if provider == nil || provider.ModelCatalog == nil || provider.Auth.APIKey == nil {
+		return ""
+	}
+	if provider.ModelCatalog.Scope(provider.BaseURL, &ai.Credential{Type: ai.CredentialAPIKey, Key: "probe"}).ID == "" {
+		return ""
+	}
+	result, err := provider.Auth.APIKey.Resolve(ctx, ai.APIKeyAuthInput{Ctx: ai.DefaultProviderAuthContext()})
+	if err != nil || result == nil || result.Auth.APIKey == "" {
+		return ""
+	}
+	return provider.ModelCatalog.Scope(provider.BaseURL, &ai.Credential{Type: ai.CredentialAPIKey, Key: result.Auth.APIKey}).ID
 }
 
 func (account codexRefreshAccount) context(ctx context.Context) context.Context {

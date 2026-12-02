@@ -238,7 +238,155 @@ def interactive(binary, root, env, provider, model):
         os.close(master)
 
 
+def run_mistral(binary):
+    """Verify Mistral Vibe /v1/model-catalog free-tier discovery, filtering, offline restore, and streaming."""
+    requests = []
+    chat_models = []
+    free_token = "mistral-free-fixture-token"
+    env_token = "mistral-env-fixture-token"
+
+    class MistralServer(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            if self.path != "/v1/model-catalog?surface=vibe-code":
+                self.send_error(404)
+                return
+            auth = self.headers.get("Authorization")
+            if auth not in (f"Bearer {free_token}", f"Bearer {env_token}"):
+                self.send_error(401)
+                return
+            requests.append((auth, self.path))
+            body = json.dumps({
+                "models": [
+                    {
+                        "id": "zai-glm-5-3-flash-vibe-free",
+                        "label": "GLM-5.3-Flash Free",
+                        "aliases": ["zai-glm-5-3-flash"],
+                        "recommended": True,
+                        "max_context_length": 1048576,
+                        "parameters": {"reasoning": ["none", "low", "high", "max"]},
+                        "capabilities": {"completion_chat": True, "function_calling": True, "vision": True},
+                        "requires": None,
+                        "provider": "mistral",
+                    },
+                    {
+                        "id": "mistral-large-4-0",
+                        "label": "Mistral Large 4",
+                        "max_context_length": 1048576,
+                        "capabilities": {"completion_chat": True, "function_calling": True, "vision": True},
+                        "requires": {"kind": "higher_plan", "plan": ["pro"]},
+                        "provider": "mistral",
+                    },
+                ]
+            }).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            payload = json.loads(self.rfile.read(length))
+            auth = self.headers.get("Authorization")
+            if self.path != "/v1/chat/completions" or auth not in (f"Bearer {free_token}", f"Bearer {env_token}"):
+                self.send_error(401)
+                return
+            chat_models.append(payload.get("model"))
+            chunks = [
+                {"choices": [{"delta": {"content": [{"type": "thinking", "thinking": [
+                    {"type": "text", "text": "Free tier reasoning."}]}]}}]},
+                {"choices": [{"delta": {"content": [{"type": "text", "text": "Mistral free tier ok."}]},
+                              "finish_reason": "stop"}]},
+            ]
+            wire = ("".join("data: " + json.dumps(c) + "\n\n" for c in chunks) + "data: [DONE]\n\n").encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Content-Length", str(len(wire)))
+            self.end_headers()
+            self.wfile.write(wire)
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), MistralServer)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        with tempfile.TemporaryDirectory(prefix="omp-mistral-discovery-") as directory:
+            root = Path(directory)
+            agent = root / "agent"
+            agent.mkdir()
+            env = {
+                "PATH": os.environ["PATH"], "HOME": directory,
+                "PIG_HOME": directory, "PI_HOME": directory,
+                "PI_SKIP_VERSION_CHECK": "1", "PI_TELEMETRY": "0",
+                "HTTP_PROXY": "http://127.0.0.1:1", "HTTPS_PROXY": "http://127.0.0.1:1",
+                "NO_PROXY": "127.0.0.1,localhost", "TERM": "xterm-256color",
+            }
+            for key in ("PIG_CODING_AGENT_DIR", "PI_CODING_AGENT_DIR", "OMPIG_SLIM_CODING_AGENT_DIR"):
+                env[key] = str(agent)
+            (agent / "models.json").write_text(json.dumps({"providers": {"mistral": {
+                "api": "openai-completions",
+                "baseUrl": f"http://127.0.0.1:{server.server_port}/v1",
+            }}}))
+            (agent / "settings.json").write_text(json.dumps({
+                "quietStartup": True, "retry": {"maxRetries": 0},
+            }))
+
+            def command(*args, extra_env=None):
+                run_env = dict(env)
+                if extra_env:
+                    run_env.update(extra_env)
+                result = subprocess.run([str(binary), *args], cwd=root, env=run_env,
+                                        capture_output=True, text=True, timeout=45)
+                assert result.returncode == 0, f"mistral: {args}: {result.stderr}"
+                for secret in (free_token, env_token):
+                    assert secret not in result.stdout + result.stderr, "credential leaked"
+                return result.stdout
+
+            def mistral_ids(output):
+                rows = (line.split() for line in output.splitlines())
+                return {row[1] for row in rows if len(row) > 1 and row[0] == "mistral"}
+
+            command("auth", "accounts", "--json")
+            with sqlite3.connect(agent / "agent.db") as db:
+                db.execute("INSERT INTO auth_credentials (provider, credential_type, data, identity_key) VALUES (?, ?, ?, ?)",
+                           ("mistral", "oauth", json.dumps({
+                               "access": free_token, "accountId": "free-user|workspace:free-ws",
+                               "expires": int((time.time() + 3600) * 1000),
+                           }), "free-user"))
+
+            listed = command("--list-models")
+            ids = mistral_ids(listed)
+            assert ids == {"zai-glm-5-3-flash-vibe-free"}, f"expected only free-tier model, got {ids}\n{listed}"
+
+            before = len(requests)
+            offline_ids = mistral_ids(command("--offline", "--list-models"))
+            assert offline_ids == {"zai-glm-5-3-flash-vibe-free"}, f"offline ids = {offline_ids}"
+            assert len(requests) == before, "offline listing contacted the server"
+
+            answer = command("--offline", "-ne", "-p", "--model", "mistral/zai-glm-5-3-flash-vibe-free", "Say hello.")
+            assert "Mistral free tier ok." in answer, answer
+            assert chat_models[-1] == "zai-glm-5-3-flash-vibe-free", chat_models
+
+            interactive(binary, root, env, "mistral", "zai-glm-5-3-flash-vibe-free")
+
+            # Also prove MISTRAL_API_KEY env var discovery works without stored OAuth credentials.
+            command("auth", "logout", "mistral", "--account", "free-user")
+            env_listed = command("--list-models", extra_env={"MISTRAL_API_KEY": env_token})
+            assert mistral_ids(env_listed) == {"zai-glm-5-3-flash-vibe-free"}, env_listed
+
+            for snapshot in agent.glob("models*.json"):
+                text = snapshot.read_text()
+                for secret in (free_token, env_token):
+                    assert secret not in text, f"credential leaked into {snapshot.name}"
+            print("PASS [mistral]: /v1/model-catalog free-tier discovery, plan-locked filtering, offline inference, interactive picker, and MISTRAL_API_KEY")
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 if __name__ == "__main__":
     binary = Path(sys.argv[1] if len(sys.argv) > 1 else "bin/ompig-slim").resolve()
     for provider in ("openai-codex", "codex-json"):
         run(binary, provider)
+    run_mistral(binary)
