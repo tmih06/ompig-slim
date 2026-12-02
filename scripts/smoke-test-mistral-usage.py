@@ -113,12 +113,20 @@ class Fixture:
                         headers[name.strip().lower().decode()] = value.strip().decode()
                 with self.lock:
                     self.requests.append((path, headers.get("authorization")))
-                if not path.endswith("/billing/budget"):
-                    body, status = b'{"detail":"not found"}', b"404 Not Found"
-                elif headers.get("authorization") != "Bearer fixture-key":
+                if headers.get("authorization") != "Bearer fixture-key":
                     body, status = b'{"detail":"unauthorized"}', b"401 Unauthorized"
-                else:
+                elif path.endswith("/billing/budget"):
                     body, status = json.dumps(BUDGET).encode(), b"200 OK"
+                elif path.startswith("/v1/model-catalog"):
+                    body, status = json.dumps({"models": [{
+                        "id": "devstral-medium-latest",
+                        "label": "Devstral Medium",
+                        "max_context_length": 262144,
+                        "capabilities": {"completion_chat": True, "function_calling": True},
+                        "provider": "mistral",
+                    }]}).encode(), b"200 OK"
+                else:
+                    body, status = b'{"detail":"not found"}', b"404 Not Found"
                 tunnel.sendall(b"HTTP/1.1 " + status + b"\r\nContent-Type: application/json\r\nContent-Length: "
                                + str(len(body)).encode() + b"\r\nConnection: close\r\n\r\n" + body)
         except (OSError, ssl.SSLError):
@@ -214,9 +222,11 @@ def run(binary, fixture, ca_cert):
                 f"/usage board missing the reset countdown:\n{plain[-3000:]}")
             assert "Usage unavailable" not in plain, "the board reported the probe as failed"
             assert "fixture-key" not in plain, "the board leaked the key"
-            assert fixture.requests, "the probe never reached the billing route"
+            budget_requests = [r for r in fixture.requests if r[0] == "/v1/billing/budget"]
+            assert budget_requests, f"the probe never reached the billing route: {fixture.requests}"
             for path, authorization in fixture.requests:
-                assert path == "/v1/billing/budget", f"unexpected path {path}"
+                assert path in ("/v1/billing/budget", "/v1/model-catalog?surface=vibe-code"), (
+                    f"unexpected path {path}")
                 assert authorization == "Bearer fixture-key", f"unexpected auth {authorization!r}"
             print("PASS: /usage paints the Vibe Code allowance read from "
                   f"https://{HOST}/v1/billing/budget ({len(fixture.requests)} request(s), "
