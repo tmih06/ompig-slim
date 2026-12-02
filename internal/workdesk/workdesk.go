@@ -16,7 +16,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/MichaelKinsy/PiG/ai"
 	"github.com/MichaelKinsy/PiG/coding"
@@ -30,28 +29,52 @@ import (
 	"github.com/gofrs/flock"
 )
 
+const (
+	cmdRun     = "run"
+	cmdResume  = "resume"
+	cmdStatus  = "status"
+	statusDone = "done"
+)
+
 // assignment is the fsynced admission intent. Replaying its request ID bridges a
 // crash between writing this file and admitting the input to the task journal.
 // Version gates host policy changes independently of PiG's storage migrations.
 type assignment struct {
-	Version   int    `json:"version"`
-	RequestID string `json:"request_id"`
-	Prompt    string `json:"prompt"`
-	CWD       string `json:"cwd"`
-	Model     string `json:"model"`
-	MaxTurns  int    `json:"max_turns"`
+	Version    int    `json:"version"`
+	RequestID  string `json:"request_id"`
+	Prompt     string `json:"prompt"`
+	CWD        string `json:"cwd"`
+	Model      string `json:"model"`
+	MaxTurns   int    `json:"max_turns"`
+	Resident   bool   `json:"resident,omitempty"`
+	EventsFile string `json:"events_file,omitempty"`
+}
+
+func (a assignment) sameAssignment(other assignment) bool {
+	return a.Version == other.Version &&
+		a.RequestID == other.RequestID &&
+		a.Prompt == other.Prompt &&
+		a.CWD == other.CWD &&
+		a.Model == other.Model &&
+		a.MaxTurns == other.MaxTurns &&
+		a.Resident == other.Resident
 }
 
 // Result is a committed submission receipt, not a claim that a PR is approved.
 // Unanswered includes retry/turn-limit failures; pending needs a running host.
 type Result struct {
-	RequestID string        `json:"request_id"`
-	Status    string        `json:"status"`
-	Answer    string        `json:"answer,omitempty"`
-	Reason    string        `json:"reason,omitempty"`
-	Usage     []UsageReport `json:"usage,omitempty"`
-	Events    []WorkerEvent `json:"events,omitempty"`
-	Progress  ProgressView  `json:"progress"`
+	RequestID    string        `json:"request_id"`
+	Status       string        `json:"status"`
+	Answer       string        `json:"answer,omitempty"`
+	Reason       string        `json:"reason,omitempty"`
+	Usage        []UsageReport `json:"usage,omitempty"`
+	Events       []WorkerEvent `json:"events,omitempty"`
+	Progress     ProgressView  `json:"progress"`
+	Turn         int           `json:"turn"`
+	Waiting      bool          `json:"waiting"`
+	Question     string        `json:"question"`
+	LastSeq      int64         `json:"last_seq"`
+	EventsOffset int64         `json:"events_offset"`
 }
 
 // WorkerEvent is a provider-neutral transcript event suitable for a daemon
@@ -81,81 +104,113 @@ type UsageReport struct {
 	CostUSD          float64 `json:"cost_usd,omitempty"`
 }
 
+type runOptions struct {
+	help        bool
+	command     string
+	statePath   string
+	eventsPath  string
+	controlPath string
+	resident    bool
+	job         assignment
+}
+
+func parseRunOptions(args []string) (runOptions, error) {
+	for _, arg := range args {
+		if arg == "--help" || arg == "-h" {
+			return runOptions{help: true}, nil
+		}
+	}
+	if len(args) == 0 {
+		return runOptions{}, errors.New("usage: durable run|resume|status --state DIR [options]")
+	}
+	opts := runOptions{command: args[0]}
+	if opts.command != cmdRun && opts.command != cmdResume && opts.command != cmdStatus {
+		return runOptions{}, fmt.Errorf("unknown durable command %q", opts.command)
+	}
+	flags := flag.NewFlagSet("durable "+opts.command, flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	var state string
+	flags.StringVar(&state, "state", "", "persistent workdesk directory (required)")
+	flags.StringVar(&opts.eventsPath, "events-file", "", "append committed worker events as JSONL")
+	flags.StringVar(&opts.controlPath, "control-file", "", "read supplemental prompts as JSONL")
+	if opts.command == cmdRun || opts.command == cmdResume {
+		flags.BoolVar(&opts.resident, "resident", false, "keep the worker alive across turns")
+	}
+	if opts.command == cmdRun {
+		flags.StringVar(&opts.job.CWD, "cwd", "", "repository directory (required)")
+		flags.StringVar(&opts.job.Model, "model", "", "provider/model (required)")
+		flags.StringVar(&opts.job.RequestID, "request-id", "", "stable assignment identity (required)")
+		flags.IntVar(&opts.job.MaxTurns, "max-turns", 100, "maximum tool rounds, retained across restart")
+	}
+	if err := flags.Parse(args[1:]); err != nil {
+		return runOptions{}, fmt.Errorf("parse durable %s flags: %w", opts.command, err)
+	}
+	if state == "" {
+		return runOptions{}, errors.New("--state is required")
+	}
+	var err error
+	if opts.statePath, err = filepath.Abs(state); err != nil {
+		return runOptions{}, err
+	}
+	if opts.eventsPath != "" {
+		if opts.eventsPath, err = filepath.Abs(opts.eventsPath); err != nil {
+			return runOptions{}, err
+		}
+	}
+	if opts.command == cmdRun {
+		opts.job.Version = 1
+		opts.job.Resident = opts.resident
+		opts.job.EventsFile = opts.eventsPath
+		opts.job.Prompt = strings.Join(flags.Args(), " ")
+		if opts.job.CWD == "" || opts.job.Model == "" || strings.TrimSpace(opts.job.RequestID) == "" || strings.TrimSpace(opts.job.Prompt) == "" || opts.job.MaxTurns < 1 {
+			return runOptions{}, errors.New("run requires --cwd, --model, --request-id, a prompt, and --max-turns >= 1")
+		}
+		if _, _, ok := strings.Cut(opts.job.Model, "/"); !ok {
+			return runOptions{}, errors.New("--model must be provider/model")
+		}
+		if opts.job.CWD, err = filepath.Abs(opts.job.CWD); err != nil {
+			return runOptions{}, err
+		}
+	} else if flags.NArg() != 0 {
+		return runOptions{}, errors.New("resume/status accept no prompt")
+	}
+	return opts, nil
+}
+
 // Run executes run/resume/status and writes one JSON receipt. Callers provide
 // cancellation and handle errors; cancellation stops this host, not its durable
 // assignment. Concurrent writers fail immediately; status never starts tasks.
 func Run(ctx context.Context, args []string, out io.Writer) (runErr error) {
-	for _, arg := range args {
-		if arg == "--help" || arg == "-h" {
-			_, err := fmt.Fprintln(out, "usage: ompig-slim durable run --state DIR --cwd REPO --model PROVIDER/MODEL --request-id ID [--max-turns 100] [--events-file FILE] [--control-file FILE] PROMPT\n       ompig-slim durable resume --state DIR [--events-file FILE] [--control-file FILE]\n       ompig-slim durable status --state DIR")
-			return err
-		}
-	}
-	if len(args) == 0 {
-		return errors.New("usage: durable run|resume|status --state DIR [options]")
-	}
-	command := args[0]
-	if command != "run" && command != "resume" && command != "status" {
-		return fmt.Errorf("unknown durable command %q", command)
-	}
-	flags := flag.NewFlagSet("durable "+command, flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-	state := flags.String("state", "", "persistent workdesk directory (required)")
-	eventsPath := flags.String("events-file", "", "append committed worker events as JSONL")
-	controlPath := flags.String("control-file", "", "read supplemental prompts as JSONL")
-	var job assignment
-	if command == "run" {
-		flags.StringVar(&job.CWD, "cwd", "", "repository directory (required)")
-		flags.StringVar(&job.Model, "model", "", "provider/model (required)")
-		flags.StringVar(&job.RequestID, "request-id", "", "stable assignment identity (required)")
-		flags.IntVar(&job.MaxTurns, "max-turns", 100, "maximum tool rounds, retained across restart")
-	}
-	if err := flags.Parse(args[1:]); err != nil {
-		return err
-	}
-	if *state == "" {
-		return errors.New("--state is required")
-	}
-	statePath, err := filepath.Abs(*state)
+	opts, err := parseRunOptions(args)
 	if err != nil {
 		return err
 	}
-	if command == "run" {
-		job.Version = 1
-		job.Prompt = strings.Join(flags.Args(), " ")
-		if job.CWD == "" || job.Model == "" || strings.TrimSpace(job.RequestID) == "" || strings.TrimSpace(job.Prompt) == "" || job.MaxTurns < 1 {
-			return errors.New("run requires --cwd, --model, --request-id, a prompt, and --max-turns >= 1")
+	if opts.help {
+		if _, err = fmt.Fprintln(out, "usage: ompig-slim durable run --state DIR --cwd REPO --model PROVIDER/MODEL --request-id ID [--max-turns 100] [--resident] [--events-file FILE] [--control-file FILE] PROMPT\n       ompig-slim durable resume --state DIR [--resident] [--events-file FILE] [--control-file FILE]\n       ompig-slim durable status --state DIR [--events-file FILE]"); err != nil {
+			return fmt.Errorf("write durable usage: %w", err)
 		}
-		if _, _, ok := strings.Cut(job.Model, "/"); !ok {
-			return errors.New("--model must be provider/model")
-		}
-		job.CWD, err = filepath.Abs(job.CWD)
-		if err != nil {
-			return err
-		}
-	} else if flags.NArg() != 0 {
-		return errors.New("resume/status accept no prompt")
+		return nil
 	}
-	if command == "status" {
-		job, err = loadAssignment(statePath)
-		if err != nil {
-			return err
+	if opts.command == cmdStatus {
+		job, loadErr := loadAssignment(opts.statePath)
+		if loadErr != nil {
+			return loadErr
 		}
-		result, err := status(ctx, statePath, job)
-		if err != nil {
-			return err
+		result, statusErr := status(ctx, opts.statePath, opts.eventsPath, job)
+		if statusErr != nil {
+			return statusErr
 		}
 		return json.NewEncoder(out).Encode(result)
 	}
-	if command == "resume" {
-		if _, err = os.Stat(statePath); err != nil {
+	if opts.command == cmdResume {
+		if _, err = os.Stat(opts.statePath); err != nil {
 			return err
 		}
 	}
-	if err = privatefs.EnsurePrivateDir(statePath); err != nil {
+	if err = privatefs.EnsurePrivateDir(opts.statePath); err != nil {
 		return err
 	}
-	lock := flock.New(filepath.Join(statePath, "owner.lock"))
+	lock := flock.New(filepath.Join(opts.statePath, "owner.lock"))
 	owned, err := lock.TryLock()
 	if err != nil {
 		return err
@@ -164,17 +219,9 @@ func Run(ctx context.Context, args []string, out io.Writer) (runErr error) {
 		return errors.New("workdesk already has an active owner")
 	}
 	defer func() { runErr = errors.Join(runErr, lock.Close()) }()
-	saved, err := loadAssignment(statePath)
-	if err == nil {
-		if command == "run" && saved != job {
-			return errors.New("state belongs to another assignment; use resume or a new state directory")
-		}
-		job = saved
-	} else if command == "run" && errors.Is(err, os.ErrNotExist) {
-		if err = saveAssignment(statePath, job); err != nil {
-			return err
-		}
-	} else {
+
+	job, err := loadOrSaveAssignment(opts)
+	if err != nil {
 		return err
 	}
 	info, err := os.Stat(job.CWD)
@@ -184,6 +231,28 @@ func Run(ctx context.Context, args []string, out io.Writer) (runErr error) {
 	if !info.IsDir() {
 		return errors.New("saved --cwd is not a directory")
 	}
+	return executeWorkdesk(ctx, opts, job, out)
+}
+
+func loadOrSaveAssignment(opts runOptions) (assignment, error) {
+	saved, err := loadAssignment(opts.statePath)
+	if err == nil {
+		if opts.command == cmdRun && !saved.sameAssignment(opts.job) {
+			return assignment{}, errors.New("state belongs to another assignment; use resume or a new state directory")
+		}
+		return saved, nil
+	}
+	if opts.command == cmdRun && errors.Is(err, os.ErrNotExist) {
+		if saveErr := saveAssignment(opts.statePath, opts.job); saveErr != nil {
+			return assignment{}, saveErr
+		}
+		return opts.job, nil
+	}
+	return assignment{}, err
+}
+
+func executeWorkdesk(ctx context.Context, opts runOptions, job assignment, out io.Writer) (runErr error) {
+	cleanupCtx := context.WithoutCancel(ctx)
 	models, err := coding.CreateModelRuntime(ctx, coding.CreateModelRuntimeOptions{})
 	if err != nil {
 		return err
@@ -193,14 +262,13 @@ func Run(ctx context.Context, args []string, out io.Writer) (runErr error) {
 	if models.GetModel(provider, id) == nil {
 		return fmt.Errorf("model %s is unavailable; restore its provider configuration before resuming", job.Model)
 	}
-	storage, err := openStorage(statePath)
+	storage, err := openStorage(opts.statePath)
 	if err != nil {
 		return err
 	}
 	registry := harness.CreateRegistry()
 	if err = registry.Install(tools.CodingTools); err != nil {
-		storage.Close(context.Background())
-		return err
+		return errors.Join(err, storage.Close(cleanupCtx))
 	}
 	h, err := harness.OpenHarness(ctx, storage, harness.HarnessOptions{
 		Models: models, Registry: registry,
@@ -210,17 +278,13 @@ func Run(ctx context.Context, args []string, out io.Writer) (runErr error) {
 		},
 	})
 	if err != nil {
-		storage.Close(context.Background())
-		return err
+		return errors.Join(err, storage.Close(cleanupCtx))
 	}
-	defer func() { runErr = errors.Join(runErr, h.Close(context.Background())) }()
+	defer func() { runErr = errors.Join(runErr, h.Close(cleanupCtx)) }()
 	if err = registry.Install(modelcontext.DurableExtension()); err != nil {
-		storage.Close(context.Background())
 		return err
 	}
-	progressExtension := newProgressExtension(job)
-	if err = registry.Install(progressExtension); err != nil {
-		storage.Close(context.Background())
+	if err = registry.Install(newProgressExtension(job)); err != nil {
 		return err
 	}
 	root, err := h.Root(ctx, &harness.RootOptions{Agent: &harness.AgentChange{
@@ -231,21 +295,62 @@ func Run(ctx context.Context, args []string, out io.Writer) (runErr error) {
 	if err != nil {
 		return err
 	}
+	eventsPath := opts.eventsPath
+	if eventsPath == "" && job.EventsFile != "" {
+		eventsPath = job.EventsFile
+	}
 	var eventWriter *workerEventWriter
-	if *eventsPath != "" {
-		eventWriter, err = newWorkerEventWriter(*eventsPath)
-		if err != nil {
-			return err
+	if eventsPath != "" {
+		var writerErr error
+		eventWriter, writerErr = newWorkerEventWriter(eventsPath)
+		if writerErr != nil {
+			return writerErr
 		}
-		defer eventWriter.Close()
+		defer func() { runErr = errors.Join(runErr, eventWriter.Close()) }()
 		observation, observeErr := h.ObserveConversation(ctx, root.Id(), eventWriter, nil)
 		if observeErr != nil {
 			return observeErr
 		}
 		defer observation.Detach()
+		eventWriter.writeEntries(observation.Value().Entries)
 	}
-	if *controlPath != "" {
-		go controlLoop(ctx, root, *controlPath)
+	resident := job.Resident || opts.resident
+	if resident {
+		job.Resident = true
+		controlPath := opts.controlPath
+		if controlPath == "" {
+			controlPath = filepath.Join(opts.statePath, defaultControlFile)
+		}
+		return runResident(ctx, h, root, storage, eventWriter, opts.statePath, eventsPath, controlPath, job, out)
+	}
+	return runOneShot(ctx, h, root, storage, eventWriter, opts.statePath, eventsPath, opts.controlPath, job, out)
+}
+
+func runOneShot(
+	ctx context.Context,
+	h harness.Harness,
+	root harness.Conversation,
+	storage durable.Storage,
+	eventWriter *workerEventWriter,
+	statePath string,
+	eventsPath string,
+	controlPath string,
+	job assignment,
+	out io.Writer,
+) error {
+	if controlPath != "" {
+		loopCtx, cancelLoop := context.WithCancel(ctx)
+		var wg sync.WaitGroup
+		defer func() {
+			cancelLoop()
+			wg.Wait()
+		}()
+		records, err := scanAllSubmissions(ctx, storage)
+		if err != nil {
+			return err
+		}
+		summary := summarizeSubmissions(records, job)
+		startControlWatcher(loopCtx, &wg, root, controlPath, job.RequestID, summary.admittedSeq, nil)
 	}
 	submission, err := root.Submit(ctx, durable.SubmissionDraft{Type: durable.SubmissionTypeInput, Content: ai.UserText(job.Prompt), RequestId: &job.RequestID})
 	if err != nil {
@@ -258,24 +363,48 @@ func Run(ctx context.Context, args []string, out io.Writer) (runErr error) {
 	if err = root.WaitForIdle(ctx); err != nil {
 		return err
 	}
+	if eventWriter != nil && settled.Answer != nil {
+		eventWriter.flushEntry(ctx, storage, *settled.Answer)
+	}
+	records, err := scanAllSubmissions(ctx, storage)
+	if err != nil {
+		return err
+	}
+	summary := summarizeSubmissions(records, job)
+	offset := eventsFileOffset(statePath, eventsPath, job)
 	result, err := receipt(ctx, storage, settled, job)
 	if err != nil {
 		return err
 	}
+	result.Turn = summary.turn
+	result.Waiting = summary.waiting
+	result.Question = ""
+	result.LastSeq = summary.lastSeq
+	result.EventsOffset = offset
 	if usage, usageErr := h.Usage(ctx); usageErr == nil {
 		result.Usage = usageReportsFromState(usage)
 	}
 	if err = json.NewEncoder(out).Encode(result); err != nil {
 		return err
 	}
-	if result.Status != "done" {
+	if result.Status != statusDone {
 		return fmt.Errorf("workdesk ended %s: %s", result.Status, result.Reason)
 	}
 	return nil
 }
 
 type controlMessage struct {
+	Seq     int64  `json:"seq,omitempty"`
+	ID      string `json:"id,omitempty"`
 	Content string `json:"content"`
+	Text    string `json:"text,omitempty"`
+}
+
+func (m controlMessage) messageText() string {
+	if strings.TrimSpace(m.Content) != "" {
+		return m.Content
+	}
+	return m.Text
 }
 
 func decodeControlMessages(data []byte) ([]controlMessage, int64) {
@@ -286,35 +415,19 @@ func decodeControlMessages(data []byte) ([]controlMessage, int64) {
 	consumed := int64(last + 1)
 	var messages []controlMessage
 	for _, line := range strings.Split(string(data[:last]), "\n") {
+		line = strings.TrimSuffix(line, "\r")
 		var message controlMessage
-		if json.Unmarshal([]byte(line), &message) == nil && strings.TrimSpace(message.Content) != "" {
-			messages = append(messages, message)
+		if json.Unmarshal([]byte(line), &message) != nil {
+			continue
 		}
+		text := message.messageText()
+		if strings.TrimSpace(text) == "" {
+			continue
+		}
+		message.Content = text
+		messages = append(messages, message)
 	}
 	return messages, consumed
-}
-
-func controlLoop(ctx context.Context, conversation harness.Conversation, path string) {
-	var offset int64
-	ticker := time.NewTicker(250 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			data, err := os.ReadFile(path)
-			if err != nil || int64(len(data)) <= offset {
-				continue
-			}
-			messages, consumed := decodeControlMessages(data[offset:])
-			for _, message := range messages {
-				requestID := fmt.Sprintf("control-%d", time.Now().UnixNano())
-				_, _ = conversation.Submit(ctx, durable.SubmissionDraft{Type: durable.SubmissionTypeInput, Content: ai.UserText(message.Content), RequestId: &requestID})
-			}
-			offset += consumed
-		}
-	}
 }
 
 // openStorage opens PiG's canonical SQLite journal with FULL synchronization.
@@ -391,32 +504,39 @@ func saveAssignment(state string, job assignment) error {
 
 // status reads committed records without opening a scheduler or using model
 // credentials. An admission intent without a database is still pending work.
-func status(ctx context.Context, state string, job assignment) (Result, error) {
-	result := Result{RequestID: job.RequestID, Status: "pending", Progress: ProgressView{}}
-	if _, err := os.Stat(filepath.Join(state, "session.sqlite")); errors.Is(err, os.ErrNotExist) {
+func status(ctx context.Context, state, eventsPath string, job assignment) (result Result, err error) {
+	offset := eventsFileOffset(state, eventsPath, job)
+	result = Result{RequestID: job.RequestID, Status: "pending", Progress: ProgressView{}, EventsOffset: offset}
+	if _, statErr := os.Stat(filepath.Join(state, "session.sqlite")); errors.Is(statErr, os.ErrNotExist) {
 		return result, nil
-	} else if err != nil {
-		return result, err
+	} else if statErr != nil {
+		return result, statErr
 	}
-	storage, err := openStorage(state)
-	if err != nil {
-		return result, err
+	storage, openErr := openStorage(state)
+	if openErr != nil {
+		return result, openErr
 	}
-	defer storage.Close(context.Background())
-	page, err := storage.ScanSubmissions(ctx, durable.SubmissionQuery{}, 1, nil)
-	if err != nil {
-		return result, err
+	cleanupCtx := context.WithoutCancel(ctx)
+	defer func() {
+		err = errors.Join(err, storage.Close(cleanupCtx))
+	}()
+	records, scanErr := scanAllSubmissions(ctx, storage)
+	if scanErr != nil {
+		return result, scanErr
 	}
-	if len(page.Items) == 0 {
+	if len(records) == 0 {
 		return result, nil
 	}
-	return receipt(ctx, storage, page.Items[0], job)
+	summary := summarizeSubmissions(records, job)
+	return receiptFromSummary(ctx, storage, summary, job, offset)
 }
 
 type workerEventWriter struct {
-	mu   sync.Mutex
-	file *os.File
-	seen map[durable.EntryId]struct{}
+	mu         sync.Mutex
+	file       *os.File
+	seen       map[durable.EntryId]struct{}
+	seenEvents map[string]struct{}
+	lastErr    error
 }
 
 func newWorkerEventWriter(path string) (*workerEventWriter, error) {
@@ -428,6 +548,10 @@ func newWorkerEventWriter(path string) (*workerEventWriter, error) {
 	} else if err != nil {
 		return nil, err
 	}
+	seenEvents, err := seedSeenEvents(path)
+	if err != nil {
+		return nil, err
+	}
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return nil, err
@@ -435,16 +559,25 @@ func newWorkerEventWriter(path string) (*workerEventWriter, error) {
 	if err := privatefs.RestrictFile(file); err != nil {
 		return nil, errors.Join(err, file.Close())
 	}
-	return &workerEventWriter{file: file, seen: make(map[durable.EntryId]struct{})}, nil
+	return &workerEventWriter{
+		file:       file,
+		seen:       make(map[durable.EntryId]struct{}),
+		seenEvents: seenEvents,
+	}, nil
 }
 
 func (w *workerEventWriter) Advance(_ context.Context, call durable.WatchCall[harness.ConversationView]) {
 	if call.Kind != durable.WatchCallValue {
 		return
 	}
+	w.writeEntries(call.Value.Entries)
+}
+
+func (w *workerEventWriter) writeEntries(entries []durable.EntryRecord) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	for _, entry := range call.Value.Entries {
+	wrote := false
+	for _, entry := range entries {
 		if _, ok := w.seen[entry.Id]; ok {
 			continue
 		}
@@ -452,13 +585,36 @@ func (w *workerEventWriter) Advance(_ context.Context, call durable.WatchCall[ha
 		for messageIndex, message := range entry.Model {
 			for eventIndex, event := range workerEventsFromMessage(message) {
 				event.ID = fmt.Sprintf("%d:%d:%d", entry.Id, messageIndex, eventIndex)
-				if raw, err := json.Marshal(event); err == nil {
-					_, _ = w.file.Write(append(raw, '\n'))
+				if _, dup := w.seenEvents[event.ID]; dup {
+					continue
 				}
+				w.seenEvents[event.ID] = struct{}{}
+				raw, err := json.Marshal(event)
+				if err != nil {
+					w.lastErr = errors.Join(w.lastErr, err)
+					continue
+				}
+				if _, err := w.file.Write(append(raw, '\n')); err != nil {
+					w.lastErr = errors.Join(w.lastErr, err)
+					continue
+				}
+				wrote = true
 			}
 		}
 	}
-	_ = w.file.Sync()
+	if wrote {
+		if err := w.file.Sync(); err != nil {
+			w.lastErr = errors.Join(w.lastErr, err)
+		}
+	}
+}
+
+func (w *workerEventWriter) flushEntry(ctx context.Context, storage durable.Storage, id durable.EntryId) {
+	entry, err := storage.Entry(ctx, id)
+	if err != nil || entry == nil {
+		return
+	}
+	w.writeEntries([]durable.EntryRecord{entry.Entry})
 }
 
 func (w *workerEventWriter) End(durable.WatchEnd) {}
@@ -466,7 +622,7 @@ func (w *workerEventWriter) End(durable.WatchEnd) {}
 func (w *workerEventWriter) Close() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.file.Close()
+	return errors.Join(w.lastErr, w.file.Close())
 }
 
 func workerEventsFromMessage(message ai.Message) []WorkerEvent {
@@ -510,6 +666,38 @@ func usageReportsFromState(state harness.UsageState) []UsageReport {
 		})
 	}
 	return reports
+}
+
+func receiptFromSummary(
+	ctx context.Context,
+	storage durable.Storage,
+	summary submissionSummary,
+	job assignment,
+	eventsOffset int64,
+) (Result, error) {
+	result := Result{
+		RequestID:    job.RequestID,
+		Status:       "pending",
+		Progress:     ProgressView{},
+		Turn:         summary.turn,
+		Waiting:      summary.waiting,
+		Question:     "",
+		LastSeq:      summary.lastSeq,
+		EventsOffset: eventsOffset,
+	}
+	if summary.latest == nil {
+		return result, nil
+	}
+	rec, err := receipt(ctx, storage, *summary.latest, job)
+	if err != nil {
+		return result, err
+	}
+	rec.Turn = summary.turn
+	rec.Waiting = summary.waiting
+	rec.Question = ""
+	rec.LastSeq = summary.lastSeq
+	rec.EventsOffset = eventsOffset
+	return rec, nil
 }
 
 // receipt derives output from the canonical submission and immutable answer.

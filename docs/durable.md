@@ -19,6 +19,10 @@ ompig-slim durable status --state /data/workdesk
 ompig-slim durable run --state /data/workdesk --cwd /work/repo \
   --model provider/model --request-id ticket-123 --events-file /data/events.jsonl \
   'Implement the ticket'
+ompig-slim durable run --resident --state /data/workdesk --cwd /work/repo \
+  --model provider/model --request-id ticket-123 --events-file /data/events.jsonl \
+  'Implement the ticket'
+ompig-slim durable resume --resident --state /data/workdesk
 ompig-slim durable --help
 ```
 
@@ -34,34 +38,73 @@ multiple tool rounds without another human prompt. The sandbox supplies any
 language runtimes, Git identity, dependencies, and network permissions needed.
 
 A state directory belongs to **one immutable assignment**: request ID, prompt,
-absolute working directory, model, and turn budget. Repeating the same `run`
-returns the existing submission; a changed assignment is refused. Use a new
-state directory for another ticket or an intentional new attempt. `resume`
+absolute working directory, model, turn budget, and resident mode. Repeating the
+same `run` returns the existing submission; a changed assignment is refused. Use
+a new state directory for another ticket or an intentional new attempt. `resume`
 uses the original assignment and requires no repeated prompt or model flags.
 `--max-turns N` on the first `run` bounds tool rounds (default 100). Resume does
 not reset this budget or automatically retry a terminal failure. PiG's default
 model retry policy and restart limit bound repeated crashes; a terminal
 `unanswered` result needs an operator/factory decision, not endless restarts.
 
-Commands write one JSON submission receipt to stdout, for example. The
+Commands write one JSON submission receipt to stdout per completed turn. The
 optional `--events-file` writes committed text, tool-call, and tool-result
-records as JSONL while the conversation advances. The optional
+records as JSONL while the conversation advances, deduplicating existing event
+IDs when resumed; passing `--events-file` on `run` persists its absolute path in
+`job.json` so `status` and `resume` reuse it automatically. The optional
 `--control-file` reads JSONL objects such as
-`{"content":"Please also inspect the failing test"}` and admits them as
-follow-up Durable inputs while the run is active. These are adapter streams,
-not a second Durable journal; the SQLite/WAL state remains authoritative.
+`{"seq":1,"id":"msg-1","content":"Please also inspect the failing test"}` (or
+`{"text":"..."}`) and admits them as follow-up Durable inputs with busy steering
+(`WhenBusySteer`). These are adapter streams, not a second Durable journal; the
+SQLite/WAL state remains authoritative.
 
+### Resident multi-turn mode
+
+Pass `--resident` to `durable run` (or `durable resume` on a resident workdesk)
+to keep the worker process alive across turns instead of exiting after the first
+answer.
+
+- If `--control-file` is omitted in resident mode, it defaults to
+  `<state>/control.jsonl`.
+- Messages with a positive integer `seq` are admitted under the deterministic
+  request ID `<request-id>/<seq>`. Already-admitted sequences are seeded from
+  SQLite on startup and dropped on live or post-restart replay. Messages without
+  a positive `seq` retain the one-shot timestamped fallback.
+- Control messages are submitted with `WhenBusySteer`: while a turn is active,
+  they steer that turn through PiG Durable's inbox; while the worker is waiting
+  between turns, they start the next turn in the same conversation.
+- While idle, the control watcher polls file size every 250 ms via `os.Stat` and
+  only opens and reads from its current byte offset when new data arrives
+  (resetting to offset 0 on truncation).
+- After each completed turn, resident mode emits one JSON receipt line to stdout
+  and returns to the waiting state. `SIGINT`/`SIGTERM` while waiting exits with
+  status `0`; cancellation mid-turn leaves the unsettled work recoverable in
+  SQLite for `durable resume --resident`.
 
 ```json
-{"request_id":"ticket-123","status":"done","answer":"Implemented ..."}
+{"request_id":"ticket-123","status":"done","answer":"Implemented ...","turn":1,"waiting":true,"question":"","last_seq":0,"events_offset":512}
 ```
 
-`status` reads committed records without starting a scheduler or resolving model
-credentials. It may briefly wait for a SQLite transaction; it is not a live
-stream. Before admission it reports `pending`; an admitted input may be `placed`
-or `queued`. Terminal statuses are `done` and `unanswered`, with `reason` for a
-failure. An execution command exits nonzero on an error or `unanswered`; `status`
-returns zero when inspection succeeds, including when inspecting failed work.
+`status` reads committed records across all submissions in SQLite without
+starting a scheduler or resolving model credentials. It may briefly wait for a
+SQLite transaction; it is not a live stream. Before admission it reports
+`pending`; an admitted input may be `placed` or `queued`. Terminal statuses are
+`done` and `unanswered`, with `reason` for a failure. Receipts and `status`
+include:
+
+- `turn`: count of committed `input` submissions (1 for the initial prompt, 2+
+  for follow-up turns).
+- `waiting`: `true` when the assignment is resident, at least one submission is
+  `done`, no submission is `queued` or `placed`, and the latest submission is
+  `done`.
+- `question`: reserved question prompt string (currently `""`).
+- `last_seq`: highest positive `seq` admitted under `<request-id>/<seq>` (0 if
+  none).
+- `events_offset`: current byte size of the events file (`--events-file` flag,
+  persisted `job.json` path, or `<state>/events.jsonl` if present; 0 otherwise).
+
+An execution command exits nonzero on an error or `unanswered`; `status` returns
+zero when inspection succeeds, including when inspecting failed work.
 Diagnostics go to stderr in the executable. SIGINT/SIGTERM stop the current host
 and leave pending work recoverable rather than aborting the assignment.
 
