@@ -328,11 +328,12 @@ func (s *Session) handlePostAgentRun(ctx context.Context) (bool, error) {
 func sessionRetryDelay(message *agent.AssistantMessage, cfg icodingagent.RetryConfig, attempt int) (int, bool) {
 	llm := message.LLMMessage()
 	failure := ai.ProviderFailureForMessage(llm)
+	rule := ai.ProviderFailureRetryRuleFor(failure, llm.ErrorMessage)
 	delay := ai.RetryDelayForAssistant(ai.RetryPolicy{BaseDelayMs: cfg.BaseDelayMs, MaxAgentDelayMs: &cfg.MaxAgentDelayMs}, attempt, llm)
-	if failure.Kind == "rate_limit" && failure.RetryAt == 0 {
-		delay = max(delay, 30_000)
+	if failure.RetryAt == 0 && rule.MinUnstatedDelayMs > 0 {
+		delay = max(delay, rule.MinUnstatedDelayMs)
 	}
-	allowed := cfg.MaxDelayMs <= 0 || delay <= cfg.MaxDelayMs || cfg.WaitForUsageReset && failure.Kind == "quota" && failure.RetryAt > 0
+	allowed := cfg.MaxDelayMs <= 0 || delay <= cfg.MaxDelayMs || cfg.WaitForUsageReset && rule.AllowBeyondMaxWait && failure.RetryAt > 0
 	return delay, allowed
 }
 

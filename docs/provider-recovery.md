@@ -9,14 +9,15 @@ OpenAI-compatible endpoints use the same policy.
 
 | Failure | Recovery |
 | --- | --- |
-| Network interruption, timeout, HTTP 408, HTTP 409, or server failure | Retry with bounded exponential backoff. |
-| Rate limit or concurrency limit | Honor a valid provider retry deadline. Without one, use backoff. |
-| Quota or subscription usage limit with a known reset | Try eligible stored accounts or configured model fallbacks. If none is available, wait for the earliest usable account reset and retry. |
+| Network interruption, timeout, HTTP 408, HTTP 409, or 5xx server failure | Short retry with bounded exponential backoff (`500ms` to `8s`). |
+| Transient server overload or capacity (`server_is_overloaded`, `overloaded_error`, busy/at-capacity) | Short retry with exponential backoff; server-requested retry hints are capped at 10 seconds. |
+| Rate limit or concurrency limit | Longer retry: honor a valid provider retry deadline up to `maxDelayMs`, or wait at least 30 seconds without one. |
+| Quota or subscription usage limit with a known reset | Try eligible stored accounts or configured model fallbacks. If none is available, wait for the earliest usable account reset (beyond `maxDelayMs` when `waitForUsageReset` is enabled) and retry. |
 | Quota with no known reset | Stop instead of polling for quota. |
 | Invalid credentials, permission denial, or account policy rejection | Use an eligible alternate account or configured fallback when available. Do not repeatedly send the same rejected request. |
 | Billing failure, invalid request, or unsupported configuration | Stop unless an existing account or model fallback can resolve the failure. |
 | Context overflow | Use the existing context compaction recovery. |
-| User cancellation | Cancel the request or wait. Do not resume automatically. |
+| Explicit no-retry (`x-should-retry: false`) or user cancellation | Cancel or stop without retrying. |
 
 A provider can omit reset information. A local cooldown is not evidence of a
 provider quota reset. The runtime does not promise an exact reset time when the

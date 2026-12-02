@@ -20,8 +20,72 @@ type ProviderFailure struct {
 	RetryAt int64  `json:"retryAt,omitempty"`
 }
 
+// ProviderFailureRetryRule defines retry eligibility and delay bounds for one
+// provider failure category. Zero MaxProviderDelayMs honors the provider's
+// stated deadline as given.
+type ProviderFailureRetryRule struct {
+	Retryable          bool
+	RequiresDeadline   bool
+	MinUnstatedDelayMs int
+	MaxProviderDelayMs int
+	AllowBeyondMaxWait bool
+}
+
+// maxOverloadedRetryDelayMs bounds server-requested retry waits on transient
+// overload failures (such as Codex server_is_overloaded, which advertises
+// 300s+ hints) so sessions retry promptly instead of stalling or exceeding the
+// session maxDelayMs ceiling.
+const maxOverloadedRetryDelayMs = 10_000
+
+var providerFailureOverloadedRule = ProviderFailureRetryRule{
+	Retryable:          true,
+	MaxProviderDelayMs: maxOverloadedRetryDelayMs,
+}
+
+var providerFailureRetryRules = map[string]ProviderFailureRetryRule{
+	"transient":  {Retryable: true},
+	"rate_limit": {Retryable: true, MinUnstatedDelayMs: 30_000},
+	"quota":      {Retryable: true, RequiresDeadline: true, AllowBeyondMaxWait: true},
+	"auth":       {Retryable: false},
+	"permission": {Retryable: false},
+	"billing":    {Retryable: false},
+	"invalid":    {Retryable: false},
+	"permanent":  {Retryable: false},
+	"cancelled":  {Retryable: false},
+	"unknown":    {Retryable: false},
+}
+
+func isOverloadedFailure(failure ProviderFailure, errorMessage string) bool {
+	if failure.Kind != "transient" {
+		return false
+	}
+	lower := strings.ToLower(failure.Code + " " + errorMessage)
+	for _, needle := range []string{
+		"overloaded",
+		"server_busy",
+		"servers are currently busy",
+		"currently experiencing high demand",
+		"model is at capacity",
+	} {
+		if strings.Contains(lower, needle) {
+			return true
+		}
+	}
+	return false
+}
+
+// ProviderFailureRetryRuleFor returns the retry policy for one classified
+// failure and its optional display message.
+func ProviderFailureRetryRuleFor(failure ProviderFailure, errorMessage string) ProviderFailureRetryRule {
+	if isOverloadedFailure(failure, errorMessage) {
+		return providerFailureOverloadedRule
+	}
+	return providerFailureRetryRules[failure.Kind]
+}
+
 func (failure ProviderFailure) Retryable() bool {
-	return failure.Kind == "transient" || failure.Kind == "rate_limit" || failure.Kind == "quota" && failure.RetryAt > 0
+	rule := providerFailureRetryRules[failure.Kind]
+	return rule.Retryable && (!rule.RequiresDeadline || failure.RetryAt > 0)
 }
 
 type providerFailureError struct {
@@ -229,12 +293,19 @@ func ProviderFailureForMessage(message AssistantMessage) ProviderFailure {
 	return ClassifyProviderFailure(errors.New(message.ErrorMessage))
 }
 
-// RetryDelayForAssistant never shortens a provider's deadline to the backoff ceiling.
+// RetryDelayForAssistant computes the retry delay from backoff and the failure
+// category's policy rule (capping transient overload hints at 10 seconds while
+// honoring full deadlines for quota resets and rate limits).
 func RetryDelayForAssistant(policy RetryPolicy, attempt int, message AssistantMessage) int {
 	delay := RetryDelayMs(policy, attempt)
 	failure := ProviderFailureForMessage(message)
+	rule := ProviderFailureRetryRuleFor(failure, message.ErrorMessage)
 	if failure.RetryAt > 0 {
-		delay = max(delay, int(max(int64(0), failure.RetryAt-time.Now().UnixMilli())))
+		wait := int(max(int64(0), failure.RetryAt-time.Now().UnixMilli()))
+		if rule.MaxProviderDelayMs > 0 {
+			wait = min(wait, rule.MaxProviderDelayMs)
+		}
+		delay = max(delay, wait)
 	}
 	return delay
 }
