@@ -306,6 +306,14 @@ with errors". If a rule can't be made specific enough to check, don't add it.
   **Enforced by**: `scripts/smoke-test-subagent-ui.py` (fullscreen wait_gone),
   `scripts/smoke-test-compaction-info.py`.
 
+- **Rule**: When driving a PTY, keep draining the master while waiting for
+  the child to exit; never use a bare `process.wait()` after the final key.
+  **Why**: the macOS interrupt-gesture smoke run left shutdown terminal writes
+  behind a full PTY buffer, so the harness itself kept the child alive until
+  even SIGTERM appeared ineffective (release CI run 46876338983).
+  **Enforced by**: `scripts/smoke-test-interrupt-keys.py` `wait_exiting`;
+  manual for other PTY smoke scripts.
+
 Maintenance: when a learned rule becomes mechanically enforced, update its
 "Enforced by". Prune rules that no longer apply. Keep this file scannable — if
 it grows past ~200 lines, move detail to `docs/rules/` and link it.
