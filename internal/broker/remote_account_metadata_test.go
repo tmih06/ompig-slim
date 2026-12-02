@@ -13,6 +13,7 @@ import (
 // credential-snapshot horizon, expires it, and invalidates it for local mutations.
 func TestRemoteLatencyAccountMetadataSharesOneBoundedView(t *testing.T) {
 	client, host, traffic := delayedBroker(t, 50*time.Millisecond)
+	clock := installManualClock(client)
 	ctx := t.Context()
 	if _, err := host.vault.SaveAccount(ctx, "fixture", new("fixture"), ai.Credential{Type: ai.CredentialAPIKey, Key: "fixture-key"}); err != nil {
 		t.Fatal(err)
@@ -71,9 +72,7 @@ func TestRemoteLatencyAccountMetadataSharesOneBoundedView(t *testing.T) {
 	if err != nil || len(accounts) != 1 {
 		t.Fatalf("bounded metadata view should initially retain sibling state: %+v %v", accounts, err)
 	}
-	client.accountsMu.Lock()
-	client.accountsAt = time.Now().Add(-2 * snapshotCacheTTL)
-	client.accountsMu.Unlock()
+	clock.Advance(2 * snapshotCacheTTL)
 	accounts, err = store.ListAccounts(ctx)
 	if err != nil || len(accounts) != 2 {
 		t.Fatalf("expired metadata view did not observe live host state: %+v %v", accounts, err)

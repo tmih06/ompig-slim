@@ -49,6 +49,9 @@ type Client struct {
 	snapshotAt   time.Time
 	snapshotLoad bool
 
+	// clock is nil in production; cache tests install a manual clock before use.
+	clock func() time.Time
+
 	accountsMu     sync.Mutex
 	accountsFlight *accountMetadataFlight
 	accountsData   []ai.CredentialAccountInfo
@@ -110,6 +113,13 @@ func Connect(ctx context.Context, dir string) (*Client, error) {
 
 const snapshotCacheTTL = time.Second
 
+func (c *Client) now() time.Time {
+	if c.clock != nil {
+		return c.clock()
+	}
+	return time.Now()
+}
+
 // snapshot returns a short-lived shared credential view. Holding the mutex
 // across the request makes concurrent provider availability checks single-flight;
 // the TTL also joins sequential checks in the same startup pass. Mutations
@@ -119,7 +129,7 @@ const snapshotCacheTTL = time.Second
 func (c *Client) snapshot(ctx context.Context) ([]vaultEntry, error) {
 	c.snapshotMu.Lock()
 	defer c.snapshotMu.Unlock()
-	if c.snapshotLoad && time.Since(c.snapshotAt) < snapshotCacheTTL {
+	if c.snapshotLoad && c.now().Sub(c.snapshotAt) < snapshotCacheTTL {
 		return c.snapshotData, nil
 	}
 	var entries []vaultEntry
@@ -127,7 +137,7 @@ func (c *Client) snapshot(ctx context.Context) ([]vaultEntry, error) {
 		return nil, err
 	}
 	c.snapshotData = entries
-	c.snapshotAt = time.Now()
+	c.snapshotAt = c.now()
 	c.snapshotLoad = true
 	return entries, nil
 }
@@ -161,7 +171,7 @@ func (c *Client) invalidateAccountInfos() {
 func (c *Client) accountInfos(ctx context.Context) ([]ai.CredentialAccountInfo, error) {
 	for {
 		c.accountsMu.Lock()
-		if c.accountsLoad && time.Since(c.accountsAt) < snapshotCacheTTL {
+		if c.accountsLoad && c.now().Sub(c.accountsAt) < snapshotCacheTTL {
 			accounts := cloneAccountInfos(c.accountsData)
 			c.accountsMu.Unlock()
 			return accounts, nil
@@ -181,7 +191,7 @@ func (c *Client) accountInfos(ctx context.Context) ([]ai.CredentialAccountInfo, 
 			c.accountsMu.Lock()
 			if err == nil && flight.generation == c.accountsGen {
 				c.accountsData = cloneAccountInfos(accounts)
-				c.accountsAt = time.Now()
+				c.accountsAt = c.now()
 				c.accountsLoad = true
 			}
 			if c.accountsFlight == flight {

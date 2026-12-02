@@ -92,7 +92,9 @@ func TestRemoteCredentialReadsShareAStartupSnapshot(t *testing.T) {
 		w.Write([]byte(`[]`))
 	}))
 	defer server.Close()
-	store := &remoteStore{client: &Client{base: server.URL, http: server.Client()}}
+	client := &Client{base: server.URL, http: server.Client()}
+	installManualClock(client)
+	store := &remoteStore{client: client}
 	ctx := context.Background()
 	if _, err := store.Read(ctx, "provider-a"); err != nil {
 		t.Fatal(err)
