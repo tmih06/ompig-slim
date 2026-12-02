@@ -356,12 +356,16 @@ type ModelRegistry struct {
 	credentialStoreGeneration atomic.Uint64
 	// accountRouter routes requests across a provider's stored accounts. It has its own lock so
 	// acquiring it never orders against mu and nativeMu.
-	accountRouterMu               sync.Mutex
-	accountRouter                 *ai.AccountRouter
-	accountUsageService           *UsageService
-	accountUsageServiceGeneration uint64
-	onChange                      *modelRegistryChangeListener
-	observers                     []*modelRegistryChangeListener
+	accountRouterMu                  sync.Mutex
+	accountRouter                    *ai.AccountRouter
+	accountUsageService              *UsageService
+	accountUsageServiceGeneration    uint64
+	accountUsageProvidersFingerprint string
+	// usageProviders supplies application-registered quota probes (ACP
+	// harnesses) to the account-routing preflight service.
+	usageProviders func() []*ai.UsageProvider
+	onChange       *modelRegistryChangeListener
+	observers      []*modelRegistryChangeListener
 
 	// runtimeCredentials overlays non-persistent API keys (--api-key) on
 	// credentialStore; they outrank stored and ambient credentials. It is

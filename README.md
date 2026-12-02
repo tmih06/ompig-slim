@@ -79,6 +79,9 @@ Slash commands include `/login` `/model` `/settings` `/usage` `/goal` `/subagent
 - **Models:** ~5,900 IDs across 90 providers, OAuth, API keys, [custom endpoints](docs/custom-models.md), and
   [roles with fallback chains](docs/model-roles.md)
 - **Accounts:** multiple accounts per provider with [quota-aware routing](docs/account-routing.md)
+- **ACP harnesses:** drive an installed Claude Code, Codex, Antigravity (`agy`), Devin, or OpenCode CLI
+  [over the Agent Client Protocol](docs/acp.md) as models in `/model` and roles, with imported
+  multi-account rotation for Claude Code and Antigravity
 - **Recovery:** [provider-aware retries](docs/provider-recovery.md), quota-reset waits, and visible wait status
 - **Subagents:** `Agent` with fixed roles, Agent Hub, an [on-demand tree](docs/subagents.md#live-inspection),
   and [explicit child outcomes](docs/subagents.md); `get_subagent_result` claims a running child once

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/MichaelKinsy/PiG/ai"
 	"github.com/MichaelKinsy/PiG/internal/modelroles"
 	"github.com/MichaelKinsy/PiG/tui/widthx"
 )
@@ -167,13 +168,27 @@ func (h *ModelHub) reload() {
 			catalog[provider] = 0
 		}
 	}
-	providers := []string{}
+	providers, harnesses := []string{}, []string{}
 	for provider := range catalog {
-		if !slices.Contains(h.config.DisabledProviders, provider) {
+		switch {
+		case slices.Contains(h.config.DisabledProviders, provider):
+		case ai.IsACPProvider(provider):
+			harnesses = append(harnesses, provider)
+		default:
 			providers = append(providers, provider)
 		}
 	}
 	slices.Sort(providers)
+	slices.Sort(harnesses)
+	// ompig-slim addition: detected ACP harnesses form their own section. They are
+	// never locked: a harness signs in through its own CLI, and an empty roster is
+	// a discovery still running or failed, which F5 retries.
+	if len(harnesses) > 0 {
+		h.entries = append(h.entries, hubScope{id: "separator:acp", label: "ACP", separator: true})
+		for _, provider := range harnesses {
+			h.entries = append(h.entries, hubScope{id: "provider:" + provider, label: strings.TrimPrefix(provider, ai.ACPProviderPrefix), provider: provider, count: available[provider]})
+		}
+	}
 	// Available providers precede locked providers; search matches float within the
 	// available section while both groups preserve deterministic alphabetic order.
 	for _, locked := range []bool{false, true} {
@@ -1766,6 +1781,12 @@ func (h *ModelHub) Render(width int) []string {
 			status = "Recently used models"
 		default:
 			status = fmt.Sprintf("%s · %d models", entry.label, entry.count)
+			if ai.IsACPProvider(entry.provider) {
+				status = fmt.Sprintf("%s · ACP harness · %d models", entry.label, entry.count)
+				if entry.count == 0 {
+					status = entry.label + " · ACP harness · no models yet — F5 discovers them"
+				}
+			}
 		}
 		statusColor := th.Muted
 		if h.target != nil {
@@ -1823,7 +1844,10 @@ func (h *ModelHub) Render(width int) []string {
 		index := h.sidebarScroll + i
 		if index < len(h.entries) {
 			e := h.entries[index]
-			if e.separator {
+			if e.separator && e.label != "" {
+				title := "─ " + e.label + " "
+				left = fg(th.Border, "─") + fg(th.Accent, " "+e.label+" ") + fg(th.Border, strings.Repeat("─", max(0, side-widthx.VisibleWidth(title))))
+			} else if e.separator {
 				left = fg(th.Border, strings.Repeat("─", side))
 			} else {
 				icon := "●"

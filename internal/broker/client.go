@@ -126,10 +126,24 @@ func (c *Client) snapshot(ctx context.Context) ([]vaultEntry, error) {
 	if err := c.request(ctx, "GET", "/v1/snapshot", "", nil, &entries); err != nil {
 		return nil, err
 	}
+	if err := reconcileSnapshotArtifacts(context.WithoutCancel(ctx), c.dir, entries); err != nil {
+		return nil, err
+	}
 	c.snapshotData = entries
 	c.snapshotAt = time.Now()
 	c.snapshotLoad = true
 	return entries, nil
+}
+
+// reconcileSnapshotArtifacts lets credential owners remove machine-local files
+// whose rows disappeared on another client. entries is authoritative because it
+// is a successful complete snapshot; a failed or partial load never reaches it.
+func reconcileSnapshotArtifacts(ctx context.Context, agentDir string, entries []vaultEntry) error {
+	byProvider := map[string][]ai.Credential{}
+	for _, entry := range entries {
+		byProvider[entry.Info.ProviderID] = append(byProvider[entry.Info.ProviderID], entry.Credential)
+	}
+	return ai.ReconcileRegisteredCredentialArtifacts(ctx, agentDir, byProvider)
 }
 
 // invalidateSnapshot prevents a successful local mutation from returning the

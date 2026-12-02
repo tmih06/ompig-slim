@@ -944,6 +944,36 @@ func TestAccountFailureBlockClassifiesMidStreamCodexExhaustion(t *testing.T) {
 	}
 }
 
+// TestAccountFailureBlockClassifiesHarnessExhaustion pins the prose Claude
+// Code and Antigravity emit over ACP. Those errors carry no HTTP status, so an
+// exact quota phrase is the only signal that another stored account can help.
+func TestAccountFailureBlockClassifiesHarnessExhaustion(t *testing.T) {
+	for _, message := range []string{
+		"You've hit your session limit · resets 3:45pm",
+		"You've hit your weekly limit",
+		"You've hit your Opus limit",
+		"You've hit your Sonnet limit",
+		"Claude usage limit reached",
+		"You have exhausted your quota on this model.",
+		"You have exhausted your capacity on this model.",
+		"Your organization's prepaid balance is insufficient. Contact your administrator to add funds.",
+	} {
+		if block := ai.AccountFailureBlock("acp-agy", "gemini-4-hydrogen", message, 0, nil); block == nil {
+			t.Fatalf("%q must retire the harness account, got nil", message)
+		}
+	}
+	for _, message := range []string{
+		"rate limit exceeded, please slow down",
+		"too many requests",
+		"model is at capacity",
+		"overloaded",
+	} {
+		if block := ai.AccountFailureBlock("acp-agy", "gemini-4-hydrogen", message, 0, nil); block != nil {
+			t.Fatalf("transient %q must not rotate, got %+v", message, block)
+		}
+	}
+}
+
 // TestStreamRoutesChainsTwoPaidCodexAccountsOnMidStreamExhaustion is the reported failure: the
 // first Plus account hits its limit mid-stream and the second Plus account must answer.
 func TestStreamRoutesChainsTwoPaidCodexAccountsOnMidStreamExhaustion(t *testing.T) {

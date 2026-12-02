@@ -4,6 +4,7 @@ package codingagent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"runtime"
@@ -207,6 +208,11 @@ func (m *InteractiveMode) runOAuthLogin(loginCtx context.Context, loginProvider 
 		return m.runLoginOpenAICodex(loginCtx)
 	default:
 		oauthProvider, ok := m.lookupOAuthProvider(provider)
+		if !ok {
+			if method, isNative := loginProvider.Method.(*ai.OAuthAuth); isNative && method != nil && method.Login != nil {
+				oauthProvider, ok = nativeOAuthLoginProvider{id: provider, name: loginProvider.Name, method: method}, true
+			}
+		}
 		if !ok {
 			return fmt.Errorf("unknown OAuth provider %q", provider)
 		}
@@ -465,16 +471,25 @@ func (m *InteractiveMode) runLoginRegisteredOAuth(loginCtx context.Context, prov
 			return
 		}
 
+		var credential ai.Credential
+		haveCredential := false
 		if store, ok := provider.(ai.OAuthCredentialStore); ok {
 			// pig additive (D40): a contributed credential store reports its own saved location.
 			authPath, err = store.StoreOAuthCredentials(cred)
 		} else {
-			var credential ai.Credential
 			if credential, err = ai.CredentialFromOAuth(cred); err == nil {
+				haveCredential = true
 				err = saveLoginCredential(loginCtx, auth, provider.ID(), credential)
 			}
 		}
 		if err != nil {
+			if haveCredential {
+				// A login whose profile was copied but whose row was not committed
+				// must not leave an invisible live credential bundle behind.
+				if cleanupErr := ai.CleanupCredentialArtifacts(context.WithoutCancel(loginCtx), m.opts.AgentDir, provider.ID(), credential); cleanupErr != nil {
+					err = errors.Join(err, cleanupErr)
+				}
+			}
 			failed.Store(true)
 			dlg.ShowProgress(fmt.Sprintf("Failed to store credentials: %v", err))
 			notify()

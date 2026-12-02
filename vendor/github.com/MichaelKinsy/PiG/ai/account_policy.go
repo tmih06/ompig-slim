@@ -222,7 +222,7 @@ var accountQuotaMessagePattern = buildProviderErrorPattern([]string{
 	"available balance",
 	"insufficient_quota",
 	"out of budget",
-	`quota (?:exceeded|exhausted)`,
+	`quota (?:exceeded|exhausted|reached)`,
 	"billing",
 	"subscription_sharing_usage_limit_exceeded",
 	"usage_limit_reached",
@@ -240,6 +240,15 @@ var accountQuotaMessagePattern = buildProviderErrorPattern([]string{
 	`usage limit (?:has been |was |is )?reached`,
 	`(?:(?:you(?:'ve| have)) ?)?(?:hit|reached) your (?:ChatGPT )?usage limit`,
 	`usage limit (?:exceeded|exhausted)`,
+	// ACP harness account exhaustion is prose, not an HTTP status or a stable
+	// machine code. Claude names its subscription windows directly; Antigravity
+	// reports the model group's exhausted quota. These phrases exclude the
+	// harnesses' transient per-minute/overload wording, which must not burn
+	// every sibling account on one burst.
+	`(?:you(?:'ve| have)) hit your (?:session|weekly|opus|sonnet) limit`,
+	`Claude usage limit reached`,
+	`exhausted your (?:quota|capacity)`,
+	`prepaid balance is insufficient`,
 })
 
 // IsAccountQuotaErrorMessage reports whether provider error text describes an exhausted account

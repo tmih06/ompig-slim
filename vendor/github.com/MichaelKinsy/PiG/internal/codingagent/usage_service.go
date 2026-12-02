@@ -10,6 +10,7 @@ import (
 	"errors"
 	"math/rand/v2"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -308,7 +309,9 @@ func (service *UsageService) usageSnapshot(labels []usageSnapshotLabel, results 
 			reason = "no usage reported"
 		}
 		unavailable := ai.UsageUnavailableAccount{Provider: entry.probe.provider, Reason: reason}
-		if entry.account == nil {
+		if entry.probe.impl.SelfAuthenticated {
+			unavailable.Label = entry.probe.provider
+		} else if entry.account == nil {
 			unavailable.Label = entry.probe.provider + " (environment)"
 			unavailable.Ambient = true
 		} else {
@@ -322,6 +325,15 @@ func (service *UsageService) usageSnapshot(labels []usageSnapshotLabel, results 
 		snapshot.UnavailableAccounts = append(snapshot.UnavailableAccounts, unavailable)
 	}
 	return snapshot
+}
+
+// SelfAuthenticated reports whether a provider signs its quota probe in by
+// itself, so it has one account and no route to resolve. It reads no
+// credentials and is safe on the UI loop. ompig-slim addition.
+func (service *UsageService) SelfAuthenticated(providerID string) bool {
+	return slices.ContainsFunc(service.providers, func(provider *ai.UsageProvider) bool {
+		return provider != nil && provider.ID == providerID && provider.SelfAuthenticated
+	})
 }
 
 // ActiveAccount reads the identity of the account a provider currently uses,
@@ -344,13 +356,18 @@ func (service *UsageService) ActiveAccount(ctx context.Context, providerID strin
 		}
 		return service.activeAccount(credential, key)
 	}
-	// No argument asks for the store's selected account.
+	// No argument asks for the store's selected account. A self-signing
+	// provider falls back to its ambient sign-in only when no stored account
+	// exists; an imported account is the active account once present.
 	if service.options.Credentials == nil {
-		return ai.UsageActiveAccount{}, false
+		return ai.UsageActiveAccount{}, service.SelfAuthenticated(providerID)
 	}
 	credential, err := service.options.Credentials.Read(ctx, providerID)
-	if err != nil || credential == nil {
+	if err != nil {
 		return ai.UsageActiveAccount{}, false
+	}
+	if credential == nil {
+		return ai.UsageActiveAccount{}, service.SelfAuthenticated(providerID)
 	}
 	// Read resolves the selection, which may be a named account: report its key
 	// when the store can describe it.
@@ -594,6 +611,10 @@ func usageAccountResult(result usageProbeResult, accountKey *string) usageProbeR
 
 // fetchAmbient probes the environment/runtime key when no account is stored.
 func (service *UsageService) fetchAmbient(ctx context.Context, probe *usageProviderProbe, force bool) (usageProbeResult, error) {
+	if probe.impl.SelfAuthenticated {
+		target := usageProbeTarget{provider: probe.provider, impl: probe.impl}
+		return service.fetchCached(ctx, usageCacheKey(target, "self"), target, force)
+	}
 	if service.options.GetAuth == nil {
 		return usageProbeResult{reason: NoConfiguredCredential}, nil
 	}
@@ -769,6 +790,7 @@ func (service *UsageService) probe(ctx context.Context, key string, target usage
 	params := ai.UsageFetchParams{
 		Provider:   target.provider,
 		Credential: target.credential,
+		AccountKey: target.accountKey,
 		BaseURL:    target.baseURL,
 	}
 	if !target.impl.SupportsCredential(params) {

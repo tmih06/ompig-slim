@@ -214,6 +214,22 @@ func (m *InteractiveMode) promptQuotaLabel(maxWidth int) string {
 
 // Follow the routed account's tier, falling back to the store's active account as the usage board does. Store reads happen during background refresh, never while rendering.
 func (m *InteractiveMode) promptQuotaTierReports(reports []ai.UsageReport, provider string) []ai.UsageReport {
+	// An ambient self-signing harness report needs no route. Once imported
+	// accounts produce keyed reports, resolve them normally below.
+	if service, ok := m.opts.UsageService.(interface{ SelfAuthenticated(string) bool }); ok && service.SelfAuthenticated(provider) {
+		keyed := false
+		for _, report := range reports {
+			if report.Provider == provider {
+				if _, ok := report.Metadata["accountKey"].(string); ok {
+					keyed = true
+					break
+				}
+			}
+		}
+		if !keyed {
+			return reports
+		}
+	}
 	key, routed := m.usageAccountKey(provider)
 	if !routed {
 		if m.promptQuota == nil {
@@ -231,11 +247,12 @@ func (m *InteractiveMode) promptQuotaTierReports(reports []ai.UsageReport, provi
 			}
 		}
 		if !routed {
-			account, ok := m.promptQuota.activeAccounts[provider]
-			if !ok {
-				return nil
+			// Without account metadata an unkeyed ambient report is still the
+			// right one; keyed reports simply fail to match below. This matters
+			// for self-signing harnesses whose ambient use has no credential row.
+			if account, ok := m.promptQuota.activeAccounts[provider]; ok {
+				key = account.AccountKey
 			}
-			key = account.AccountKey
 		}
 	}
 	for _, group := range tui.GroupUsageReportsByPlan(reports, nil) {
@@ -277,7 +294,11 @@ func promptQuotaWindows(snapshot ai.UsageSnapshot, provider, model string) []pro
 			continue
 		}
 		for _, limit := range report.Limits {
-			if limit.Scope.ModelID != "" && limit.Scope.ModelID != model {
+			if ai.IsACPProvider(provider) {
+				if !acpSessionLimitMatchesModel(limit, provider, model) {
+					continue
+				}
+			} else if limit.Scope.ModelID != "" && limit.Scope.ModelID != model {
 				continue
 			}
 			fraction, ok := ai.UsageUsedFraction(limit)

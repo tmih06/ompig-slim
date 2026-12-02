@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"ompig-slim/internal/acp"
 	"ompig-slim/internal/agentstate"
 	"ompig-slim/internal/broker"
 	"ompig-slim/internal/loopguard"
@@ -32,16 +33,31 @@ import (
 	goalext "ompig-slim/internal/goalext"
 )
 
+// isDurableStatus identifies the read-only durable status fast path.
+func isDurableStatus(args []string) bool {
+	return len(args) >= 2 && args[0] == "durable" && args[1] == "status"
+}
+
 // brokerStartupNeeded reports whether normal CLI execution can use broker-backed
 // credentials. These fast paths are handled without opening the configured broker.
 func brokerStartupNeeded(args []string) bool {
-	if len(args) >= 2 && args[0] == "durable" && args[1] == "status" {
+	if isDurableStatus(args) {
 		return false
 	}
 	if slices.Contains(args, "--offline") || slices.Contains(args, "--version") || slices.Contains(args, "-v") || slices.Contains(args, "--help") || slices.Contains(args, "-h") {
 		return false
 	}
 	return len(args) == 0 || args[0] != "diagnose"
+}
+
+// artifactMaintenanceNeeded reports whether startup may inspect local credentials
+// to collect machine-local artifacts. Version and help fast paths never pay for
+// credential storage.
+func artifactMaintenanceNeeded(args []string) bool {
+	if isDurableStatus(args) {
+		return false
+	}
+	return !slices.Contains(args, "--version") && !slices.Contains(args, "-v") && !slices.Contains(args, "--help") && !slices.Contains(args, "-h")
 }
 
 func main() {
@@ -73,6 +89,16 @@ func main() {
 	if handled, code := broker.HandleSetup(context.Background(), args, coding.DefaultAgentDir(), os.Stdin, os.Stdout, os.Stderr); handled {
 		os.Exit(code)
 	}
+	agentDir := coding.DefaultAgentDir()
+	if artifactMaintenanceNeeded(args) && !broker.HasSavedConnection(agentDir) {
+		// A crash can sit exactly between a local credential commit and profile
+		// cleanup. Without a broker there is no later authoritative snapshot, so
+		// startup performs that reconciliation before the first harness launch.
+		acp.RegisterArtifactHandlers()
+		if err := acp.ReconcileLocalArtifacts(context.Background(), agentDir); err != nil {
+			fmt.Fprintln(os.Stderr, "acp artifact reconciliation:", err)
+		}
+	}
 	// Load the saved /login connection (or environment override) and synchronize
 	// preferences before PiG loads configuration, and install remote credential
 	// discovery. Inference stays local; OAuth refresh belongs to the broker.
@@ -86,6 +112,11 @@ func main() {
 	var syncedDocuments <-chan struct{}
 	var syncConflicts <-chan any
 	if brokerStartupNeeded(args) {
+		// The first broker snapshot is authoritative for accounts removed while
+		// this client was offline. Install file-only ACP artifact cleanup before
+		// it runs; no harness has launched yet, and Manager construction later
+		// upgrades the registration to retire live processes as well.
+		acp.RegisterArtifactHandlers()
 		// One buffered slot coalesces signals: the receiver re-reads every document
 		// from disk, so a second signal for the same files says nothing new, and a
 		// full slot must never stall the worker holding the profile lock.
@@ -98,7 +129,7 @@ func main() {
 			}
 		}()
 		var err error
-		finishSync, err = broker.Start(context.Background(), coding.DefaultAgentDir(), os.Stderr, func() {
+		finishSync, err = broker.Start(context.Background(), agentDir, os.Stderr, func() {
 			select {
 			case documents <- struct{}{}:
 			default:
@@ -124,6 +155,7 @@ func main() {
 		}
 		return
 	}
+	harnesses, beforeExit := newHarnesses(finishSync)
 	// PiG owns the terminal, signals, and delegated arguments. The inline
 	// extensions below are hidden program machinery, not user-managed resources.
 	cli.Main(args, &cli.MainOptions{
@@ -147,14 +179,34 @@ func main() {
 				Name: "goal", Factory: goalext.Extension, Hidden: true,
 			},
 			extension.NamedInlineExtension{
+				Name: "acp", Factory: harnesses.Extension, Hidden: true,
+			},
+			extension.NamedInlineExtension{
 				Name:    "agent-state",
 				Factory: agentstateext.Extension(agentstate.NewPublisher()),
 				Hidden:  true,
 			},
 		},
-		BeforeExit: finishSync,
+		BeforeExit:      beforeExit,
+		NativeProviders: harnesses.Providers,
+		UsageProviders:  harnesses.UsageProviders,
 		ProfileLogin: &cli.ProfileLoginOption{
 			ID: broker.LoginProviderID, Name: broker.LoginProviderName, Login: broker.Login,
 		},
 	})
+}
+
+// newHarnesses creates the ACP harness manager, whose processes live until the
+// program exits, and the exit hook that stops them before finishSync.
+func newHarnesses(finishSync func() error) (*acp.Manager, func() error) {
+	ctx, stop := context.WithCancel(context.Background())
+	harnesses := acp.NewManager(ctx, coding.DefaultAgentDir(), os.Getenv)
+	return harnesses, func() error {
+		stop()
+		err := harnesses.Close()
+		if finishSync != nil {
+			err = errors.Join(err, finishSync())
+		}
+		return err
+	}
 }

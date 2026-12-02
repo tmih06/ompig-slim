@@ -207,7 +207,10 @@ func GetModelMetricCells(model *ai.Model) ModelMetricCells {
 	// Upstream model browser behavior: an all-zero cost pair renders "free".
 	input := float64(model.Capabilities.InputCostPer1M)
 	output := float64(model.Capabilities.OutputCostPer1M)
-	if input == 0 && output == 0 {
+	// ompig-slim addition: an ACP harness bills its own account, so it has no per-token price.
+	if model.ProviderMeta.API == ai.APIACP {
+		cells.Cost = acpCostLabel
+	} else if input == 0 && output == 0 {
 		cells.Cost = "free"
 	} else {
 		cells.Cost = "$" + formatCostLeg(input) + "/" + formatCostLeg(output)
@@ -215,6 +218,13 @@ func GetModelMetricCells(model *ai.Model) ModelMetricCells {
 	cells.Efforts = formatEffortRange(GetSupportedEfforts(model))
 	return cells
 }
+
+// acpCostLabel and acpCostFact describe an ACP harness model's price: the
+// harness bills the account it is signed in with.
+const (
+	acpCostLabel = "plan"
+	acpCostFact  = "billed by the harness account"
+)
 
 // modelMetricColumnsWidth is the total width of the visible columns including their gaps.
 func modelMetricColumnsWidth(widths ModelMetricWidths) int {
@@ -400,7 +410,9 @@ func GetModelDetailFacts(model *ai.Model) ModelDetailFacts {
 	if model.Capabilities.MaxOutputTokens > 0 {
 		facts = append(facts, FormatTokenCount(float64(model.Capabilities.MaxOutputTokens))+" out")
 	}
-	if model.Capabilities.InputCostPer1M == 0 && model.Capabilities.OutputCostPer1M == 0 {
+	if model.ProviderMeta.API == ai.APIACP {
+		facts = append(facts, acpCostFact)
+	} else if model.Capabilities.InputCostPer1M == 0 && model.Capabilities.OutputCostPer1M == 0 {
 		facts = append(facts, "free")
 	} else {
 		// Cache legs are shown even at zero: a published 0 means cache tokens are free.

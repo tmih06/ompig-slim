@@ -239,6 +239,22 @@ func (r *ModelRegistry) AccountRouter() *ai.AccountRouter {
 			}
 			return provider.ModelCatalog.ModelAvailability(provider.BaseURL, credential, model.ModelID())
 		})
+		r.accountRouter.SetAccountUsability(func(model ai.AnyModel, credential *ai.Credential) error {
+			providerID := model.ProviderID()
+			if !ai.IsACPProvider(providerID) || credential == nil {
+				return nil
+			}
+			provider := r.GetProvider(providerID)
+			if provider == nil || provider.Auth.OAuth == nil || provider.Auth.OAuth.ToAuth == nil {
+				return nil
+			}
+			// ACP rows synchronize account metadata, not the machine-local harness
+			// profile the row points at. Validate before routing so a missing
+			// profile is skipped without emitting a shared auth block that would
+			// also suppress the machine holding it.
+			_, err := provider.Auth.OAuth.ToAuth(*credential)
+			return err
+		})
 	}
 	return r.accountRouter
 }

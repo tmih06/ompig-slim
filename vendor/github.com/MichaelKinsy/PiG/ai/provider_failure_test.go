@@ -3,6 +3,7 @@ package ai
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"testing"
@@ -100,5 +101,12 @@ func TestRetryLongQuotaWaitAndCancellation(t *testing.T) {
 	}, &RetryPolicy{Enabled: true, MaxRetries: 2, BaseDelayMs: 1}, RetryCallbacks{})
 	if err != nil || message.StopReason != StopReasonAborted || calls != 1 {
 		t.Fatalf("cancelled retry calls=%d message=%+v err=%v", calls, message, err)
+	}
+}
+
+func TestHarnessQuotaReachedClassifiesAsAccountQuota(t *testing.T) {
+	failure := ClassifyProviderFailure(errors.New("Antigravity stopped this turn because of an error. Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 14m59s."))
+	if failure.Kind != "quota" {
+		t.Fatalf("failure = %+v", failure)
 	}
 }
