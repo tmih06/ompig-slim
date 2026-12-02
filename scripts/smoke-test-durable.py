@@ -8,6 +8,7 @@ credentials, inference services, or Kubernetes cluster are required.
 import json
 import os
 from pathlib import Path
+import queue
 import signal
 import subprocess
 import sys
@@ -240,10 +241,194 @@ def compaction(binary):
         thread.join()
 
 
+def resident(binary):
+    """Run resident multi-turn mode, replay seqs, SIGKILL mid-turn, and resume cleanly."""
+    crash_reached = threading.Event()
+    crash_release = threading.Event()
+    calls_lock = threading.Lock()
+    calls = []
+    crash_armed = threading.Event()
+    crashed_once = threading.Event()
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            """Keep successful smoke output deterministic and free of HTTP logs."""
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            with calls_lock:
+                calls.append(body)
+                call_num = len(calls)
+            if crash_armed.is_set() and not crashed_once.is_set():
+                crashed_once.set()
+                crash_reached.set()
+                crash_release.wait(30)
+                return
+            answer(self, f"resident-reply-{call_num}")
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with tempfile.TemporaryDirectory(prefix="ompig-durable-resident-") as directory:
+            root = Path(directory)
+            profile, workspace, state = root / "profile", root / "repo", root / "state"
+            profile.mkdir()
+            workspace.mkdir()
+            (profile / "models.json").write_text(json.dumps({"providers": {"desk-fixture": {
+                "api": "openai-completions",
+                "baseUrl": f"http://127.0.0.1:{server.server_port}/v1",
+                "apiKey": "fixture-key",
+                "models": [{"id": "fixture", "name": "fixture", "contextWindow": 128000, "maxTokens": 1024}],
+            }}}))
+            env = {**os.environ, "PIG_HOME": str(root / "home"),
+                   "OMPIG_SLIM_CODING_AGENT_DIR": str(profile), "PI_OFFLINE": "1"}
+            for key in list(env):
+                if key.startswith("OMPIG_BROKER_"):
+                    del env[key]
+
+            events_file = state / "events.jsonl"
+            control_file = state / "control.jsonl"
+
+            def read_status():
+                res = subprocess.run([binary, "durable", "status", "--state", str(state)],
+                                     env=env, capture_output=True, text=True, timeout=15)
+                assert res.returncode == 0, res.stderr
+                return json.loads(res.stdout)
+
+            def append_control(payload):
+                with control_file.open("a", encoding="utf-8") as handle:
+                    handle.write(json.dumps(payload) + "\n")
+                    handle.flush()
+
+            def receipt_queue(proc):
+                lines = queue.Queue()
+
+                def pump():
+                    for line in proc.stdout:
+                        lines.put(line)
+                    lines.put("")
+
+                threading.Thread(target=pump, daemon=True).start()
+                return lines
+
+            def read_receipt_line(proc, lines):
+                try:
+                    line = lines.get(timeout=25)
+                except queue.Empty:
+                    raise AssertionError("worker emitted no receipt within 25s") from None
+                assert line, f"worker exited early: {proc.stderr.read()}"
+                return json.loads(line)
+
+            run_cmd = [
+                binary, "durable", "run", "--resident",
+                "--state", str(state), "--cwd", str(workspace),
+                "--model", "desk-fixture/fixture", "--request-id", "resident-smoke-1",
+                "--events-file", str(events_file),
+                "initial-context-BETA",
+            ]
+            with subprocess.Popen(run_cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as proc:
+                try:
+                    lines = receipt_queue(proc)
+                    r1 = read_receipt_line(proc, lines)
+                    assert r1["status"] == "done" and r1["turn"] == 1 and r1["waiting"] is True, r1
+                    assert r1["question"] == "" and r1["last_seq"] == 0 and r1["events_offset"] > 0, r1
+
+                    st = read_status()
+                    assert st["turn"] == 1 and st["waiting"] is True and st["question"] == "", st
+                    assert st["last_seq"] == 0 and st["events_offset"] > 0, st
+
+                    # Send 3 messages (turns 2-4), plus a duplicate seq=1 replay.
+                    prev_offset = st["events_offset"]
+                    append_control({"seq": 1, "id": "m1", "content": "follow-up-1"})
+                    r2 = read_receipt_line(proc, lines)
+                    assert r2["turn"] == 2 and r2["waiting"] is True and r2["last_seq"] == 1, r2
+
+                    # Duplicate seq=1 must be ignored; seq=2 becomes turn 3.
+                    append_control({"seq": 1, "id": "m1-dup", "content": "duplicate-1"})
+                    append_control({"seq": 2, "id": "m2", "text": "follow-up-2"})
+                    r3 = read_receipt_line(proc, lines)
+                    assert r3["turn"] == 3 and r3["waiting"] is True and r3["last_seq"] == 2, r3
+
+                    append_control({"seq": 3, "id": "m3", "content": "follow-up-3"})
+                    r4 = read_receipt_line(proc, lines)
+                    assert r4["turn"] == 4 and r4["waiting"] is True and r4["last_seq"] == 3, r4
+
+                    st4 = read_status()
+                    assert st4["turn"] == 4 and st4["waiting"] is True and st4["last_seq"] == 3, st4
+                    assert st4["events_offset"] > prev_offset, (st4["events_offset"], prev_offset)
+
+                    with calls_lock:
+                        assert len(calls) == 4, f"expected 4 calls (duplicate seq ran?): {len(calls)}"
+                        turn2_ctx = request_text(calls[1])
+                        assert "initial-context-BETA" in turn2_ctx and "resident-reply-1" in turn2_ctx, turn2_ctx
+
+                    # Arm crash on turn 5 (seq=4), then SIGKILL mid-turn.
+                    crash_armed.set()
+                    append_control({"seq": 4, "id": "m4", "content": "crash-mid-turn"})
+                    assert crash_reached.wait(20), "resident worker never reached turn 5 model call"
+                    proc.send_signal(signal.SIGKILL)
+                    proc.wait(timeout=10)
+                finally:
+                    crash_release.set()
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=10)
+
+            crashed = read_status()
+            assert crashed["waiting"] is False and crashed["turn"] == 5 and crashed["last_seq"] == 4, crashed
+
+            resume_cmd = [binary, "durable", "resume", "--resident", "--state", str(state)]
+            with subprocess.Popen(resume_cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as proc:
+                try:
+                    lines = receipt_queue(proc)
+                    r5 = read_receipt_line(proc, lines)
+                    assert r5["status"] == "done" and r5["turn"] == 5 and r5["waiting"] is True and r5["last_seq"] == 4, r5
+
+                    append_control({"seq": 5, "id": "m5", "content": "post-resume-turn"})
+                    r6 = read_receipt_line(proc, lines)
+                    assert r6["status"] == "done" and r6["turn"] == 6 and r6["waiting"] is True and r6["last_seq"] == 5, r6
+
+                    st6 = read_status()
+                    assert st6["turn"] == 6 and st6["waiting"] is True and st6["question"] == "", st6
+                    assert st6["last_seq"] == 5 and st6["events_offset"] > 0, st6
+
+                    # Clean SIGTERM while waiting exits 0.
+                    proc.send_signal(signal.SIGTERM)
+                    rc = proc.wait(timeout=10)
+                    assert rc == 0, f"expected clean exit on SIGTERM while waiting, got {rc}: {proc.stderr.read()}"
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=10)
+
+            with calls_lock:
+                # 4 turns before crash + 1 crashed turn5 + 1 recovered turn5 + 1 turn6 = 7 calls.
+                assert len(calls) == 7, f"expected 7 provider calls, got {len(calls)}"
+
+            # Verify events.jsonl has no duplicate event IDs across turns and SIGKILL resume.
+            seen_ids = set()
+            for raw_line in events_file.read_text(encoding="utf-8").splitlines():
+                if not raw_line.strip():
+                    continue
+                ev = json.loads(raw_line)
+                ev_id = ev.get("id")
+                assert ev_id and ev_id not in seen_ids, f"duplicate or missing event id: {ev}"
+                seen_ids.add(ev_id)
+            assert len(seen_ids) > 0, "no events written"
+            print("durable CLI: resident multi-turn, dedupe, SIGKILL resume and status passed")
+    finally:
+        crash_release.set()
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
 def run(binary):
     crash(binary)
     print("durable CLI: SIGKILL recovery, deduplication and status passed")
     compaction(binary)
+    resident(binary)
     version = subprocess.check_output([binary, "--version"], text=True, timeout=10).strip()
     assert version and version[0].isdigit(), version
 
