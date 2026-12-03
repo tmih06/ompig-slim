@@ -95,6 +95,10 @@ type WorkerEvent struct {
 	Input   map[string]any `json:"input,omitempty"`
 	Output  string         `json:"output,omitempty"`
 	Usage   *UsageReport   `json:"usage,omitempty"`
+	// RequestID is the submission's deduplication key on input events, so a
+	// reader can match the message to the inbox seq that carried it. It is
+	// empty on events PiG writes itself, such as a continuation.
+	RequestID string `json:"request_id,omitempty"`
 }
 
 // UsageReport is the provider usage attached to one durable worker receipt.
@@ -325,8 +329,10 @@ func executeWorkdesk(ctx context.Context, opts runOptions, job assignment, out i
 	if eventsPath == "" {
 		eventsPath = job.EventsFile
 	}
-	// The events are also how a resident worker knows a tool is running.
-	if eventsPath == "" && job.Resident {
+	// Every assignment keeps its transcript in the state directory unless the
+	// caller chose another file: a resident worker also reads tool state from
+	// it, and resume, status, and link all resolve the same default.
+	if eventsPath == "" {
 		eventsPath = filepath.Join(opts.statePath, defaultEventsFile)
 	}
 	var eventWriter *workerEventWriter
@@ -386,7 +392,7 @@ func runOneShot(
 		summary := summarizeSubmissions(records, job)
 		startControlWatcher(loopCtx, &wg, root, controlPath, job.RequestID, summary.admittedSeq, nil, nil)
 	}
-	submission, err := root.Submit(ctx, durable.SubmissionDraft{Type: durable.SubmissionTypeInput, Content: ai.UserText(job.Prompt), RequestId: &job.RequestID})
+	submission, err := root.Submit(ctx, durable.SubmissionDraft{Type: durable.SubmissionTypeInput, Content: ai.UserText(job.Prompt), RequestId: &job.RequestID, InputEntry: inputEntry(job.RequestID)})
 	if err != nil {
 		return err
 	}
@@ -627,6 +633,9 @@ func (w *workerEventWriter) writeEntries(entries []durable.EntryRecord) {
 		for messageIndex, message := range entry.Model {
 			for eventIndex, event := range workerEventsFromMessage(message) {
 				event.ID = fmt.Sprintf("%d:%d:%d", entry.Id, messageIndex, eventIndex)
+				if event.Type == "input" {
+					event.RequestID = inputRequestID(entry)
+				}
 				switch event.Type {
 				case eventToolCall:
 					w.running[event.CallID] = struct{}{}
@@ -679,8 +688,35 @@ func (w *workerEventWriter) Close() error {
 	return errors.Join(w.lastErr, w.file.Close())
 }
 
+// inputEntry places an admitted input as an application entry whose data
+// names the submission request ID, so the events file can attribute the
+// message to the inbox seq that carried it.
+func inputEntry(requestID string) *durable.InputEntry {
+	return &durable.InputEntry{
+		Kind: "ompig.input",
+		Data: map[string]any{"request_id": requestID},
+	}
+}
+
+// inputRequestID is the request ID an input entry carries, or "".
+func inputRequestID(entry durable.EntryRecord) string {
+	raw, err := json.Marshal(entry.Data)
+	if err != nil {
+		return ""
+	}
+	var data struct {
+		RequestID string `json:"request_id"`
+	}
+	if json.Unmarshal(raw, &data) != nil {
+		return ""
+	}
+	return data.RequestID
+}
+
 func workerEventsFromMessage(message ai.Message) []WorkerEvent {
 	switch value := message.(type) {
+	case ai.UserMessage:
+		return []WorkerEvent{{Type: "input", Content: userContentText(value.Content)}}
 	case ai.AssistantMessage:
 		events := make([]WorkerEvent, 0, len(value.Content))
 		for _, block := range value.Content {
@@ -705,6 +741,24 @@ func workerEventsFromMessage(message ai.Message) []WorkerEvent {
 		return []WorkerEvent{{Type: eventToolResult, CallID: value.ToolCallID, Tool: value.ToolName, Output: string(payload)}}
 	default:
 		return nil
+	}
+}
+
+// userContentText is the text a user message carries, for the events file.
+func userContentText(content ai.UserContent) string {
+	switch value := content.(type) {
+	case ai.UserText:
+		return string(value)
+	case ai.UserContentBlocks:
+		var text strings.Builder
+		for _, block := range value {
+			if t, ok := block.(ai.TextContent); ok {
+				text.WriteString(t.Text)
+			}
+		}
+		return text.String()
+	default:
+		return ""
 	}
 }
 

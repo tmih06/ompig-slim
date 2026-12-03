@@ -53,10 +53,14 @@ model retry policy and restart limit bound repeated crashes; a terminal
 `unanswered` result needs an operator/factory decision, not endless restarts.
 
 Commands write one JSON submission receipt to stdout per completed turn. The
-optional `--events-file` writes committed text, tool-call, and tool-result
-records as JSONL while the conversation advances, deduplicating existing event
-IDs when resumed; passing `--events-file` on `run` persists its absolute path in
-`job.json` so `status` and `resume` reuse it automatically. The optional
+optional `--events-file` writes committed input, text, tool-call, and
+tool-result records as JSONL while the conversation advances, deduplicating
+existing event IDs when resumed; passing `--events-file` on `run` persists its
+absolute path in `job.json` so `status` and `resume` reuse it automatically.
+Without the flag every assignment writes `events.jsonl` in the state directory,
+so the file alone can rebuild the conversation: each admitted message lands as
+an `input` record whose `request_id` is the submission's deduplication key
+(`<request-id>`, `<request-id>/<seq>`, or `<request-id>/offset-<n>`). The optional
 `--control-file` reads JSONL objects such as
 `{"seq":1,"id":"msg-1","content":"Please also inspect the failing test"}` (or
 `{"text":"..."}`) and admits them as follow-up Durable inputs with busy steering
@@ -85,8 +89,7 @@ answer. `resume --resident` is refused for a workdesk created without
   on the next poll. A missing control file is not an error.
 - A line `{"stop":true}` ends a resident worker once no tool call is running;
   later lines are not admitted. It stays in the control file, so resuming a
-  stopped worker stops it again: delete that line first to carry on. A resident
-  worker without `--events-file` writes `events.jsonl` in the state directory.
+  stopped worker stops it again: delete that line first to carry on.
 - Control messages are submitted with `WhenBusySteer`: while a turn is active,
   they steer that turn through PiG Durable's inbox; while the worker is waiting
   between turns, they start the next turn in the same conversation.
@@ -138,7 +141,8 @@ over one outbound HTTP long poll, so the controller never has to enter the
 worker's machine. Its only network peer is `--url`; it loads no profile and no
 credentials, honors `HTTPS_PROXY`, and follows no redirect. `--events-file` and
 `--control-file` default to `events.jsonl` and `control.jsonl` in the state
-directory.
+directory; without the flag the link resolves the events file the way `run`,
+`resume`, and `status` do, through the path `job.json` recorded.
 
 Each request is a `POST` with `Authorization: Bearer <token file contents>`:
 

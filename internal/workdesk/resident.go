@@ -358,10 +358,11 @@ func (w *controlWatcher) admit(ctx context.Context, msg controlMessage) (bool, e
 		requestID = w.baseRequestID + "/offset-" + strconv.FormatInt(msg.offset, 10)
 	}
 	draft := durable.SubmissionDraft{
-		Type:      durable.SubmissionTypeInput,
-		Content:   ai.UserText(msg.Content),
-		RequestId: &requestID,
-		WhenBusy:  durable.WhenBusySteer,
+		Type:       durable.SubmissionTypeInput,
+		Content:    ai.UserText(msg.Content),
+		RequestId:  &requestID,
+		WhenBusy:   durable.WhenBusySteer,
+		InputEntry: inputEntry(requestID),
 	}
 	if _, err := w.conversation.Submit(ctx, draft); err != nil {
 		return false, fmt.Errorf("submit control message %s: %w", requestID, err)
@@ -509,9 +510,10 @@ func (r residentRunner) start(
 	if !summary.hasInitial {
 		reqID := r.job.RequestID
 		if _, err := r.root.Submit(ctx, durable.SubmissionDraft{
-			Type:      durable.SubmissionTypeInput,
-			Content:   ai.UserText(r.job.Prompt),
-			RequestId: &reqID,
+			Type:       durable.SubmissionTypeInput,
+			Content:    ai.UserText(r.job.Prompt),
+			RequestId:  &reqID,
+			InputEntry: inputEntry(reqID),
 		}); err != nil {
 			return phaseStopping, 0, err
 		}

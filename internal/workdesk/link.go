@@ -57,8 +57,8 @@ type linkResponse struct {
 }
 
 type linker struct {
-	statePath, eventsPath, controlPath string
-	url, tokenPath                     string
+	statePath, eventsFlag, eventsPath, controlPath string
+	url, tokenPath                                 string
 
 	client                 *http.Client
 	diagnostics            io.Writer
@@ -70,20 +70,17 @@ type linker struct {
 	sent        []byte // the status it last acknowledged
 	status      map[string]any
 	seen        string // the state files when status was read
+	jobStamp    string // job.json's stamp when eventsPath was resolved
 	lastFailure string
 }
 
 func newLinker(opts runOptions, diagnostics io.Writer) *linker {
-	events := opts.eventsPath
-	if events == "" {
-		events = filepath.Join(opts.statePath, defaultEventsFile)
-	}
 	control := opts.controlPath
 	if control == "" {
 		control = filepath.Join(opts.statePath, defaultControlFile)
 	}
-	return &linker{
-		statePath: opts.statePath, eventsPath: events, controlPath: control,
+	l := &linker{
+		statePath: opts.statePath, eventsFlag: opts.eventsPath, controlPath: control,
 		url: opts.linkURL, tokenPath: opts.tokenPath,
 		// The URL is the link's only peer, so a redirect is not followed.
 		client: &http.Client{
@@ -95,6 +92,38 @@ func newLinker(opts runOptions, diagnostics io.Writer) *linker {
 		look:        linkLookPeriod,
 		backoffMin:  linkBackoffMin,
 		backoffMax:  linkBackoffMax,
+	}
+	l.resolveEvents()
+	return l
+}
+
+// resolveEvents picks the events file the way run, resume, and status do: the
+// --events-file flag, else the path run recorded in job.json, else the state
+// directory's default. It reruns when job.json changes, so a link started
+// before the assignment landed still finds the file.
+func (l *linker) resolveEvents() {
+	if l.eventsFlag != "" {
+		l.eventsPath = l.eventsFlag
+		return
+	}
+	info, err := os.Stat(filepath.Join(l.statePath, "job.json"))
+	stamp := ""
+	if err == nil {
+		stamp = fmt.Sprintf("%d:%d", info.Size(), info.ModTime().UnixNano())
+	}
+	if l.eventsPath != "" && stamp == l.jobStamp {
+		return
+	}
+	l.jobStamp = stamp
+	path := filepath.Join(l.statePath, defaultEventsFile)
+	if job, err := loadAssignment(l.statePath); err == nil && job.EventsFile != "" {
+		path = job.EventsFile
+	}
+	if path != l.eventsPath {
+		// Offsets belong to one file; a different file restarts them, and the
+		// controller deduplicates the resend by offset.
+		l.eventsPath = path
+		l.acked = 0
 	}
 }
 
@@ -217,6 +246,7 @@ func (l *linker) changed(ctx context.Context, status []byte) bool {
 // signature changes when the worker may have news. Reading the status opens the
 // database, which touches the WAL, so the WAL counts by its size alone.
 func (l *linker) signature() string {
+	l.resolveEvents()
 	var signature strings.Builder
 	for _, path := range []string{
 		l.eventsPath,
