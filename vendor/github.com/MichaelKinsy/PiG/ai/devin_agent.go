@@ -653,6 +653,7 @@ type devinTurnState struct {
 	activeToolID  string
 	latestStop    int
 	usage         Usage
+	thinking      devinThinking
 }
 
 // consumeFrames reads the Connect stream and drives builder events.
@@ -685,6 +686,10 @@ func (p *devinAgentProvider) consumeFrames(ctx context.Context, body io.ReadClos
 					}
 				} else if message := decodeDevinChatMessage(payload); message != nil {
 					state.applyMessage(message)
+					// After applying, so the transcript keeps what the model sent.
+					if err := state.thinking.stalled(); err != nil {
+						return err
+					}
 				}
 			}
 		}
@@ -709,7 +714,9 @@ func (s *devinTurnState) applyMessage(message *devinChatMessage) {
 		builder.partial.ResponseModel = message.actualModelUID
 	}
 	if message.deltaThinking != "" {
-		builder.thinkingDelta(message.deltaThinking, false)
+		if delta := s.thinking.accept(message.deltaThinking); delta != "" {
+			builder.thinkingDelta(delta, false)
+		}
 	}
 	if message.deltaSignature != "" {
 		builder.thinkingSignature(message.deltaSignature)

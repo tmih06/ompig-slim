@@ -66,3 +66,42 @@ its existing argument and result summary bounds.
 provider fixtures drive real Session tools, inspect the next provider request
 and saved session, recover through a fresh read, and check polling, expected
 nonmatches, and a red-test/fix cycle without deterministic-error steers.
+
+## Devin thinking loops
+
+The tool-call detectors above only see completed turns. They cannot see a model
+that loops inside one response's reasoning, which the Devin `swe-*` models can
+do until the output limit. The Devin transport handles that while the response
+streams. It is part of the vendored runtime, not of the `internal/loopguard`
+extension.
+
+The repetition comes from the model. Frames captured from `swe-2-flash-max`
+carried only new fragments: no cumulative snapshots and no resent text, even
+when most sentences of a 690,000-character response were repeats. Because it is
+real output, it is shown and saved as received, never filtered.
+
+When 128 KiB of reasoning arrives without one new sentence, the transport stops
+the response with a retryable error:
+
+```text
+Devin thinking loop: the last 128 KiB of reasoning added no new sentence; response stopped
+```
+
+The normal [retry settings](provider-recovery.md) then apply. The failed attempt
+stays in the saved session, with a `provider_failure` diagnostic whose code is
+`thinking_loop`, and is left out of the retried request. Token usage is not
+reported for a stopped response, because Devin sends it at the end.
+
+A line ends at a newline or after `.`, `!` or `?` and a space. Any line not seen
+earlier in the response restarts the 128 KiB count, so repetitive reasoning that
+still makes progress is left alone. In recorded benchmark runs, loops that ended
+by themselves went at most 87 KiB without a new line, while loops that never
+ended went over 400 KiB. A looping response is therefore still long before it
+stops.
+
+Separately, a thinking fragment that repeats all earlier reasoning and adds to
+it is treated as a cumulative snapshot, and only the addition is shown and
+saved. This matches how tool-call arguments are handled.
+
+`internal/devinstream` checks both behaviors through a real Session against a
+loopback provider. The vendored `ai` package tests cover fragment shapes.
