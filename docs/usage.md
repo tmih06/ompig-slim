@@ -56,7 +56,9 @@ Repeat `/login` for each account; list them with `ompig-slim auth accounts --pro
 switch with `ompig-slim auth use mistral '<account-key>'`. See [Mistral account identity](mistral-account-identity.md).
 
 Slash commands: `/login` `/model` `/settings` `/usage` `/goal` `/subagents` `/compact` `/tree` `/fork` `/resume`
-`/export` `/hotkeys` `/quit`. On interactive exit, `/quit` leaves the logo, session message and tool-call
+`/export` `/hotkeys` `/quit`. `/subagents on` enables child agents for the current project —
+see [subagents](subagents.md) for enabling them everywhere and the full settings reference.
+On interactive exit, `/quit` leaves the logo, session message and tool-call
 counts, token usage, and recorded cost in your terminal. Saved sessions include a resume command.
 Use `/goal <objective>` (or `/goal set <objective>`) to start working autonomously;
 `/goal pause`, `/goal resume`, `/goal complete`, and `/goal drop` control it. An active goal continues on
