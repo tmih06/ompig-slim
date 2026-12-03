@@ -74,6 +74,25 @@ def run(binary):
                     break
             raise AssertionError(f"missing {text!r}; exit={process.poll()}; tail={captured[-3000:]!r}")
 
+        def wait_captured(text):
+            """Wait until the accumulated output holds text, wherever it arrived.
+
+            wait_for only matches output read after its own call, and the TUI
+            may paint one screen across several PTY writes. Content of the same
+            frame can therefore precede or follow the bytes wait_for matched on,
+            so neither a fresh wait_for nor a point-in-time membership test can
+            observe it reliably; the monotonic capture can.
+            """
+            deadline = time.monotonic() + 20
+            while text not in captured and time.monotonic() < deadline:
+                if select.select([master], [], [], 0.05)[0]:
+                    try:
+                        captured.extend(os.read(master, 262144))
+                    except OSError:
+                        break
+            if text not in captured:
+                raise AssertionError(f"missing {text!r}; exit={process.poll()}; tail={captured[-3000:]!r}")
+
         def accounts():
             """Read the observable durable enabled identities after an interaction."""
             with sqlite3.connect(database) as db:
@@ -119,7 +138,9 @@ def run(binary):
             wait_for(b"Select provider to logout:")
             os.write(master, b"Codex JSON\r")
             wait_for(b"Select account to log out of")
-            assert b"correct@example.invalid" in captured, "Codex picker ignored the access-token email"
+            # Rows of the picker frame can land in the same PTY read as its
+            # title or in a later one; wait against everything captured so far.
+            wait_captured(b"correct@example.invalid")
             assert b"stale@example.invalid" not in captured, "Codex picker displayed stale imported email"
             assert b"fixture-secret" not in captured, "picker leaked an API key"
             assert f"e30.{payload}.fixture".encode() not in captured, "picker leaked an access token"

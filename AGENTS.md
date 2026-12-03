@@ -314,6 +314,18 @@ with errors". If a rule can't be made specific enough to check, don't add it.
   **Enforced by**: `scripts/smoke-test-interrupt-keys.py` `wait_exiting`;
   manual for other PTY smoke scripts.
 
+- **Rule**: When a PTY smoke test needs frame content beyond the marker its
+  read loop matched, wait for that content itself — against the monotonic
+  accumulated capture when it can arrive in the same read as the marker —
+  instead of asserting membership at one point in time.
+  **Why**: the TUI can paint one picker frame across several PTY writes, so
+  the macOS logout smoke run matched the picker title before the account rows
+  were read and the immediate `in captured` email assertion flaked (CI run
+  47093837702); conversely a fresh read-loop wait for the rows deadlocks when
+  they already arrived in the title's read.
+  **Enforced by**: `scripts/smoke-test-logout.py` `wait_captured`; manual for
+  other PTY smoke scripts.
+
 Maintenance: when a learned rule becomes mechanically enforced, update its
 "Enforced by". Prune rules that no longer apply. Keep this file scannable — if
 it grows past ~200 lines, move detail to `docs/rules/` and link it.
