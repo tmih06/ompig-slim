@@ -598,6 +598,9 @@ func (provider *requestOptionsProvider) SimpleStreamOptions(model *ai.Model, tra
 		return options
 	}
 	ai.ApplyOmittedReasoning(model, &options)
+	if model.ProviderMeta.ProviderID == "mistral" && model.ProviderMeta.API == ai.APIOpenAICompletions && options.MaxTokens == 0 {
+		return options
+	}
 	options.MaxTokens = ai.ClampMaxTokensToContext(model, transcript, cmp.Or(options.MaxTokens, model.Capabilities.MaxOutputTokens))
 	return options
 }

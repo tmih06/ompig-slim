@@ -101,6 +101,7 @@ var builtinStreamWrappers = map[string]func(*ProviderStreams) *ProviderStreams{
 	// providers/cloudflare-workers-ai.ts:20 and cloudflare-ai-gateway.ts:22-24 wrap their API streams with cloudflareStreams.
 	"cloudflare-workers-ai": CloudflareStreams,
 	"cloudflare-ai-gateway": CloudflareStreams,
+	mistralProviderID:       withMistralVibeCompatibility,
 }
 
 func withBuiltinStreamWrapper(id string, streams *ProviderStreams) *ProviderStreams {

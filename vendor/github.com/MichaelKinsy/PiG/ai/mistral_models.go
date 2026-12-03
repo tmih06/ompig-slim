@@ -180,6 +180,7 @@ func fetchMistralModelRoster(ctx context.Context, baseURL string, credential *Cr
 	}
 	request.Header.Set("Accept", "application/json")
 	request.Header.Set("Authorization", "Bearer "+token)
+	request.Header.Set("User-Agent", mistralVibeUserAgent)
 	client := &http.Client{
 		Timeout: mistralModelsRequestTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -300,6 +301,10 @@ func mistralTransportTemplate() (*ModelCompat, *ModelInputLimits) {
 			}
 		}
 	}
+	if compat != nil {
+		compat.SupportsUsageInStreaming = new(false)
+		compat.SupportsLongCacheRetention = new(false)
+	}
 	return compat, visionLimits
 }
 
@@ -317,6 +322,32 @@ func mistralRelatedBundledModel(entry mistralCatalogEntry, isFree bool) (*Model,
 				if candidate, ok := LookupOMPChatModel(mistralProviderID, baseID); ok {
 					return candidate.ToModel(), false
 				}
+			}
+		}
+	}
+	return nil, false
+}
+
+func mistralRelatedBuiltinThinking(entry mistralCatalogEntry, isFree bool) (ThinkingLevelMap, bool) {
+	candidates := make([]string, 0, len(entry.Aliases)+3)
+	candidates = append(candidates, entry.ID)
+	for _, alias := range entry.Aliases {
+		if trimmed := strings.TrimSpace(alias); trimmed != "" {
+			candidates = append(candidates, trimmed)
+		}
+	}
+	if isFree {
+		lower := strings.ToLower(entry.ID)
+		for _, suffix := range []string{"-vibe-free", "-free"} {
+			if strings.HasSuffix(lower, suffix) {
+				candidates = append(candidates, entry.ID[:len(entry.ID)-len(suffix)])
+			}
+		}
+	}
+	for _, id := range candidates {
+		if generated, ok := scanModelExact(GeneratedModels, mistralProviderID+"/"+id); ok {
+			if builtin := generated.ToModel(); builtin != nil && len(builtin.ThinkingLevelMap) > 0 {
+				return cloneThinkingLevelMap(builtin.ThinkingLevelMap), builtin.ProviderMeta.Reasoning
 			}
 		}
 	}
@@ -382,6 +413,10 @@ func mistralModelFromCatalogEntry(apiBase string, entry mistralCatalogEntry, tra
 	if model.ProviderMeta.Compat == nil && transportCompat != nil {
 		model.ProviderMeta.Compat = cloneCompat(transportCompat)
 	}
+	if model.ProviderMeta.Compat != nil {
+		model.ProviderMeta.Compat.SupportsUsageInStreaming = new(false)
+		model.ProviderMeta.Compat.SupportsLongCacheRetention = new(false)
+	}
 	model.Capabilities.SupportsToolUse = true
 	model.Capabilities.SupportsImages = entry.Capabilities.Vision
 	model.Input = []string{ModelInputText}
@@ -404,6 +439,10 @@ func mistralModelFromCatalogEntry(apiBase string, entry mistralCatalogEntry, tra
 	}
 	if entry.Parameters.Reasoning != nil {
 		model.ThinkingLevelMap, model.ProviderMeta.Reasoning = mistralThinkingLevelMap(*entry.Parameters.Reasoning)
+		model.Capabilities.MaxThinking = thinkingMaxLevel(model.ProviderMeta.Reasoning, model.ThinkingLevelMap)
+	} else if levels, reasoning := mistralRelatedBuiltinThinking(entry, isFree); levels != nil {
+		model.ThinkingLevelMap = levels
+		model.ProviderMeta.Reasoning = reasoning
 		model.Capabilities.MaxThinking = thinkingMaxLevel(model.ProviderMeta.Reasoning, model.ThinkingLevelMap)
 	}
 	if isFree {
