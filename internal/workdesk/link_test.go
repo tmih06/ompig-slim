@@ -348,3 +348,81 @@ func TestStopWaitsForTheRunningTool(t *testing.T) {
 		t.Error("did not stop once the tool finished")
 	}
 }
+
+func TestLinkRetriesEveryAnswerButARefusalAndFollowsNoRedirect(t *testing.T) {
+	followed := false
+	for name, reply := range map[string]http.HandlerFunc{
+		"redirect": func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/elsewhere" {
+				followed = true
+			}
+			http.Redirect(w, r, "/elsewhere", http.StatusTemporaryRedirect)
+		},
+		"forbidden": func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) },
+		"malformed": func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "not json") },
+		"oversized": func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, `{"messages":[{"seq":1,"text":"`+strings.Repeat("x", linkMaxReply)+`"}]}`)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(reply)
+			defer server.Close()
+			_, err := testLinker(t, t.TempDir(), server.URL).post(t.Context(), linkRequest{})
+			if err == nil || errors.Is(err, errLinkRefused) {
+				t.Errorf("post = %v, want an error the link retries", err)
+			}
+		})
+	}
+	if followed {
+		t.Error("the link followed a redirect")
+	}
+}
+
+func TestLinkBatchesStayWithinTheControllersLimits(t *testing.T) {
+	line := func(size int) string {
+		return `{"type":"text","content":"` + strings.Repeat("x", size) + `"}` + "\n"
+	}
+	for name, test := range map[string]struct {
+		events string
+		want   int
+	}{
+		"by count": {strings.Repeat(line(1), linkMaxEvents+1), linkMaxEvents},
+		// Each line is under linkMaxEvent, so it goes whole.
+		"by bytes": {strings.Repeat(line(linkMaxEvent-100), 4), 3},
+		"no junk":  {"not json\n" + line(1), 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			state := t.TempDir()
+			writeFile(t, filepath.Join(state, defaultEventsFile), test.events)
+			events, err := testLinker(t, state, "http://unused").readEvents()
+			if err != nil {
+				t.Fatal(err)
+			}
+			size := 0
+			for _, event := range events {
+				size += len(event)
+			}
+			if len(events) != test.want {
+				t.Errorf("%d events, want %d", len(events), test.want)
+			}
+			if len(events) > linkMaxEvents || size > linkMaxBytes {
+				t.Errorf("a batch of %d events and %d bytes", len(events), size)
+			}
+		})
+	}
+}
+
+func TestLinkCutsAHugeEventShort(t *testing.T) {
+	huge := strings.Repeat("x", linkMaxEvent)
+	raw, ok := encodeLinkEvent([]byte(`{"id":"1","input":{"a":"b"},"content":"`+huge+`","output":"`+huge+`"}`), 7)
+	if !ok || len(raw) > 3*linkMaxText {
+		t.Fatalf("encoded %v, %d bytes", ok, len(raw))
+	}
+	var event map[string]any
+	if err := json.Unmarshal(raw, &event); err != nil {
+		t.Fatal(err)
+	}
+	if _, kept := event["input"]; kept || event["id"] != "1" || event["offset"] != float64(7) {
+		t.Errorf("event = id %v, offset %v, input kept %v", event["id"], event["offset"], kept)
+	}
+}

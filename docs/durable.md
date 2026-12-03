@@ -82,7 +82,8 @@ answer. `resume --resident` is refused for a workdesk created without
   on the next poll. A missing control file is not an error.
 - A line `{"stop":true}` ends a resident worker once no tool call is running;
   later lines are not admitted. It stays in the control file, so resuming a
-  stopped worker stops it again.
+  stopped worker stops it again: delete that line first to carry on. A resident
+  worker without `--events-file` writes `events.jsonl` in the state directory.
 - Control messages are submitted with `WhenBusySteer`: while a turn is active,
   they steer that turn through PiG Durable's inbox; while the worker is waiting
   between turns, they start the next turn in the same conversation.
@@ -159,7 +160,8 @@ Each request is a `POST` with `Authorization: Bearer <token file contents>`:
 - `"stop": true` appends `{"stop":true}` to the control file. A resident worker
   reads it, lets the running tool call finish, and exits with status 0; the turn
   stays recoverable in SQLite. The link waits for the worker to release the
-  workdesk, uploads the rest, and exits.
+  workdesk, uploads the rest, and exits. A controller repeats `stop` in every
+  answer until then, since the link may abandon an answer or fail to write it.
 - On `SIGINT` or `SIGTERM` the link uploads what is left, for at most 3 s.
 
 ## Recovery contract

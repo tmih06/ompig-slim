@@ -591,3 +591,51 @@ func TestResumeRejectsResidentForOneShotAssignment(t *testing.T) {
 		t.Fatalf("resume --resident error = %v", err)
 	}
 }
+
+func TestResidentStopFinishesTheToolWithoutAnEventsFile(t *testing.T) {
+	var calls atomic.Int32
+	state, cwd := fixture(t, func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) > 1 {
+			answer(w, "done")
+			return
+		}
+		toolCall(w, "bash", map[string]any{"command": "touch started; sleep 1; touch finished"})
+	})
+	done := make(chan error, 1)
+	go func() {
+		done <- workdesk.Run(t.Context(), []string{
+			"run", "--resident",
+			"--state", state, "--cwd", cwd,
+			"--model", "desk-fixture/fixture",
+			"--request-id", "res-stop",
+			"run the slow tool",
+		}, io.Discard)
+	}()
+
+	started := time.NewTicker(10 * time.Millisecond)
+	defer started.Stop()
+	deadline := time.NewTimer(15 * time.Second)
+	defer deadline.Stop()
+	for waiting := true; waiting; {
+		select {
+		case <-started.C:
+			_, err := os.Stat(filepath.Join(cwd, "started"))
+			waiting = err != nil
+		case <-deadline.C:
+			t.Fatal("the tool never started")
+		}
+	}
+	appendControlLine(t, filepath.Join(state, "control.jsonl"), map[string]any{"stop": true})
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("stop: %v", err)
+		}
+	case <-deadline.C:
+		t.Fatal("the worker did not stop")
+	}
+	if _, err := os.Stat(filepath.Join(cwd, "finished")); err != nil {
+		t.Errorf("stop cut the running tool off: %v", err)
+	}
+}

@@ -315,8 +315,12 @@ func executeWorkdesk(ctx context.Context, opts runOptions, job assignment, out i
 		return err
 	}
 	eventsPath := opts.eventsPath
-	if eventsPath == "" && job.EventsFile != "" {
+	if eventsPath == "" {
 		eventsPath = job.EventsFile
+	}
+	// The events are also how a resident worker knows a tool is running.
+	if eventsPath == "" && job.Resident {
+		eventsPath = filepath.Join(opts.statePath, defaultEventsFile)
 	}
 	var eventWriter *workerEventWriter
 	if eventsPath != "" {
