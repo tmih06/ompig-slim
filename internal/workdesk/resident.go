@@ -400,8 +400,11 @@ func buildTurnResult(
 	eventsPath string,
 	job assignment,
 ) (Result, error) {
-	// The receipt's events_offset covers the turn it reports.
-	eventWriter.sync(ctx)
+	// The receipt's events_offset covers the turn it reports, so a turn the
+	// file does not hold yet gets no receipt; a resume writes it and reports it.
+	if err := eventWriter.sync(ctx); err != nil {
+		return Result{}, err
+	}
 	offset := eventsFileOffset(statePath, eventsPath, job)
 	result, err := receiptFromSummary(ctx, storage, summary, job, offset)
 	if err != nil {

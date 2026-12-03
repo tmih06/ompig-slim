@@ -342,7 +342,9 @@ func executeWorkdesk(ctx context.Context, opts runOptions, job assignment, out i
 	}
 	defer func() { runErr = errors.Join(runErr, eventWriter.Close(cleanupCtx)) }()
 	// A crash may have left entries committed but not yet written.
-	eventWriter.sync(ctx)
+	if err = eventWriter.sync(ctx); err != nil {
+		return err
+	}
 	observation, err := h.ObserveConversation(ctx, root.Id(), eventWriter, nil)
 	if err != nil {
 		return err
@@ -401,7 +403,10 @@ func runOneShot(
 	if err = root.WaitForIdle(ctx); err != nil {
 		return err
 	}
-	eventWriter.sync(ctx)
+	// As in a resident turn: no receipt before the file holds the turn.
+	if err = eventWriter.sync(ctx); err != nil {
+		return err
+	}
 	records, err := scanAllSubmissions(ctx, storage)
 	if err != nil {
 		return err
@@ -573,12 +578,25 @@ func status(ctx context.Context, state, eventsPath string, job assignment) (resu
 	return receiptFromSummary(ctx, storage, summary, job, offset)
 }
 
+// eventFile is the events file as its writer uses it, open for appending.
+type eventFile interface {
+	io.WriteCloser
+	Sync() error
+}
+
 // workerEventWriter appends the root conversation's committed entries to the
 // events file. It reads them from storage, not from the view's window, so a
 // resume or a slow observer never skips one.
 type workerEventWriter struct {
-	mu           sync.Mutex
-	file         *os.File
+	mu   sync.Mutex
+	path string
+	file eventFile
+	// size is the bytes of whole events in the file.
+	size     int64
+	unsynced bool
+	// broken holds why a partial event could not be removed; appending after it
+	// would corrupt the next one, so nothing more is written.
+	broken       error
 	storage      durable.Storage
 	conversation durable.ConversationId
 	// next is the oldest entry that may still have events to write.
@@ -616,7 +634,9 @@ func newWorkerEventWriter(path string, storage durable.Storage, conversation dur
 		return nil, errors.Join(err, file.Close())
 	}
 	return &workerEventWriter{
+		path:         path,
 		file:         file,
+		size:         whole,
 		storage:      storage,
 		conversation: conversation,
 		seenEvents:   seenEvents,
@@ -628,52 +648,61 @@ func (w *workerEventWriter) Advance(ctx context.Context, call durable.WatchCall[
 	if call.Kind != durable.WatchCallValue {
 		return
 	}
-	w.sync(ctx)
+	// Nobody waits on a notification: the next sync retries, and Close reports.
+	if err := w.sync(ctx); err != nil && ctx.Err() == nil {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		w.lastErr = errors.Join(w.lastErr, err)
+	}
 }
 
-// sync appends every committed entry the file does not have yet, oldest first.
-// A failure leaves next in place, so the following sync retries.
-func (w *workerEventWriter) sync(ctx context.Context) {
+// sync appends every committed entry the file does not have yet, oldest first,
+// and flushes them. A failure leaves the file ending at a whole event and next
+// in place, so the following sync retries.
+func (w *workerEventWriter) sync(ctx context.Context) (err error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.broken != nil {
+		return w.broken
+	}
+	defer func() { err = errors.Join(err, w.flush()) }()
 	ascending := durable.ScanAscending
 	query := durable.EntryQuery{ConversationId: w.conversation, Order: &ascending}
 	if from := w.next; from > 0 {
 		query.MinEntryId = &from
 	}
-	wrote := false
-	defer func() {
-		if wrote {
-			w.lastErr = errors.Join(w.lastErr, w.file.Sync())
-		}
-	}()
 	var cursor durable.Cursor
 	for {
 		page, err := w.storage.ScanEntries(ctx, query, eventScanPageSize, cursor)
 		if err != nil {
-			if ctx.Err() == nil {
-				w.lastErr = errors.Join(w.lastErr, fmt.Errorf("read entries for the events file: %w", err))
-			}
-			return
+			return fmt.Errorf("read entries for the events file: %w", err)
 		}
 		for _, entry := range page.Items {
-			appended, err := w.appendEntry(entry)
-			wrote = wrote || appended
-			if err != nil {
-				w.lastErr = errors.Join(w.lastErr, err)
-				return
+			if err := w.appendEntry(entry); err != nil {
+				return err
 			}
 			w.next = entry.Id + 1
 		}
 		if page.Next == nil {
-			return
+			return nil
 		}
 		cursor = *page.Next
 	}
 }
 
+func (w *workerEventWriter) flush() error {
+	if !w.unsynced {
+		return nil
+	}
+	if err := w.file.Sync(); err != nil {
+		return fmt.Errorf("sync the events file: %w", err)
+	}
+	w.unsynced = false
+	return nil
+}
+
 // appendEntry writes the events of one entry that the file does not have.
-func (w *workerEventWriter) appendEntry(entry durable.EntryRecord) (wrote bool, err error) {
+func (w *workerEventWriter) appendEntry(entry durable.EntryRecord) error {
 	for _, event := range workerEventsFromEntry(entry) {
 		switch event.Type {
 		case eventToolCall:
@@ -686,15 +715,26 @@ func (w *workerEventWriter) appendEntry(entry durable.EntryRecord) (wrote bool, 
 		}
 		raw, err := json.Marshal(event)
 		if err != nil {
-			return wrote, fmt.Errorf("encode event %s: %w", event.ID, err)
+			return fmt.Errorf("encode event %s: %w", event.ID, err)
 		}
-		if _, err := w.file.Write(append(raw, '\n')); err != nil {
-			return wrote, fmt.Errorf("write event %s: %w", event.ID, err)
+		raw = append(raw, '\n')
+		if _, err := w.file.Write(raw); err != nil {
+			return errors.Join(fmt.Errorf("write event %s: %w", event.ID, err), w.dropPartial())
 		}
+		w.size += int64(len(raw))
+		w.unsynced = true
 		w.seenEvents[event.ID] = struct{}{}
-		wrote = true
 	}
-	return wrote, nil
+	return nil
+}
+
+// dropPartial cuts what a failed write left behind. It truncates by path:
+// Windows refuses to truncate through a handle open for appending.
+func (w *workerEventWriter) dropPartial() error {
+	if err := os.Truncate(w.path, w.size); err != nil {
+		w.broken = fmt.Errorf("drop the partial event: %w", err)
+	}
+	return w.broken
 }
 
 func (w *workerEventWriter) toolRunning() bool {
@@ -707,10 +747,10 @@ func (w *workerEventWriter) End(durable.WatchEnd) {}
 
 // Close writes what is committed and not yet in the file, then closes it.
 func (w *workerEventWriter) Close(ctx context.Context) error {
-	w.sync(ctx)
+	err := w.sync(ctx)
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return errors.Join(w.lastErr, w.file.Close())
+	return errors.Join(w.lastErr, err, w.file.Close())
 }
 
 // inputEntry places an admitted input as an application entry whose data

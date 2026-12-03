@@ -160,6 +160,7 @@ func (l *linker) exchange(ctx context.Context) (stop bool, err error) {
 	// Each request rereads, so a change no file shows waits one hold at most.
 	l.seen = ""
 	l.refresh(ctx)
+	source := l.eventsPath
 	events, err := l.readEvents()
 	if err != nil {
 		return false, err
@@ -191,6 +192,11 @@ func (l *linker) exchange(ctx context.Context) (stop bool, err error) {
 				return false, got.err
 			}
 			l.sent = status
+			// The offset counts bytes of the file this request read. A look
+			// during the request may have switched to another.
+			if l.eventsPath != source {
+				got.response.AckedOffset = 0
+			}
 			return got.response.Stop, l.apply(got.response)
 		case <-ticker.C:
 			if len(events) == 0 && l.changed(ctx, status) {

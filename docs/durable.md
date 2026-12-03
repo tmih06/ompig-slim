@@ -110,6 +110,9 @@ answer. `resume --resident` is refused for a workdesk created without
   and returns to the waiting state. `SIGINT`/`SIGTERM` while waiting exits with
   status `0`; cancellation mid-turn leaves the unsettled work recoverable in
   SQLite for `durable resume --resident`.
+- A receipt is printed only once the events file holds its turn and is flushed.
+  If that fails, the host prints no receipt and exits with the error; a partial
+  line is cut, and a resume writes what is missing and reports the turn.
 
 ```json
 {"request_id":"ticket-123","status":"done","answer":"Implemented ...","turn":1,"waiting":true,"question":"","last_seq":0,"events_offset":512}

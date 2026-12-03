@@ -169,7 +169,7 @@ func TestKillMidTurnKeepsEveryEvent(t *testing.T) {
 		case strings.Contains(text, "steer the tool turn"):
 			answer(w, "steered")
 		case strings.Contains(text, "start the slow tool") && !strings.Contains(body, `"role":"tool"`):
-			toolCall(w, "bash", map[string]any{"command": "touch started && sleep 2"})
+			toolCall(w, "bash", map[string]any{"command": "touch started && sleep 2; echo done > finished"})
 		default:
 			answer(w, "ok")
 		}
@@ -217,6 +217,9 @@ func TestKillMidTurnKeepsEveryEvent(t *testing.T) {
 	if got := readBytes(t, path); got != kept {
 		t.Errorf("events file differs from the store:\n%s\nstore:\n%s", kept, got)
 	}
+	// The killed host's shell outlives it and holds cwd, which Windows cannot
+	// remove while it runs.
+	waitForFile(t, filepath.Join(cwd, "finished"))
 }
 
 func writeTorn(t *testing.T, path, partial string) {

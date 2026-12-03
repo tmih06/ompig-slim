@@ -335,6 +335,26 @@ with errors". If a rule can't be made specific enough to check, don't add it.
   `TestKillMidTurnKeepsEveryEvent`,
   `TestCompactionReportsNewestCommittedProgress`.
 
+- **Rule**: Cut an append-only record file back to its last whole line after a
+  failed write, and report no receipt until the file is written and flushed.
+  **Why**: a partial event would have been glued to its retry, and a turn
+  could be reported done with its reply missing from the file (nightshift#25,
+  PR #161 review).
+  **Enforced by**: `TestAFailedWriteLeavesNoTornEvent`,
+  `TestAFailedFlushIsRetried`, `TestNoReceiptUntilTheEventsFileHoldsTheTurn`.
+
+- **Rule**: Apply a held request's reply only to the state that request was
+  built from.
+  **Why**: the link could take one events file's acknowledged offset as
+  another's and skip events (PR #161 review).
+  **Enforced by**: `TestAnAnswerForAnotherEventsFileMovesNoOffset`.
+
+- **Rule**: In a test that kills a host while its tool runs, wait for the tool
+  to finish before the test returns.
+  **Why**: the orphaned shell held its temporary directory and Windows failed
+  the cleanup (PR #161 CI run 47187755675).
+  **Enforced by**: the Windows CI jobs.
+
 Maintenance: when a learned rule becomes mechanically enforced, update its
 "Enforced by". Prune rules that no longer apply. Keep this file scannable — if
 it grows past ~200 lines, move detail to `docs/rules/` and link it.
