@@ -16,6 +16,8 @@ ompig-slim durable run \
 
 ompig-slim durable resume --state /data/workdesk
 ompig-slim durable status --state /data/workdesk
+ompig-slim durable link --state /data/workdesk \
+  --url https://controller.example/v1/link/worker-1 --token-file /data/token
 ompig-slim durable run --state /data/workdesk --cwd /work/repo \
   --model provider/model --request-id ticket-123 --events-file /data/events.jsonl \
   'Implement the ticket'
@@ -78,6 +80,10 @@ answer. `resume --resident` is refused for a workdesk created without
 - A control file that cannot be read, or a message that cannot be submitted,
   produces a JSON diagnostic on stderr, once per distinct error, and is retried
   on the next poll. A missing control file is not an error.
+- A line `{"stop":true}` ends a resident worker once no tool call is running;
+  later lines are not admitted. It stays in the control file, so resuming a
+  stopped worker stops it again: delete that line first to carry on. A resident
+  worker without `--events-file` writes `events.jsonl` in the state directory.
 - Control messages are submitted with `WhenBusySteer`: while a turn is active,
   they steer that turn through PiG Durable's inbox; while the worker is waiting
   between turns, they start the next turn in the same conversation.
@@ -121,6 +127,42 @@ correct, tests passed, a PR exists, or review is approved.** The answer may repo
 a blocker. Verification and factory acceptance policy are caller-owned. This is
 not a ticket queue, GitHub workflow controller, approval service, or a daemon
 that restarts itself.
+
+## The link
+
+`durable link` runs beside a resident worker and connects it to a controller
+over one outbound HTTP long poll, so the controller never has to enter the
+worker's machine. Its only network peer is `--url`; it loads no profile and no
+credentials, honors `HTTPS_PROXY`, and follows no redirect. `--events-file` and
+`--control-file` default to `events.jsonl` and `control.jsonl` in the state
+directory.
+
+Each request is a `POST` with `Authorization: Bearer <token file contents>`:
+
+```json
+{"after": 2, "events": [{"offset": 512, "id": "3:0:0", "type": "text"}], "status": {}}
+{"ackedOffset": 512, "messages": [{"seq": 3, "id": "m-3", "text": "..."}], "stop": false}
+```
+
+- `after` is the highest inbox `seq` written to the control file. The answer
+  carries only higher ones, which the link appends and syncs before `after`
+  moves. A restarted link reads `after` back from the control file.
+- `events` are the next whole lines of the events file above `ackedOffset`, at
+  most 256 or 768 KiB. `offset` is where the line ends in the file. A line over
+  256 KiB is sent without `input` and with `content` and `output` cut short.
+- `status` is the `durable status` receipt without `events` and `usage`, plus
+  the clone's `branch` and `diffStat`.
+- The controller may hold a request that has nothing new. When the worker has
+  news meanwhile, the link abandons it and sends another. While idle it only
+  stats the events file and the workdesk twice a second.
+- A `401` ends the link with an error. Any other failure is retried after 1 s,
+  doubling up to 30 s.
+- `"stop": true` appends `{"stop":true}` to the control file. A resident worker
+  reads it, lets the running tool call finish, and exits with status 0; the turn
+  stays recoverable in SQLite. The link waits for the worker to release the
+  workdesk, uploads the rest, and exits. A controller repeats `stop` in every
+  answer until then, since the link may abandon an answer or fail to write it.
+- On `SIGINT` or `SIGTERM` the link uploads what is left, for at most 3 s.
 
 ## Recovery contract
 

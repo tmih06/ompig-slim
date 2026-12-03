@@ -212,6 +212,36 @@ type controlWatcher struct {
 	diagnostics   io.Writer
 	lastFailure   string
 	offset        int64
+	stopper       *residentStopper // nil outside resident mode
+	stopping      bool
+}
+
+var errStopRequested = errors.New("the controller asked the worker to stop")
+
+// residentStopper ends a resident worker on a stop line in the control file.
+// The tool call in progress finishes first, so it is not left half done.
+type residentStopper struct {
+	busy func() bool
+	stop func()
+}
+
+// residentExit is what a resident run reports. The cancellation a stop line
+// causes is success; any other failure is still a failure.
+func residentExit(stopCtx context.Context, err error) error {
+	cancelled := errors.Is(err, context.Canceled) || errors.Is(err, errStopRequested)
+	if cancelled && errors.Is(context.Cause(stopCtx), errStopRequested) {
+		return nil
+	}
+	return err
+}
+
+// finishStop stops once no tool is running. It reports whether a stop is
+// pending, after which no more messages are admitted.
+func (w *controlWatcher) finishStop() bool {
+	if w.stopping && !w.stopper.busy() {
+		w.stopper.stop()
+	}
+	return w.stopping
 }
 
 func startControlWatcher(
@@ -222,6 +252,7 @@ func startControlWatcher(
 	baseRequestID string,
 	admittedSeqs map[int64]struct{},
 	notify chan<- struct{},
+	stopper *residentStopper,
 ) {
 	seen := make(map[int64]struct{}, len(admittedSeqs))
 	for seq := range admittedSeqs {
@@ -234,6 +265,7 @@ func startControlWatcher(
 		admittedSeqs:  seen,
 		notify:        notify,
 		diagnostics:   os.Stderr,
+		stopper:       stopper,
 	}
 	wg.Add(1)
 	go func() {
@@ -259,6 +291,9 @@ func (w *controlWatcher) run(ctx context.Context) {
 // poll admits new control lines. A failure leaves the offset in place so the
 // next tick retries; stable request IDs make the replayed lines idempotent.
 func (w *controlWatcher) poll(ctx context.Context) {
+	if w.finishStop() {
+		return
+	}
 	messages, nextOffset, err := readNewControlMessages(w.path, w.offset)
 	if err != nil {
 		w.report(ctx, err)
@@ -268,6 +303,13 @@ func (w *controlWatcher) poll(ctx context.Context) {
 	for _, msg := range messages {
 		if ctx.Err() != nil {
 			return
+		}
+		if msg.Stop {
+			if w.stopper == nil {
+				continue
+			}
+			w.stopping = true
+			break
 		}
 		var admitted bool
 		if admitted, err = w.admit(ctx, msg); err != nil {
@@ -287,6 +329,7 @@ func (w *controlWatcher) poll(ctx context.Context) {
 		default:
 		}
 	}
+	w.finishStop()
 }
 
 // report writes one JSON diagnostic per distinct failure, not one per tick.
@@ -379,6 +422,7 @@ type residentRunner struct {
 	controlPath string
 	job         assignment
 	out         io.Writer
+	stopper     *residentStopper
 }
 
 func runResident(
@@ -392,6 +436,7 @@ func runResident(
 	controlPath string,
 	job assignment,
 	out io.Writer,
+	stopper *residentStopper,
 ) error {
 	loopCtx, cancelLoop := context.WithCancel(ctx)
 	var wg sync.WaitGroup
@@ -410,6 +455,7 @@ func runResident(
 		controlPath: controlPath,
 		job:         job,
 		out:         out,
+		stopper:     stopper,
 	}
 
 	notify := make(chan struct{}, 1)
@@ -477,7 +523,7 @@ func (r residentRunner) start(
 
 	if needsRun {
 		if r.controlPath != "" {
-			startControlWatcher(loopCtx, wg, r.root, r.controlPath, r.job.RequestID, summary.admittedSeq, notify)
+			startControlWatcher(loopCtx, wg, r.root, r.controlPath, r.job.RequestID, summary.admittedSeq, notify, r.stopper)
 		}
 		return phaseRunning, 0, nil
 	}
@@ -496,7 +542,7 @@ func (r residentRunner) start(
 		emittedID = summary.latest.Id
 	}
 	if r.controlPath != "" {
-		startControlWatcher(loopCtx, wg, r.root, r.controlPath, r.job.RequestID, summary.admittedSeq, notify)
+		startControlWatcher(loopCtx, wg, r.root, r.controlPath, r.job.RequestID, summary.admittedSeq, notify, r.stopper)
 	}
 	return phaseWaiting, emittedID, nil
 }
