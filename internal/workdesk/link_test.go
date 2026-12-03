@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -424,5 +425,27 @@ func TestLinkCutsAHugeEventShort(t *testing.T) {
 	}
 	if _, kept := event["input"]; kept || event["id"] != "1" || event["offset"] != float64(7) {
 		t.Errorf("event = id %v, offset %v, input kept %v", event["id"], event["offset"], kept)
+	}
+}
+
+func TestStopExitsCleanlyOnlyForItsOwnCancellation(t *testing.T) {
+	stopped, stop := context.WithCancelCause(t.Context())
+	stop(errStopRequested)
+	shutdown, cancel := context.WithCancelCause(t.Context())
+	cancel(nil)
+	lost := errors.New("write the receipt: broken pipe")
+	for name, test := range map[string]struct {
+		ctx       context.Context
+		err, want error
+	}{
+		"stop cancels the wait":  {stopped, fmt.Errorf("wait: %w", context.Canceled), nil},
+		"stop cancels the model": {stopped, fmt.Errorf("model: %w", errStopRequested), nil},
+		"stop between turns":     {stopped, nil, nil},
+		"a failure after a stop": {stopped, lost, lost},
+		"a cancel without stop":  {shutdown, context.Canceled, context.Canceled},
+	} {
+		if got := residentExit(test.ctx, test.err); !errors.Is(got, test.want) {
+			t.Errorf("%s: %v, want %v", name, got, test.want)
+		}
 	}
 }

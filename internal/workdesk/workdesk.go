@@ -348,11 +348,7 @@ func executeWorkdesk(ctx context.Context, opts runOptions, job assignment, out i
 			busy: func() bool { return eventWriter != nil && eventWriter.toolRunning() },
 			stop: func() { stop(errStopRequested) },
 		}
-		err = runResident(stopCtx, h, root, storage, eventWriter, opts.statePath, eventsPath, controlPath, job, out, stopper)
-		if errors.Is(context.Cause(stopCtx), errStopRequested) {
-			return nil
-		}
-		return err
+		return residentExit(stopCtx, runResident(stopCtx, h, root, storage, eventWriter, opts.statePath, eventsPath, controlPath, job, out, stopper))
 	}
 	return runOneShot(ctx, h, root, storage, eventWriter, opts.statePath, eventsPath, opts.controlPath, job, out)
 }

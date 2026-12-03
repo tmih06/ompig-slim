@@ -225,6 +225,16 @@ type residentStopper struct {
 	stop func()
 }
 
+// residentExit is what a resident run reports. The cancellation a stop line
+// causes is success; any other failure is still a failure.
+func residentExit(stopCtx context.Context, err error) error {
+	cancelled := errors.Is(err, context.Canceled) || errors.Is(err, errStopRequested)
+	if cancelled && errors.Is(context.Cause(stopCtx), errStopRequested) {
+		return nil
+	}
+	return err
+}
+
 // finishStop stops once no tool is running. It reports whether a stop is
 // pending, after which no more messages are admitted.
 func (w *controlWatcher) finishStop() bool {

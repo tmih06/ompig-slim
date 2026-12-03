@@ -639,3 +639,41 @@ func TestResidentStopFinishesTheToolWithoutAnEventsFile(t *testing.T) {
 		t.Errorf("stop cut the running tool off: %v", err)
 	}
 }
+
+func TestResidentStopDuringAModelCallExitsCleanly(t *testing.T) {
+	asked := make(chan struct{}, 1)
+	state, cwd := fixture(t, func(_ http.ResponseWriter, r *http.Request) {
+		if _, err := io.Copy(io.Discard, r.Body); err != nil {
+			t.Error(err)
+		}
+		asked <- struct{}{}
+		<-r.Context().Done() // never answers
+	})
+	done := make(chan error, 1)
+	go func() {
+		done <- workdesk.Run(t.Context(), []string{
+			"run", "--resident",
+			"--state", state, "--cwd", cwd,
+			"--model", "desk-fixture/fixture",
+			"--request-id", "res-stop-model",
+			"think forever",
+		}, io.Discard)
+	}()
+
+	deadline := time.NewTimer(15 * time.Second)
+	defer deadline.Stop()
+	select {
+	case <-asked:
+	case <-deadline.C:
+		t.Fatal("the model was never asked")
+	}
+	appendControlLine(t, filepath.Join(state, "control.jsonl"), map[string]any{"stop": true})
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("stop during a model call: %v", err)
+		}
+	case <-deadline.C:
+		t.Fatal("the worker did not stop")
+	}
+}
