@@ -19,6 +19,11 @@ cd ~/code/thing && ompig-slim    # then /login, or export OPENAI_API_KEY
 | `ompig-slim @src/a.ts "explain"` | attach files or images to the prompt |
 | `ompig-slim --tools read,grep,find` | restrict the tool set for one run ([selection rules](tool-selection.md)) |
 
+In the interactive prompt, type `@diagram.png` or `@"screenshots/error state.png"`
+to attach a local image in the same submission. The Read tree shows whether
+ompig-slim attached or skipped the image. You can mix image mentions with file,
+directory, and URL mentions in one prompt.
+
 Model lists refresh automatically. Codex and Codex JSON use the signed-in accounts'
 provider roster. Other supported providers learn new models from the public catalog.
 Interactive startup uses cached lists while discovery runs in the background.

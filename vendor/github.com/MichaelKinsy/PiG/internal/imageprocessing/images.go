@@ -324,9 +324,7 @@ func ResizeImage(in []byte, mimeType string, options *ai.ModelImageResizeOptions
 	return result, nil
 }
 
-// fitImage is ResizeImage without the base64 encoding: it returns the image bytes beside a ResizedImage whose Data is
-// empty, so the byte-level callers do not encode and decode the whole image once more.
-func fitImage(in []byte, mimeType string, options *ai.ModelImageResizeOptions) (ResizedImage, []byte, error) {
+func promptImageLimits(options *ai.ModelImageResizeOptions) ai.ModelImageResizeOptions {
 	limits := ai.ModelImageResizeOptions{MaxWidth: MaxLongestSide, MaxHeight: MaxLongestSide, MaxBytes: MaxEncodedBytes, JPEGQuality: JPEGQuality}
 	if options != nil {
 		if options.MaxWidth != 0 {
@@ -342,6 +340,32 @@ func fitImage(in []byte, mimeType string, options *ai.ModelImageResizeOptions) (
 			limits.JPEGQuality = options.JPEGQuality
 		}
 	}
+	return limits
+}
+
+// ProcessMentionImage applies prompt image processing to bytes read from a local file.
+// With resizing disabled, it validates the unchanged output against the same limits.
+func ProcessMentionImage(in []byte, mime string, autoResize bool, options *ai.ModelImageResizeOptions) ([]byte, string, string, error) {
+	data, mime, hint, err := ProcessImage(in, mime, autoResize, options)
+	if err != nil || autoResize {
+		return data, mime, hint, err
+	}
+	limits := promptImageLimits(options)
+	if encodedSizeBase64(data) >= limits.MaxBytes {
+		return nil, "", "", ErrImageTooLarge
+	}
+	decoded, err := DecodeImage(data)
+	if err != nil {
+		return nil, "", "", err
+	}
+	if bounds := decoded.Bounds(); bounds.Dx() > limits.MaxWidth || bounds.Dy() > limits.MaxHeight {
+		return nil, "", "", ErrImageTooLarge
+	}
+	return data, mime, hint, nil
+}
+
+func fitImage(in []byte, mimeType string, options *ai.ModelImageResizeOptions) (ResizedImage, []byte, error) {
+	limits := promptImageLimits(options)
 	if len(in) == 0 {
 		return ResizedImage{}, nil, errors.New("image: empty input")
 	}

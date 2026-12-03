@@ -8,11 +8,13 @@ package codingagent
 // pig additive (D253).
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"sort"
 	"strings"
@@ -20,6 +22,7 @@ import (
 
 	"github.com/MichaelKinsy/PiG/agent"
 	"github.com/MichaelKinsy/PiG/internal/codingagent/tools"
+	"github.com/MichaelKinsy/PiG/internal/imageprocessing"
 	"github.com/MichaelKinsy/PiG/internal/jsstring"
 	"github.com/MichaelKinsy/PiG/internal/lazyregexp"
 	"github.com/MichaelKinsy/PiG/internal/webtools"
@@ -70,7 +73,19 @@ type FileMention struct {
 	// IsURL marks a fetched http(s) document rather than local content.
 	IsURL bool `json:"isURL,omitempty"`
 	// Skipped is the reason the content was not read, or "" when it was.
-	Skipped string `json:"skippedReason,omitempty"`
+	Skipped       string `json:"skippedReason,omitempty"`
+	ImageAttached bool   `json:"imageAttached,omitempty"`
+}
+
+type localImageMention struct {
+	row  int
+	data []byte
+	mime string
+}
+
+type fileMentionRead struct {
+	rows   []FileMention
+	images []localImageMention
 }
 
 // fileMentionIsBoundary reports whether a mention may start at index: upstream
@@ -225,14 +240,13 @@ func fileMentionDirectory(path string) (string, int, error) {
 // ReadFileMentions resolves each mention against cwd and auto-reads it. A URL
 // mention is fetched instead. A mention that is neither an http(s) URL nor an
 // existing path is skipped silently, as upstream does: the `@` selector inserts
-// a real path, so anything else is prose. The returned slice is nil when nothing
-// could be read.
-func ReadFileMentions(ctx context.Context, mentions []string, cwd string) []FileMention {
-	read := make([]FileMention, 0, len(mentions))
+// a real path, so anything else is prose.
+func ReadFileMentions(ctx context.Context, mentions []string, cwd string) fileMentionRead {
+	result := fileMentionRead{rows: make([]FileMention, 0, len(mentions))}
 	for _, mention := range mentions {
 		if isFileMentionURL(mention) {
 			if fetched, ok := readFileMentionURL(ctx, mention); ok {
-				read = append(read, fetched)
+				result.rows = append(result.rows, fetched)
 			}
 			continue
 		}
@@ -254,20 +268,16 @@ func ReadFileMentions(ctx context.Context, mentions []string, cwd string) []File
 			if err != nil {
 				continue
 			}
-			read = append(read, FileMention{Path: mention, Content: content, LineCount: count, IsDirectory: true})
+			result.rows = append(result.rows, FileMention{Path: mention, Content: content, LineCount: count, IsDirectory: true})
 			continue
 		}
 		// A named pipe, socket or device would block or stream forever, so only a
 		// regular file is read. A directory took the listing branch above.
-		//
-		// pig additive (D253): a non-text file is reported by size instead of
-		// decoded. Pi converts images into image blocks and videos into contact
-		// sheets; this port has neither converter.
 		if !info.Mode().IsRegular() {
 			continue
 		}
 		if info.Size() > fileMentionMaxAutoReadBytes {
-			read = append(read, FileMention{
+			result.rows = append(result.rows, FileMention{
 				Path:     mention,
 				Content:  "(skipped auto-read: too large, " + tools.FormatSize(int(info.Size())) + ")",
 				ByteSize: info.Size(),
@@ -277,7 +287,7 @@ func ReadFileMentions(ctx context.Context, mentions []string, cwd string) []File
 		}
 		data, err := readFileMentionBounded(absolute)
 		if errors.Is(err, errFileMentionTooLarge) {
-			read = append(read, FileMention{
+			result.rows = append(result.rows, FileMention{
 				Path:     mention,
 				Content:  "(skipped auto-read: too large, " + tools.FormatSize(int(fileMentionMaxAutoReadBytes)) + ")",
 				ByteSize: fileMentionMaxAutoReadBytes,
@@ -288,8 +298,19 @@ func ReadFileMentions(ctx context.Context, mentions []string, cwd string) []File
 		if err != nil {
 			continue
 		}
+		if detected := imageprocessing.DetectSupportedImageMimeType(data); detected != "" {
+			result.images = append(result.images, localImageMention{row: len(result.rows), data: data, mime: detected})
+			result.rows = append(result.rows, FileMention{Path: mention})
+			continue
+		}
+		if isUnsupportedImageMention(data) {
+			row := FileMention{Path: mention}
+			row.skipImage("unsupported or invalid image")
+			result.rows = append(result.rows, row)
+			continue
+		}
 		if isProbablyBinary(data) {
-			read = append(read, FileMention{
+			result.rows = append(result.rows, FileMention{
 				Path:     mention,
 				Content:  "(skipped auto-read: binary file, " + tools.FormatSize(len(data)) + ")",
 				ByteSize: info.Size(),
@@ -298,12 +319,28 @@ func ReadFileMentions(ctx context.Context, mentions []string, cwd string) []File
 			continue
 		}
 		content, lines := fileMentionText(string(data))
-		read = append(read, FileMention{Path: mention, Content: content, LineCount: lines})
+		result.rows = append(result.rows, FileMention{Path: mention, Content: content, LineCount: lines})
 	}
-	if len(read) == 0 {
-		return nil
+	return result
+}
+
+func isUnsupportedImageMention(data []byte) bool {
+	if strings.HasPrefix(http.DetectContentType(data), "image/") {
+		return true
 	}
-	return read
+	header := bytes.TrimSpace(data[:min(len(data), 512)])
+	if bytes.HasPrefix(header, []byte("<?xml")) {
+		_, tail, found := bytes.Cut(header, []byte("?>"))
+		if found {
+			header = bytes.TrimSpace(tail)
+		}
+	}
+	return bytes.HasPrefix(header, []byte("<svg")) && len(header) > 4 && bytes.ContainsRune([]byte(" \t\r\n/>"), rune(header[4]))
+}
+
+func (mention *FileMention) skipImage(reason string) {
+	mention.Skipped = "imageFailed"
+	mention.Content = "(skipped auto-read: " + reason + ")"
 }
 
 // readFileMentionBounded reads at most fileMentionMaxAutoReadBytes+1 bytes, so a
@@ -352,8 +389,8 @@ func FileMentionsText(mentions []FileMention) string {
 		return ""
 	}
 	var builder strings.Builder
-	for i, mention := range mentions {
-		if i > 0 {
+	for _, mention := range mentions {
+		if builder.Len() > 0 {
 			builder.WriteString("\n")
 		}
 		builder.WriteString(`<file path="`)

@@ -76,6 +76,7 @@ and [harness setup](docs/harness-setup.md) for MCP servers, skills, prompt templ
 
 ## Features
 
+- **Prompts:** Attach local images with `@path` in the interactive prompt. Quote paths with spaces.
 - **Tools:** `read`, `bash`, `edit`, `write`, `grep`, `find`, `web_search`, `codemode`, `todo`
 - **Models:** ~5,900 IDs across 90 providers, OAuth, API keys, [custom endpoints](docs/custom-models.md), and
   [roles with fallback chains](docs/model-roles.md)
