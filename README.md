@@ -71,7 +71,8 @@ ompig-slim --help                # every flag
 
 Slash commands include `/login` `/model` `/settings` `/usage` `/goal` `/subagents` `/compact` `/tree`
 `/fork` `/resume` and `/quit`. See the [usage reference](docs/usage.md) for all commands, shortcuts,
-[`/goal`](docs/goal.md), [durable headless mode](docs/durable.md), and the agent-state file other tools can watch.
+[`/goal`](docs/goal.md), [durable headless mode](docs/durable.md), and the agent-state file other tools can watch,
+and [harness setup](docs/harness-setup.md) for MCP servers, skills, prompt templates, extensions, and Pi-compatible config layout.
 
 ## Features
 
