@@ -137,32 +137,33 @@ func eventsFileOffset(statePath, flagPath string, job assignment) int64 {
 	return info.Size()
 }
 
-func seedSeenEvents(path string) (map[string]struct{}, error) {
-	seen := make(map[string]struct{})
+// seedSeenEvents reads the IDs on the events file's whole lines, and how many
+// bytes those lines take. An unfinished last line counts for neither.
+func seedSeenEvents(path string) (seen map[string]struct{}, whole int64, err error) {
+	seen = make(map[string]struct{})
 	file, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return seen, nil
+		return seen, 0, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer file.Close()
 	reader := bufio.NewReader(file)
 	for {
 		line, readErr := reader.ReadBytes('\n')
-		if len(line) > 0 {
-			var entry struct {
-				ID string `json:"id"`
-			}
-			if json.Unmarshal(line, &entry) == nil && entry.ID != "" {
-				seen[entry.ID] = struct{}{}
-			}
-		}
 		if errors.Is(readErr, io.EOF) {
-			return seen, nil
+			return seen, whole, nil
 		}
 		if readErr != nil {
-			return nil, fmt.Errorf("read events file %s: %w", path, readErr)
+			return nil, 0, fmt.Errorf("read events file %s: %w", path, readErr)
+		}
+		whole += int64(len(line))
+		var entry struct {
+			ID string `json:"id"`
+		}
+		if json.Unmarshal(line, &entry) == nil && entry.ID != "" {
+			seen[entry.ID] = struct{}{}
 		}
 	}
 }
@@ -399,9 +400,8 @@ func buildTurnResult(
 	eventsPath string,
 	job assignment,
 ) (Result, error) {
-	if eventWriter != nil && summary.latest != nil && summary.latest.Answer != nil {
-		eventWriter.flushEntry(ctx, storage, *summary.latest.Answer)
-	}
+	// The receipt's events_offset covers the turn it reports.
+	eventWriter.sync(ctx)
 	offset := eventsFileOffset(statePath, eventsPath, job)
 	result, err := receiptFromSummary(ctx, storage, summary, job, offset)
 	if err != nil {

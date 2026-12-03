@@ -4,10 +4,12 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -16,89 +18,77 @@ import (
 	"ompig-slim/internal/workdesk"
 )
 
-// fileEvent is the part of an events-file line the transcript contract keeps.
-type fileEvent struct {
-	ID        string `json:"id"`
-	Type      string `json:"type"`
-	Content   string `json:"content"`
-	RequestID string `json:"request_id"`
-}
-
-func readFileEvents(t *testing.T, path string) []fileEvent {
+// fileEvents decodes an events file. Every line must be a whole event with an
+// ID that appears once.
+func fileEvents(t *testing.T, path string) []workdesk.WorkerEvent {
 	t.Helper()
+	assertNoDuplicateEvents(t, path)
 	f, err := os.Open(path)
 	if err != nil {
 		t.Fatalf("open events file: %v", err)
 	}
 	defer f.Close()
-	var events []fileEvent
+	var events []workdesk.WorkerEvent
 	reader := bufio.NewReader(f)
 	for {
 		line, readErr := reader.ReadBytes('\n')
-		if len(strings.TrimSpace(string(line))) > 0 {
-			var ev fileEvent
-			if err := json.Unmarshal(line, &ev); err != nil {
-				t.Fatalf("invalid event JSON %q: %v", line, err)
+		if errors.Is(readErr, io.EOF) {
+			if len(line) > 0 {
+				t.Fatalf("unfinished last line %q", line)
 			}
-			events = append(events, ev)
+			return events
 		}
 		if readErr != nil {
-			break
+			t.Fatal(readErr)
 		}
+		var ev workdesk.WorkerEvent
+		if err := json.Unmarshal(line, &ev); err != nil {
+			t.Fatalf("invalid event JSON %q: %v", line, err)
+		}
+		events = append(events, ev)
 	}
-	return events
 }
 
-// inputIndexes returns the positions of the input events in order.
-func inputIndexes(events []fileEvent) []int {
-	var indexes []int
-	for i, ev := range events {
+// inputs is "request_id content" of each input event, in file order.
+func inputs(events []workdesk.WorkerEvent) []string {
+	var got []string
+	for _, ev := range events {
 		if ev.Type == "input" {
-			indexes = append(indexes, i)
+			got = append(got, ev.RequestID+" "+ev.Content)
 		}
 	}
-	return indexes
+	return got
 }
 
-// TestEventsFileRecordsEachAdmittedInput proves the events file alone rebuilds
-// the conversation: every admitted message lands as an input event carrying its
-// request ID, in order, with the turn's output between inputs.
-func TestEventsFileRecordsEachAdmittedInput(t *testing.T) {
-	var calls atomic.Int32
-	state, cwd := fixture(t, func(w http.ResponseWriter, r *http.Request) {
-		n := calls.Add(1)
-		answer(w, fmt.Sprintf("reply-%d", n))
-	})
-
-	controlPath := filepath.Join(state, "control.jsonl")
-	args := []string{
-		"run", "--resident",
-		"--state", state, "--cwd", cwd,
-		"--model", "desk-fixture/fixture",
-		"--request-id", "res-events",
-		"initial-token-EVENTS",
+func readBytes(t *testing.T, path string) string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
 	}
+	return string(raw)
+}
 
-	ctx, cancel := context.WithCancel(context.Background())
+// A two-turn conversation is rebuilt from the events file alone: each input
+// with its request ID, the reply after it, and the usage that ends the turn.
+func TestEventsFileAloneRebuildsTheConversation(t *testing.T) {
+	var calls atomic.Int32
+	state, cwd := fixture(t, func(w http.ResponseWriter, _ *http.Request) {
+		answer(w, []string{"", "reply-one", "reply-two"}[calls.Add(1)])
+	})
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	rec := newLineRecorder()
 	done := make(chan error, 1)
 	go func() {
-		done <- workdesk.Run(ctx, args, rec)
+		done <- workdesk.Run(ctx, []string{
+			"run", "--resident", "--state", state, "--cwd", cwd,
+			"--model", "desk-fixture/fixture", "--request-id", "res-events", "first question",
+		}, rec)
 	}()
-
-	if r := rec.nextResult(t); r.Status != "done" || r.Turn != 1 {
-		t.Fatalf("turn 1 receipt = %+v", r)
-	}
-	appendControlLine(t, controlPath, map[string]any{"seq": 1, "id": "m1", "content": "follow-up-EVENTS-1"})
-	if r := rec.nextResult(t); r.Status != "done" || r.Turn != 2 || r.LastSeq != 1 {
-		t.Fatalf("turn 2 receipt = %+v", r)
-	}
-	appendControlLine(t, controlPath, map[string]any{"seq": 2, "id": "m2", "content": "follow-up-EVENTS-2"})
-	if r := rec.nextResult(t); r.Status != "done" || r.Turn != 3 || r.LastSeq != 2 {
-		t.Fatalf("turn 3 receipt = %+v", r)
-	}
-
+	rec.nextResult(t)
+	appendControlLine(t, filepath.Join(state, "control.jsonl"), map[string]any{"seq": 1, "content": "second question"})
+	rec.nextResult(t)
 	cancel()
 	select {
 	case err := <-done:
@@ -109,65 +99,152 @@ func TestEventsFileRecordsEachAdmittedInput(t *testing.T) {
 		t.Fatal("resident worker did not exit on cancel")
 	}
 
-	eventsPath := filepath.Join(state, "events.jsonl")
-	events := readFileEvents(t, eventsPath)
-	indexes := inputIndexes(events)
-	if len(indexes) != 3 {
-		t.Fatalf("input events = %d, want 3; events: %+v", len(indexes), events)
-	}
-
-	wantContents := []string{"initial-token-EVENTS", "follow-up-EVENTS-1", "follow-up-EVENTS-2"}
-	wantRequests := []string{"res-events", "res-events/1", "res-events/2"}
-	for i, idx := range indexes {
-		ev := events[idx]
-		if ev.Content != wantContents[i] {
-			t.Errorf("input %d content = %q, want %q", i, ev.Content, wantContents[i])
+	var got []string
+	for _, ev := range fileEvents(t, filepath.Join(state, "events.jsonl")) {
+		if ev.At <= 0 {
+			t.Errorf("event without a time: %+v", ev)
 		}
-		if ev.RequestID != wantRequests[i] {
-			t.Errorf("input %d request_id = %q, want %q", i, ev.RequestID, wantRequests[i])
-		}
-		if i > 0 {
-			// The events between two inputs are the previous turn's output:
-			// at least one text event carrying that turn's reply.
-			found := false
-			for _, mid := range events[indexes[i-1]+1 : idx] {
-				if mid.Type == "text" && strings.Contains(mid.Content, "reply-") {
-					found = true
-				}
-			}
-			if !found {
-				t.Errorf("no reply text between input %d and input %d", i-1, i)
-			}
+		switch ev.Type {
+		case "input":
+			got = append(got, "input "+ev.RequestID+" "+ev.Content)
+		case "text":
+			got = append(got, "text "+ev.Content)
+		case "usage":
+			got = append(got, "usage "+ev.StopReason)
 		}
 	}
-	assertNoDuplicateEvents(t, eventsPath)
+	want := []string{
+		"input res-events first question", "text reply-one", "usage stop",
+		"input res-events/1 second question", "text reply-two", "usage stop",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("conversation = %q, want %q", got, want)
+	}
 }
 
-// TestOneShotRunKeepsADefaultEventsFile proves a plain run, with no
-// --events-file, still leaves a transcript the controller can page.
-func TestOneShotRunKeepsADefaultEventsFile(t *testing.T) {
-	state, cwd := fixture(t, func(w http.ResponseWriter, r *http.Request) {
-		answer(w, "one-shot-reply")
+// A resume writes what the file lacks from the durable store, however far back,
+// and a plain run keeps an events file without being asked.
+func TestResumeRebuildsALostEventsFile(t *testing.T) {
+	var calls atomic.Int32
+	// Enough tool rounds that the conversation outgrows one view window.
+	const rounds = 40
+	state, cwd := fixture(t, func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) <= rounds {
+			toolCall(w, "bash", map[string]any{"command": "true"})
+			return
+		}
+		answer(w, "all rounds done")
 	})
-
 	var out strings.Builder
-	err := workdesk.Run(context.Background(), []string{
-		"run",
-		"--state", state, "--cwd", cwd,
-		"--model", "desk-fixture/fixture",
-		"--request-id", "req-one-shot",
-		"one-shot-prompt",
-	}, &out)
-	if err != nil {
+	if err := workdesk.Run(t.Context(), []string{
+		"run", "--state", state, "--cwd", cwd,
+		"--model", "desk-fixture/fixture", "--request-id", "req-rebuild", "do the rounds",
+	}, &out); err != nil {
 		t.Fatalf("run failed: %v", err)
 	}
-
-	events := readFileEvents(t, filepath.Join(state, "events.jsonl"))
-	indexes := inputIndexes(events)
-	if len(indexes) != 1 {
-		t.Fatalf("input events = %d, want 1; events: %+v", len(indexes), events)
+	path := filepath.Join(state, "events.jsonl")
+	want := readBytes(t, path)
+	if got := inputs(fileEvents(t, path)); !slices.Equal(got, []string{"req-rebuild do the rounds"}) {
+		t.Fatalf("inputs = %q", got)
 	}
-	if got := events[indexes[0]]; got.Content != "one-shot-prompt" || got.RequestID != "req-one-shot" {
-		t.Errorf("input event = %+v", got)
+
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := workdesk.Run(t.Context(), []string{"resume", "--state", state}, &out); err != nil {
+		t.Fatalf("resume failed: %v", err)
+	}
+	if got := readBytes(t, path); got != want {
+		t.Errorf("rebuilt events file differs: %d bytes, want %d", len(got), len(want))
+	}
+}
+
+// Killing the worker while a tool runs, with a steering message admitted and a
+// half-written line left behind, loses and repeats nothing on resume.
+func TestKillMidTurnKeepsEveryEvent(t *testing.T) {
+	state, cwd := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+		body, _ := ioReadBody(r)
+		text := requestText(t, body)
+		switch {
+		case strings.Contains(text, "steer the tool turn"):
+			answer(w, "steered")
+		case strings.Contains(text, "start the slow tool") && !strings.Contains(body, `"role":"tool"`):
+			toolCall(w, "bash", map[string]any{"command": "touch started && sleep 2"})
+		default:
+			answer(w, "ok")
+		}
+	})
+	control := filepath.Join(state, "control.jsonl")
+	path := filepath.Join(state, "events.jsonl")
+	first, _ := startHost(t, []string{
+		"run", "--resident", "--state", state, "--cwd", cwd,
+		"--model", "desk-fixture/fixture", "--request-id", "res-kill", "hello",
+	})
+	waitForStatus(t, state, 15*time.Second, func(s workdesk.Result) bool { return s.Turn == 1 && s.Waiting })
+	appendControlLine(t, control, map[string]any{"seq": 1, "content": "start the slow tool"})
+	waitForFile(t, filepath.Join(state, "events.jsonl"))
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		if _, err := os.Stat(filepath.Join(cwd, "started")); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the tool never started")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	appendControlLine(t, control, map[string]any{"seq": 2, "content": "steer the tool turn"})
+	waitForStatus(t, state, 10*time.Second, func(s workdesk.Result) bool { return s.LastSeq == 2 })
+	if err := first.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = first.Wait()
+	writeTorn(t, path, `{"id":"999:0:0","type":"te`)
+
+	resumeUntilReceipt(t, state)
+	events := fileEvents(t, path)
+	want := []string{"res-kill hello", "res-kill/1 start the slow tool", "res-kill/2 steer the tool turn"}
+	if got := inputs(events); !slices.Equal(got, want) {
+		t.Errorf("inputs = %q, want %q", got, want)
+	}
+
+	// The file is exactly what the durable store holds: nothing lost or added.
+	kept := readBytes(t, path)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	resumeUntilReceipt(t, state)
+	if got := readBytes(t, path); got != kept {
+		t.Errorf("events file differs from the store:\n%s\nstore:\n%s", kept, got)
+	}
+}
+
+func writeTorn(t *testing.T, path, partial string) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteString(partial)
+	if err := errors.Join(err, f.Close()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// resumeUntilReceipt resumes a resident workdesk, waits for it to settle, and
+// stops it.
+func resumeUntilReceipt(t *testing.T, state string) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	rec := newLineRecorder()
+	done := make(chan error, 1)
+	go func() { done <- workdesk.Run(ctx, []string{"resume", "--resident", "--state", state}, rec) }()
+	if r := rec.nextResult(t); r.Status != "done" {
+		t.Fatalf("resumed receipt = %+v", r)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("resumed shutdown error: %v", err)
 	}
 }

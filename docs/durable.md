@@ -58,9 +58,19 @@ tool-result records as JSONL while the conversation advances, deduplicating
 existing event IDs when resumed; passing `--events-file` on `run` persists its
 absolute path in `job.json` so `status` and `resume` reuse it automatically.
 Without the flag every assignment writes `events.jsonl` in the state directory,
-so the file alone can rebuild the conversation: each admitted message lands as
-an `input` record whose `request_id` is the submission's deduplication key
-(`<request-id>`, `<request-id>/<seq>`, or `<request-id>/offset-<n>`). The optional
+so the file alone can rebuild the conversation:
+
+- Each admitted message is an `input` record whose `request_id` is the
+  submission's deduplication key (`<request-id>`, `<request-id>/<seq>`, or
+  `<request-id>/offset-<n>`). Compaction summaries and reset handoffs are not
+  inputs and are not recorded.
+- A `usage` record follows each model response. Its `stop_reason` is `stop` or
+  `length` when the response ends the turn.
+- `at` is the committed message's time in Unix milliseconds.
+
+The file is a copy of the durable store in entry order. A host starting on a
+workdesk drops a half-written last line and appends whatever the file lacks, so
+a crash, or a lost file, loses nothing. The optional
 `--control-file` reads JSONL objects such as
 `{"seq":1,"id":"msg-1","content":"Please also inspect the failing test"}` (or
 `{"text":"..."}`) and admits them as follow-up Durable inputs with busy steering
@@ -147,16 +157,18 @@ directory; without the flag the link resolves the events file the way `run`,
 Each request is a `POST` with `Authorization: Bearer <token file contents>`:
 
 ```json
-{"after": 2, "events": [{"offset": 512, "id": "3:0:0", "type": "text"}], "status": {}}
+{"after": 2, "from": 400, "events": [{"offset": 512, "id": "3:0:0", "type": "text"}], "status": {}}
 {"ackedOffset": 512, "messages": [{"seq": 3, "id": "m-3", "text": "..."}], "stop": false}
 ```
 
 - `after` is the highest inbox `seq` written to the control file. The answer
   carries only higher ones, which the link appends and syncs before `after`
   moves. A restarted link reads `after` back from the control file.
+- `from` is the byte where the first of `events` starts.
 - `events` are the next whole lines of the events file above `ackedOffset`, at
   most 256 or 768 KiB. `offset` is where the line ends in the file. A line over
-  256 KiB is sent without `input` and with `content` and `output` cut short.
+  256 KiB is sent without `input`, with `content` and `output` cut short, and
+  with `"truncated": true`; the file keeps it whole.
 - `status` is the `durable status` receipt without `events` and `usage`, plus
   the clone's `branch` and `diffStat`.
 - The controller may hold a request that has nothing new. When the worker has

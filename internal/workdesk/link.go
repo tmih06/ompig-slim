@@ -41,7 +41,10 @@ const (
 var errLinkRefused = errors.New("the controller refused the link token (401)")
 
 type linkRequest struct {
-	After  int64             `json:"after"`
+	After int64 `json:"after"`
+	// From is where the first of Events starts in the file, so the controller
+	// can tell a batch that follows what it holds from one that skips ahead.
+	From   int64             `json:"from"`
 	Events []json.RawMessage `json:"events"`
 	Status map[string]any    `json:"status"`
 }
@@ -70,7 +73,6 @@ type linker struct {
 	sent        []byte // the status it last acknowledged
 	status      map[string]any
 	seen        string // the state files when status was read
-	jobStamp    string // job.json's stamp when eventsPath was resolved
 	lastFailure string
 }
 
@@ -79,8 +81,9 @@ func newLinker(opts runOptions, diagnostics io.Writer) *linker {
 	if control == "" {
 		control = filepath.Join(opts.statePath, defaultControlFile)
 	}
-	l := &linker{
-		statePath: opts.statePath, eventsFlag: opts.eventsPath, controlPath: control,
+	return &linker{
+		statePath: opts.statePath, controlPath: control,
+		eventsFlag: opts.eventsPath, eventsPath: resolveEventsPath(opts.statePath, opts.eventsPath, assignment{}),
 		url: opts.linkURL, tokenPath: opts.tokenPath,
 		// The URL is the link's only peer, so a redirect is not followed.
 		client: &http.Client{
@@ -92,38 +95,6 @@ func newLinker(opts runOptions, diagnostics io.Writer) *linker {
 		look:        linkLookPeriod,
 		backoffMin:  linkBackoffMin,
 		backoffMax:  linkBackoffMax,
-	}
-	l.resolveEvents()
-	return l
-}
-
-// resolveEvents picks the events file the way run, resume, and status do: the
-// --events-file flag, else the path run recorded in job.json, else the state
-// directory's default. It reruns when job.json changes, so a link started
-// before the assignment landed still finds the file.
-func (l *linker) resolveEvents() {
-	if l.eventsFlag != "" {
-		l.eventsPath = l.eventsFlag
-		return
-	}
-	info, err := os.Stat(filepath.Join(l.statePath, "job.json"))
-	stamp := ""
-	if err == nil {
-		stamp = fmt.Sprintf("%d:%d", info.Size(), info.ModTime().UnixNano())
-	}
-	if l.eventsPath != "" && stamp == l.jobStamp {
-		return
-	}
-	l.jobStamp = stamp
-	path := filepath.Join(l.statePath, defaultEventsFile)
-	if job, err := loadAssignment(l.statePath); err == nil && job.EventsFile != "" {
-		path = job.EventsFile
-	}
-	if path != l.eventsPath {
-		// Offsets belong to one file; a different file restarts them, and the
-		// controller deduplicates the resend by offset.
-		l.eventsPath = path
-		l.acked = 0
 	}
 }
 
@@ -205,7 +176,7 @@ func (l *linker) exchange(ctx context.Context) (stop bool, err error) {
 		err      error
 	}
 	done := make(chan answer, 1)
-	request := linkRequest{After: l.after, Events: events, Status: l.status}
+	request := linkRequest{After: l.after, From: l.acked, Events: events, Status: l.status}
 	go func() {
 		response, err := l.post(requestCtx, request)
 		done <- answer{response, err}
@@ -246,7 +217,6 @@ func (l *linker) changed(ctx context.Context, status []byte) bool {
 // signature changes when the worker may have news. Reading the status opens the
 // database, which touches the WAL, so the WAL counts by its size alone.
 func (l *linker) signature() string {
-	l.resolveEvents()
 	var signature strings.Builder
 	for _, path := range []string{
 		l.eventsPath,
@@ -294,6 +264,11 @@ func (l *linker) readStatus(ctx context.Context) (map[string]any, error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	// The assignment may land after the link starts and name another file. Its
+	// offsets start over; the controller drops what it already has.
+	if path := resolveEventsPath(l.statePath, l.eventsFlag, job); path != l.eventsPath {
+		l.eventsPath, l.acked = path, 0
 	}
 	result, err := status(ctx, l.statePath, l.eventsPath, job)
 	if err != nil {
@@ -381,6 +356,9 @@ func encodeLinkEvent(line []byte, offset int64) (json.RawMessage, bool) {
 	}
 	event["offset"] = offset
 	if len(line) > linkMaxEvent {
+		// The events file keeps the whole event; the receiver must know that
+		// this copy does not.
+		event["truncated"] = true
 		delete(event, "input")
 		for _, key := range []string{"content", "output"} {
 			if text, ok := event[key].(string); ok {
@@ -540,7 +518,7 @@ func (l *linker) flush(ctx context.Context) {
 		if err != nil || (len(events) == 0 && bytes.Equal(status, l.sent)) {
 			return
 		}
-		response, err := l.post(ctx, linkRequest{After: l.after, Events: events, Status: l.status})
+		response, err := l.post(ctx, linkRequest{After: l.after, From: l.acked, Events: events, Status: l.status})
 		if err != nil {
 			// A request with only a status is held; the controller has recorded
 			// it before the deadline cuts it off.

@@ -326,6 +326,15 @@ with errors". If a rule can't be made specific enough to check, don't add it.
   **Enforced by**: `scripts/smoke-test-logout.py` `wait_captured`; manual for
   other PTY smoke scripts.
 
+- **Rule**: Derive the events file from the durable store, never from a
+  conversation view's window or from delivered notifications alone.
+  **Why**: the events writer copied a 50-entry view, logged compaction
+  summaries as inputs, and appended after a half-written line, so a resumed
+  transcript could skip or corrupt events (nightshift#25).
+  **Enforced by**: `TestResumeRebuildsALostEventsFile`,
+  `TestKillMidTurnKeepsEveryEvent`,
+  `TestCompactionReportsNewestCommittedProgress`.
+
 Maintenance: when a learned rule becomes mechanically enforced, update its
 "Enforced by". Prune rules that no longer apply. Keep this file scannable — if
 it grows past ~200 lines, move detail to `docs/rules/` and link it.
