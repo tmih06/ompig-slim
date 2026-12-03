@@ -3,6 +3,7 @@ package ai
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"testing"
@@ -84,6 +85,40 @@ func TestProviderFailurePreservesCodexAbsoluteReset(t *testing.T) {
 	failure := ClassifyProviderFailure(err)
 	if failure.Kind != "quota" || failure.RetryAt != reset*1000 {
 		t.Fatalf("absolute reset lost: %+v", failure)
+	}
+}
+
+func TestProviderFailureUsageResetEvidenceSurvivesDiagnostics(t *testing.T) {
+	text := "Devin stream error resource_exhausted: Reached free model rate limit. Please switch to a different model. Your limit will reset in 22 minutes (at 14:36 UTC)."
+	message := AssistantMessage{StopReason: StopReasonError, ErrorMessage: text}
+	RecordProviderFailure(&message, errors.New(text))
+	encoded, err := json.Marshal(message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var restored AssistantMessage
+	if err := json.Unmarshal(encoded, &restored); err != nil {
+		t.Fatal(err)
+	}
+	failure := ProviderFailureForMessage(restored)
+	if failure.Kind != "rate_limit" {
+		t.Fatalf("failure kind = %q, want rate_limit", failure.Kind)
+	}
+	if failure.RetryAt == 0 {
+		t.Fatalf("usage reset deadline missing: %+v", failure)
+	}
+	if rule := ProviderFailureRetryRuleFor(failure, restored.ErrorMessage); !rule.AllowBeyondMaxWait {
+		t.Fatalf("usage reset rate limit cannot use waitForUsageReset: %+v", rule)
+	}
+
+	ordinary := AssistantMessage{StopReason: StopReasonError, ErrorMessage: "Devin stream error resource_exhausted: Too many requests. Retry in 22 minutes."}
+	RecordProviderFailure(&ordinary, errors.New(ordinary.ErrorMessage))
+	ordinaryFailure := ProviderFailureForMessage(ordinary)
+	if ordinaryFailure.RetryAt == 0 {
+		t.Fatalf("ordinary retry deadline missing: %+v", ordinaryFailure)
+	}
+	if rule := ProviderFailureRetryRuleFor(ordinaryFailure, ordinary.ErrorMessage); rule.AllowBeyondMaxWait {
+		t.Fatalf("ordinary rate-limit hint must not use waitForUsageReset: %+v", rule)
 	}
 }
 
