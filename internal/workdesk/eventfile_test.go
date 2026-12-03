@@ -1,6 +1,7 @@
 package workdesk
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/MichaelKinsy/PiG/ai"
 	"github.com/MichaelKinsy/PiG/durable"
+	"github.com/MichaelKinsy/PiG/durable/harness"
 )
 
 var errDisk = errors.New("no space left on device")
@@ -47,8 +49,16 @@ type oneEntry struct {
 	err error
 }
 
-func (s oneEntry) ScanEntries(context.Context, durable.EntryQuery, int, durable.Cursor) (durable.Page[durable.EntryRecord, durable.Cursor], error) {
+func (s oneEntry) ScanEntries(
+	_ context.Context,
+	query durable.EntryQuery,
+	_ int,
+	_ durable.Cursor,
+) (durable.Page[durable.EntryRecord, durable.Cursor], error) {
 	var page durable.Page[durable.EntryRecord, durable.Cursor]
+	if query.MinEntryId != nil && *query.MinEntryId > 1 {
+		return page, s.err
+	}
 	page.Items = []durable.EntryRecord{{Id: 1, Model: []ai.Message{
 		ai.AssistantMessage{Content: []ai.AssistantContentBlock{ai.TextContent{Text: "the reply"}}},
 	}}}
@@ -63,7 +73,7 @@ func testEventWriter(t *testing.T, storage durable.Storage) (*workerEventWriter,
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := writer.file.Close(); err != nil {
+		if err := writer.file.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
 			t.Error(err)
 		}
 	})
@@ -105,6 +115,69 @@ func TestAFailedFlushIsRetried(t *testing.T) {
 	}
 	if err := writer.sync(t.Context()); err != nil || file.syncs != 0 || writer.unsynced {
 		t.Errorf("retried sync = %v, unsynced %v", err, writer.unsynced)
+	}
+}
+
+func TestASyncResumesAfterTheLastEntryWritten(t *testing.T) {
+	writer, path := testEventWriter(t, oneEntry{})
+	if err := writer.sync(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	// Without the ids it has seen, only where it resumes keeps the entry from
+	// being written again.
+	clear(writer.seenEvents)
+	if err := writer.sync(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lines := strings.Count(string(raw), "\n"); lines != 1 {
+		t.Errorf("file has %d lines, want 1: %q", lines, raw)
+	}
+}
+
+// A failure a later sync made good leaves the file whole, so the host's exit
+// does not report it.
+func TestCloseReportsOnlyWhatStillFails(t *testing.T) {
+	writer, path := testEventWriter(t, oneEntry{})
+	writer.file = &failingFile{eventFile: writer.file, writes: 1}
+	writer.Advance(t.Context(), durable.WatchCall[harness.ConversationView]{Kind: durable.WatchCallValue})
+
+	if err := writer.Close(t.Context()); err != nil {
+		t.Errorf("Close = %v after its sync wrote everything", err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lines := strings.Count(string(raw), "\n"); lines != 1 {
+		t.Errorf("file has %d lines, want 1: %q", lines, raw)
+	}
+}
+
+func TestAnUnremovablePartialEventStopsTheWriter(t *testing.T) {
+	writer, path := testEventWriter(t, oneEntry{})
+	writer.file = &failingFile{eventFile: writer.file, writes: 1}
+	writer.path = filepath.Join(t.TempDir(), "gone")
+
+	if err := writer.sync(t.Context()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("sync = %v, want the failed cut", err)
+	}
+	torn, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.sync(t.Context()); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("next sync = %v, want the writer stopped", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(after, torn) {
+		t.Errorf("appended after a partial event: %q", after)
 	}
 }
 

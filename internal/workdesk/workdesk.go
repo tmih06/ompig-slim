@@ -603,7 +603,6 @@ type workerEventWriter struct {
 	next       durable.EntryId
 	seenEvents map[string]struct{}
 	running    map[string]struct{} // tool calls without a result yet
-	lastErr    error
 }
 
 func newWorkerEventWriter(path string, storage durable.Storage, conversation durable.ConversationId) (*workerEventWriter, error) {
@@ -648,11 +647,10 @@ func (w *workerEventWriter) Advance(ctx context.Context, call durable.WatchCall[
 	if call.Kind != durable.WatchCallValue {
 		return
 	}
-	// Nobody waits on a notification: the next sync retries, and Close reports.
-	if err := w.sync(ctx); err != nil && ctx.Err() == nil {
-		w.mu.Lock()
-		defer w.mu.Unlock()
-		w.lastErr = errors.Join(w.lastErr, err)
+	// Nobody waits on a notification, so a failure is not kept: the next sync
+	// retries, and Close syncs once more and returns what still fails.
+	if err := w.sync(ctx); err != nil {
+		return
 	}
 }
 
@@ -750,7 +748,7 @@ func (w *workerEventWriter) Close(ctx context.Context) error {
 	err := w.sync(ctx)
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return errors.Join(w.lastErr, err, w.file.Close())
+	return errors.Join(err, w.file.Close())
 }
 
 // inputEntry places an admitted input as an application entry whose data

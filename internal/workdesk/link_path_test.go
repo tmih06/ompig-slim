@@ -1,10 +1,13 @@
 package workdesk
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -12,7 +15,20 @@ import (
 func TestAnAnswerForAnotherEventsFileMovesNoOffset(t *testing.T) {
 	state := t.TempDir()
 	other := filepath.Join(state, "elsewhere.jsonl")
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	sent := make(chan linkRequest, 1)
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requests.Add(1) > 1 {
+			var request linkRequest
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+				t.Error(err)
+			}
+			sent <- request
+			if _, err := w.Write([]byte(`{}`)); err != nil {
+				t.Error(err)
+			}
+			return
+		}
 		// While the request is held, the assignment lands naming another file,
 		// and the status cannot be read yet.
 		if err := saveAssignment(state, assignment{Version: 1, EventsFile: other}); err != nil {
@@ -32,10 +48,13 @@ func TestAnAnswerForAnotherEventsFileMovesNoOffset(t *testing.T) {
 	if _, err := link.exchange(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if link.eventsPath != other {
-		t.Fatalf("the link never looked: events path %q", link.eventsPath)
+	const line = `{"id":"e1","type":"text","content":"in the other file"}`
+	writeFile(t, other, line+"\n")
+	if _, err := link.exchange(t.Context()); err != nil {
+		t.Fatal(err)
 	}
-	if link.acked != 0 {
-		t.Errorf("acked = %d from the other file's answer, want 0", link.acked)
+	next := <-sent
+	if next.From != 0 || len(next.Events) != 1 || !strings.Contains(string(next.Events[0]), "in the other file") {
+		t.Errorf("then sent from %d: %s; want the other file from its start", next.From, next.Events)
 	}
 }
