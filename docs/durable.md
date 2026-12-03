@@ -28,7 +28,10 @@ ompig-slim durable resume --resident --state /data/workdesk
 ompig-slim durable --help
 ```
 
-Choose an exact configured `provider/model` identity. Credentials and provider
+Choose an exact configured `provider/model` identity. If the model is not in the
+cached catalog (for example, an account-discovered model on a fresh profile),
+durable execution refreshes that provider's catalog with a bounded timeout
+before giving up. Credentials and provider
 configuration use the existing profile, including configured broker-backed
 credentials. No credentials are copied into the workdesk. Project settings,
 model roles, skills, MCP servers, ordinary coding-agent extensions, Code Mode,

@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/MichaelKinsy/PiG/ai"
 	"github.com/MichaelKinsy/PiG/coding"
@@ -36,8 +37,9 @@ const (
 	cmdLink    = "link"
 	statusDone = "done"
 
-	eventToolCall   = "tool_call"
-	eventToolResult = "tool_result"
+	eventToolCall       = "tool_call"
+	eventToolResult     = "tool_result"
+	modelRefreshTimeout = 15 * time.Second
 )
 
 // assignment is the fsynced admission intent. Replaying its request ID bridges a
@@ -278,6 +280,11 @@ func executeWorkdesk(ctx context.Context, opts runOptions, job assignment, out i
 	}
 	defer models.Close()
 	provider, id, _ := strings.Cut(job.Model, "/")
+	if models.GetModel(provider, id) == nil {
+		refreshCtx, cancel := context.WithTimeout(ctx, modelRefreshTimeout)
+		models.Refresh(refreshCtx, ai.ModelsRefreshOptions{Providers: []string{provider}})
+		cancel()
+	}
 	if models.GetModel(provider, id) == nil {
 		return fmt.Errorf("model %s is unavailable; restore its provider configuration before resuming", job.Model)
 	}
