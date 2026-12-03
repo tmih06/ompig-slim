@@ -33,7 +33,11 @@ const (
 	cmdRun     = "run"
 	cmdResume  = "resume"
 	cmdStatus  = "status"
+	cmdLink    = "link"
 	statusDone = "done"
+
+	eventToolCall   = "tool_call"
+	eventToolResult = "tool_result"
 )
 
 // assignment is the fsynced admission intent. Replaying its request ID bridges a
@@ -111,6 +115,8 @@ type runOptions struct {
 	eventsPath  string
 	controlPath string
 	resident    bool
+	linkURL     string
+	tokenPath   string
 	job         assignment
 }
 
@@ -121,10 +127,10 @@ func parseRunOptions(args []string) (runOptions, error) {
 		}
 	}
 	if len(args) == 0 {
-		return runOptions{}, errors.New("usage: durable run|resume|status --state DIR [options]")
+		return runOptions{}, errors.New("usage: durable run|resume|status|link --state DIR [options]")
 	}
 	opts := runOptions{command: args[0]}
-	if opts.command != cmdRun && opts.command != cmdResume && opts.command != cmdStatus {
+	if opts.command != cmdRun && opts.command != cmdResume && opts.command != cmdStatus && opts.command != cmdLink {
 		return runOptions{}, fmt.Errorf("unknown durable command %q", opts.command)
 	}
 	flags := flag.NewFlagSet("durable "+opts.command, flag.ContinueOnError)
@@ -135,6 +141,10 @@ func parseRunOptions(args []string) (runOptions, error) {
 	flags.StringVar(&opts.controlPath, "control-file", "", "read supplemental prompts as JSONL")
 	if opts.command == cmdRun || opts.command == cmdResume {
 		flags.BoolVar(&opts.resident, "resident", false, "keep the worker alive across turns")
+	}
+	if opts.command == cmdLink {
+		flags.StringVar(&opts.linkURL, "url", "", "controller link endpoint (required)")
+		flags.StringVar(&opts.tokenPath, "token-file", "", "file holding the bearer token (required)")
 	}
 	if opts.command == cmdRun {
 		flags.StringVar(&opts.job.CWD, "cwd", "", "repository directory (required)")
@@ -172,7 +182,10 @@ func parseRunOptions(args []string) (runOptions, error) {
 			return runOptions{}, err
 		}
 	} else if flags.NArg() != 0 {
-		return runOptions{}, errors.New("resume/status accept no prompt")
+		return runOptions{}, errors.New("resume/status/link accept no prompt")
+	}
+	if opts.command == cmdLink && (opts.linkURL == "" || opts.tokenPath == "") {
+		return runOptions{}, errors.New("link requires --url and --token-file")
 	}
 	return opts, nil
 }
@@ -186,10 +199,13 @@ func Run(ctx context.Context, args []string, out io.Writer) (runErr error) {
 		return err
 	}
 	if opts.help {
-		if _, err = fmt.Fprintln(out, "usage: ompig-slim durable run --state DIR --cwd REPO --model PROVIDER/MODEL --request-id ID [--max-turns 100] [--resident] [--events-file FILE] [--control-file FILE] PROMPT\n       ompig-slim durable resume --state DIR [--resident] [--events-file FILE] [--control-file FILE]\n       ompig-slim durable status --state DIR [--events-file FILE]"); err != nil {
+		if _, err = fmt.Fprintln(out, "usage: ompig-slim durable run --state DIR --cwd REPO --model PROVIDER/MODEL --request-id ID [--max-turns 100] [--resident] [--events-file FILE] [--control-file FILE] PROMPT\n       ompig-slim durable resume --state DIR [--resident] [--events-file FILE] [--control-file FILE]\n       ompig-slim durable status --state DIR [--events-file FILE]\n       ompig-slim durable link --state DIR --url URL --token-file FILE [--events-file FILE] [--control-file FILE]"); err != nil {
 			return fmt.Errorf("write durable usage: %w", err)
 		}
 		return nil
+	}
+	if opts.command == cmdLink {
+		return newLinker(opts, os.Stderr).run(ctx)
 	}
 	if opts.command == cmdStatus {
 		job, loadErr := loadAssignment(opts.statePath)
@@ -322,7 +338,17 @@ func executeWorkdesk(ctx context.Context, opts runOptions, job assignment, out i
 		if controlPath == "" {
 			controlPath = filepath.Join(opts.statePath, defaultControlFile)
 		}
-		return runResident(ctx, h, root, storage, eventWriter, opts.statePath, eventsPath, controlPath, job, out)
+		stopCtx, stop := context.WithCancelCause(ctx)
+		defer stop(nil)
+		stopper := &residentStopper{
+			busy: func() bool { return eventWriter != nil && eventWriter.toolRunning() },
+			stop: func() { stop(errStopRequested) },
+		}
+		err = runResident(stopCtx, h, root, storage, eventWriter, opts.statePath, eventsPath, controlPath, job, out, stopper)
+		if errors.Is(context.Cause(stopCtx), errStopRequested) {
+			return nil
+		}
+		return err
 	}
 	return runOneShot(ctx, h, root, storage, eventWriter, opts.statePath, eventsPath, opts.controlPath, job, out)
 }
@@ -351,7 +377,7 @@ func runOneShot(
 			return err
 		}
 		summary := summarizeSubmissions(records, job)
-		startControlWatcher(loopCtx, &wg, root, controlPath, job.RequestID, summary.admittedSeq, nil)
+		startControlWatcher(loopCtx, &wg, root, controlPath, job.RequestID, summary.admittedSeq, nil, nil)
 	}
 	submission, err := root.Submit(ctx, durable.SubmissionDraft{Type: durable.SubmissionTypeInput, Content: ai.UserText(job.Prompt), RequestId: &job.RequestID})
 	if err != nil {
@@ -399,6 +425,7 @@ type controlMessage struct {
 	ID      string `json:"id,omitempty"`
 	Content string `json:"content"`
 	Text    string `json:"text,omitempty"`
+	Stop    bool   `json:"stop,omitempty"` // end a resident worker
 	offset  int64  // byte position of the line in the control file
 }
 
@@ -426,7 +453,7 @@ func decodeControlMessages(data []byte, base int64) ([]controlMessage, int64) {
 			continue
 		}
 		text := message.messageText()
-		if strings.TrimSpace(text) == "" {
+		if strings.TrimSpace(text) == "" && !message.Stop {
 			continue
 		}
 		message.Content = text
@@ -542,6 +569,7 @@ type workerEventWriter struct {
 	file       *os.File
 	seen       map[durable.EntryId]struct{}
 	seenEvents map[string]struct{}
+	running    map[string]struct{} // tool calls without a result yet
 	lastErr    error
 }
 
@@ -569,6 +597,7 @@ func newWorkerEventWriter(path string) (*workerEventWriter, error) {
 		file:       file,
 		seen:       make(map[durable.EntryId]struct{}),
 		seenEvents: seenEvents,
+		running:    make(map[string]struct{}),
 	}, nil
 }
 
@@ -591,6 +620,12 @@ func (w *workerEventWriter) writeEntries(entries []durable.EntryRecord) {
 		for messageIndex, message := range entry.Model {
 			for eventIndex, event := range workerEventsFromMessage(message) {
 				event.ID = fmt.Sprintf("%d:%d:%d", entry.Id, messageIndex, eventIndex)
+				switch event.Type {
+				case eventToolCall:
+					w.running[event.CallID] = struct{}{}
+				case eventToolResult:
+					delete(w.running, event.CallID)
+				}
 				if _, dup := w.seenEvents[event.ID]; dup {
 					continue
 				}
@@ -623,6 +658,12 @@ func (w *workerEventWriter) flushEntry(ctx context.Context, storage durable.Stor
 	w.writeEntries([]durable.EntryRecord{entry.Entry})
 }
 
+func (w *workerEventWriter) toolRunning() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return len(w.running) > 0
+}
+
 func (w *workerEventWriter) End(durable.WatchEnd) {}
 
 func (w *workerEventWriter) Close() error {
@@ -640,7 +681,7 @@ func workerEventsFromMessage(message ai.Message) []WorkerEvent {
 			case ai.TextContent:
 				events = append(events, WorkerEvent{Type: "text", Content: block.Text})
 			case ai.ToolCall:
-				events = append(events, WorkerEvent{Type: "tool_call", CallID: block.ID, Tool: block.Name, Input: block.Arguments})
+				events = append(events, WorkerEvent{Type: eventToolCall, CallID: block.ID, Tool: block.Name, Input: block.Arguments})
 			}
 		}
 		if value.Provider != "" || value.Model != "" || value.Usage.TotalTokens > 0 {
@@ -654,7 +695,7 @@ func workerEventsFromMessage(message ai.Message) []WorkerEvent {
 		return events
 	case ai.ToolResultMessage:
 		payload, _ := json.Marshal(value.Content)
-		return []WorkerEvent{{Type: "tool_result", CallID: value.ToolCallID, Tool: value.ToolName, Output: string(payload)}}
+		return []WorkerEvent{{Type: eventToolResult, CallID: value.ToolCallID, Tool: value.ToolName, Output: string(payload)}}
 	default:
 		return nil
 	}

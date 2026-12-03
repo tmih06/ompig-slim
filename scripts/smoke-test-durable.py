@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
@@ -424,11 +425,114 @@ def resident(binary):
         thread.join()
 
 
+def link(binary):
+    """Drive a resident worker over the link: deliver a message, then stop it."""
+    finished = threading.Event()
+    seen = {"events": {}, "statuses": [], "requests": 0, "turn_two_at": None, "sent_at": None}
+
+    class Model(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            """Keep successful smoke output deterministic and free of HTTP logs."""
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            answer(self, "second answer" if "and again" in request_text(body) else "first answer")
+
+    class Controller(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            """Keep successful smoke output deterministic and free of HTTP logs."""
+
+        def do_POST(self):
+            assert self.headers["Authorization"] == "Bearer fixture-placeholder"
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            status = body["status"]
+            seen["requests"] += 1
+            seen["statuses"].append(status)
+            for event in body["events"]:
+                seen["events"][event["offset"]] = event
+            reply = {"ackedOffset": max(seen["events"], default=0), "messages": [], "stop": False}
+            if status.get("waiting") and status.get("turn") == 1 and body["after"] == 0:
+                seen["sent_at"] = time.monotonic()
+                reply["messages"] = [{"seq": 1, "id": "m-1", "text": "and again"}]
+            elif status.get("waiting") and status.get("turn") == 2 and status.get("last_seq") == 1:
+                seen["turn_two_at"] = seen["turn_two_at"] or time.monotonic()
+                reply["stop"] = True
+                finished.set()
+            elif not body["events"]:
+                finished.wait(5)
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps(reply).encode())
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # the link abandons a held request when it has news
+
+    servers = [ThreadingHTTPServer(("127.0.0.1", 0), handler) for handler in (Model, Controller)]
+    threads = [threading.Thread(target=server.serve_forever, daemon=True) for server in servers]
+    for thread in threads:
+        thread.start()
+    processes = []
+    try:
+        with tempfile.TemporaryDirectory(prefix="ompig-durable-link-") as directory:
+            root = Path(directory)
+            profile, workspace, state = root / "profile", root / "repo", root / "state"
+            profile.mkdir()
+            workspace.mkdir()
+            (profile / "models.json").write_text(json.dumps({"providers": {"desk-fixture": {
+                "api": "openai-completions",
+                "baseUrl": f"http://127.0.0.1:{servers[0].server_port}/v1",
+                "apiKey": "fixture-key",
+                "models": [{"id": "fixture", "name": "fixture", "contextWindow": 128000, "maxTokens": 1024}],
+            }}}))
+            (root / "token").write_text("fixture-placeholder\n")
+            env = {**os.environ, "PIG_HOME": str(root / "home"),
+                   "OMPIG_SLIM_CODING_AGENT_DIR": str(profile), "PI_OFFLINE": "1",
+                   "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}
+            for key in list(env):
+                if key.startswith("OMPIG_BROKER_"):
+                    del env[key]
+            commands = [
+                [binary, "durable", "run", "--resident", "--state", str(state), "--cwd", str(workspace),
+                 "--model", "desk-fixture/fixture", "--request-id", "smoke-link",
+                 "--events-file", str(state / "events.jsonl"),
+                 "--control-file", str(state / "control.jsonl"), "Answer"],
+                [binary, "durable", "link", "--state", str(state),
+                 "--url", f"http://127.0.0.1:{servers[1].server_port}/v1/link/smoke",
+                 "--token-file", str(root / "token")],
+            ]
+            for command in commands:
+                processes.append(subprocess.Popen(command, env=env, stdout=subprocess.DEVNULL,
+                                                  stderr=subprocess.PIPE, text=True))
+            assert finished.wait(40), f"the second turn never arrived: {seen['statuses'][-3:]}"
+            for name, process in zip(("worker", "link"), processes):
+                _, errors = process.communicate(timeout=15)
+                assert process.returncode == 0, f"{name} exited {process.returncode}: {errors}"
+            took = seen["turn_two_at"] - seen["sent_at"]
+            assert took < 5, f"the second turn took {took:.1f}s to reach the controller"
+            lines = (state / "events.jsonl").read_bytes().splitlines()
+            assert len(seen["events"]) == len(lines), (len(seen["events"]), len(lines))
+            assert max(seen["events"]) == (state / "events.jsonl").stat().st_size
+            print(f"durable CLI: link delivery, {len(lines)} events, status and stop passed "
+                  f"({seen['requests']} requests, second turn in {took:.2f}s)")
+    finally:
+        finished.set()
+        for process in processes:
+            if process.poll() is None:
+                process.kill()
+                process.communicate(timeout=10)
+        for server, thread in zip(servers, threads):
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
+
 def run(binary):
     crash(binary)
     print("durable CLI: SIGKILL recovery, deduplication and status passed")
     compaction(binary)
     resident(binary)
+    link(binary)
     version = subprocess.check_output([binary, "--version"], text=True, timeout=10).strip()
     assert version and version[0].isdigit(), version
 
