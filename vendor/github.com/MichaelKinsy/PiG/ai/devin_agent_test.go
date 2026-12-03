@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // --- Fake server -------------------------------------------------------------
@@ -725,6 +726,34 @@ func TestDevinStreamTrailerError(t *testing.T) {
 	}
 	if result.final != nil {
 		t.Fatalf("unexpected final %#v", result.final)
+	}
+}
+
+func TestDevinFreeModelLimitTrailerPreservesResetDeadline(t *testing.T) {
+	fake := newDevinFakeServer(t)
+	fake.chatTrailer = `{"error":{"code":"resource_exhausted","message":"Reached free model rate limit. Please switch to a different model. Your limit will reset in 22 minutes (at 14:36 UTC).","details":[]}}`
+	model := devinTestModel(fake.URL, nil)
+	provider := devinTestProvider(t, fake, model, "key")
+	defer provider.Close()
+
+	result := devinTestRunStream(t, provider, devinTestTranscript(), StreamOptions{})
+	if result.streamErr == nil {
+		t.Fatal("expected trailer error")
+	}
+	if !IsRetryableAssistantError(*result.streamErr) {
+		t.Fatalf("free model limit must stay retryable: %+v", result.streamErr)
+	}
+	failure := ProviderFailureForMessage(*result.streamErr)
+	if failure.Kind != "rate_limit" {
+		t.Fatalf("failure kind = %q, want rate_limit", failure.Kind)
+	}
+	remaining := time.Duration(failure.RetryAt-time.Now().UnixMilli()) * time.Millisecond
+	if remaining < 21*time.Minute || remaining > 22*time.Minute {
+		t.Fatalf("reset deadline remaining = %v, want about 22 minutes (%+v)", remaining, failure)
+	}
+	delay := RetryDelayForAssistant(RetryPolicy{BaseDelayMs: 1000}, 1, *result.streamErr)
+	if delay < int((21*time.Minute).Milliseconds()) || delay > int((22*time.Minute).Milliseconds()) {
+		t.Fatalf("retry delay = %dms, want about 22 minutes", delay)
 	}
 }
 
