@@ -13,11 +13,14 @@ import (
 
 // ProviderFailure contains recovery facts, never response bodies or credentials.
 // RetryAt is an evidence-backed deadline in epoch milliseconds, not a local cooldown.
+// UsageReset reports that the error text states a usage-limit reset for this
+// deadline, distinguishing it from an ordinary throttle backoff.
 type ProviderFailure struct {
-	Kind    string `json:"kind"`
-	Status  int    `json:"status,omitempty"`
-	Code    string `json:"code,omitempty"`
-	RetryAt int64  `json:"retryAt,omitempty"`
+	Kind       string `json:"kind"`
+	Status     int    `json:"status,omitempty"`
+	Code       string `json:"code,omitempty"`
+	RetryAt    int64  `json:"retryAt,omitempty"`
+	UsageReset bool   `json:"usageReset,omitempty"`
 }
 
 // ProviderFailureRetryRule defines retry eligibility and delay bounds for one
@@ -77,10 +80,14 @@ func isOverloadedFailure(failure ProviderFailure, errorMessage string) bool {
 // ProviderFailureRetryRuleFor returns the retry policy for one classified
 // failure and its optional display message.
 func ProviderFailureRetryRuleFor(failure ProviderFailure, errorMessage string) ProviderFailureRetryRule {
+	rule := providerFailureRetryRules[failure.Kind]
 	if isOverloadedFailure(failure, errorMessage) {
-		return providerFailureOverloadedRule
+		rule = providerFailureOverloadedRule
 	}
-	return providerFailureRetryRules[failure.Kind]
+	if failure.Kind == "rate_limit" && failure.UsageReset && failure.RetryAt > 0 {
+		rule.AllowBeyondMaxWait = true
+	}
+	return rule
 }
 
 func (failure ProviderFailure) Retryable() bool {
@@ -155,9 +162,11 @@ func classifyProviderFailureAt(err error, now time.Time) ProviderFailure {
 	}](err); ok {
 		failure.Status = response.HTTPStatusCode()
 	}
-	wait = max(wait, bodyWait, ProviderRetryHintDelay(text))
+	hint := parseProviderRetryHint(text)
+	wait = max(wait, bodyWait, hint.delay)
 	if wait > 0 {
 		failure.RetryAt = now.Add(wait).UnixMilli()
+		failure.UsageReset = hint.usageReset
 	}
 	lower := strings.ToLower(failure.Code + " " + text)
 	switch {
@@ -268,6 +277,9 @@ func RecordProviderFailure(message *AssistantMessage, err error) {
 		return
 	}
 	details := map[string]any{"kind": failure.Kind, "status": failure.Status, "code": failure.Code, "retryAt": failure.RetryAt}
+	if failure.UsageReset {
+		details["usageReset"] = true
+	}
 	AppendAssistantMessageDiagnostic(message, AssistantMessageDiagnostic{Type: "provider_failure", Timestamp: time.Now().UnixMilli(), Details: details})
 }
 
