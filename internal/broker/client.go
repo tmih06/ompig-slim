@@ -336,17 +336,42 @@ func (c *Client) saveState(name string, state fileState) error {
 // readLocal reads bounded regular files; symlinks are refused rather than
 // reading secrets outside the opted-in profile through an unexpected link.
 func readLocal(path string) ([]byte, error) {
-	info, err := os.Lstat(path)
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() || info.Size() > maxItemBytes {
-		return nil, fmt.Errorf("not a bounded regular profile file: %s", path)
-	}
-	return os.ReadFile(path)
+	dir := filepath.Dir(path)
+	base := filepath.Base(path)
+	var data []byte
+	err := retryTransientFile(isTransientReadError, func() error {
+		root, err := os.OpenRoot(dir)
+		if errors.Is(err, os.ErrNotExist) {
+			data = nil
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		defer root.Close()
+		info, err := root.Lstat(base)
+		if errors.Is(err, os.ErrNotExist) {
+			data = nil
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() || info.Size() > maxItemBytes {
+			return fmt.Errorf("not a bounded regular profile file: %s", path)
+		}
+		raw, err := root.ReadFile(base)
+		if errors.Is(err, os.ErrNotExist) {
+			data = nil
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		data = raw
+		return nil
+	}, nil)
+	return data, err
 }
 
 // SyncFiles reconciles independent documents with CAS. Concurrent edits of the
