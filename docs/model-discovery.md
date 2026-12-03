@@ -58,10 +58,12 @@ Entries locked behind a higher plan or unknown requirement (any non-null
 are excluded, so a free-tier account lists only the models it can actually run
 (such as `zai-glm-5-3-flash-vibe-free`) instead of the full bundled catalog.
 Discovered models keep Mistral's `openai-completions` transport and
-compatibility flags, zero out token costs for `-free`/`-vibe-free` IDs, and
-fall back to the bundled catalog before the first successful fetch. The roster
-is scoped per account/key and endpoint and restored offline from
-`models-store.json`.
+compatibility flags (matching `mistralai/mistral-vibe` headers, `call_source`
+attribution metadata, omitting `stream_options` and default `max_tokens`, and
+isolating `-vibe-free`/`-free` quota and model-policy blocks from paid-model
+rejections), zero out token costs for `-free`/`-vibe-free` IDs, and fall back
+to the bundled catalog before the first successful fetch. The roster is scoped
+per account/key and endpoint and restored offline from `models-store.json`.
 
 The ClinePass catalog omits `cline-free/` promotions. [Cline reserves those
 models for its IDE extension and CLI](https://docs.cline.bot/getting-started/free-models#api-access).

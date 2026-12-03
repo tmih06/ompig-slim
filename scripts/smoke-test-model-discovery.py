@@ -239,9 +239,9 @@ def interactive(binary, root, env, provider, model):
 
 
 def run_mistral(binary):
-    """Verify Mistral Vibe /v1/model-catalog free-tier discovery, filtering, offline restore, and streaming."""
+    """Verify Mistral Vibe /v1/model-catalog free-tier discovery, Vibe wire headers/metadata, paid-block isolation, offline restore, and streaming."""
     requests = []
-    chat_models = []
+    chat_requests = []
     free_token = "mistral-free-fixture-token"
     env_token = "mistral-env-fixture-token"
 
@@ -257,6 +257,10 @@ def run_mistral(binary):
             if auth not in (f"Bearer {free_token}", f"Bearer {env_token}"):
                 self.send_error(401)
                 return
+            ua = self.headers.get("User-Agent", "")
+            if not ua.startswith("mistral-client-python/Mistral-Vibe/"):
+                self.send_error(403, f"unexpected User-Agent: {ua}")
+                return
             requests.append((auth, self.path))
             body = json.dumps({
                 "models": [
@@ -266,7 +270,7 @@ def run_mistral(binary):
                         "aliases": ["zai-glm-5-3-flash"],
                         "recommended": True,
                         "max_context_length": 1048576,
-                        "parameters": {"reasoning": ["none", "low", "high", "max"]},
+                        "parameters": {},
                         "capabilities": {"completion_chat": True, "function_calling": True, "vision": True},
                         "requires": None,
                         "provider": "mistral",
@@ -294,7 +298,55 @@ def run_mistral(binary):
             if self.path != "/v1/chat/completions" or auth not in (f"Bearer {free_token}", f"Bearer {env_token}"):
                 self.send_error(401)
                 return
-            chat_models.append(payload.get("model"))
+            model = payload.get("model")
+            if model == "devstral-medium-latest":
+                err = json.dumps({
+                    "object": "error",
+                    "message": "API budget exhausted.",
+                    "type": "billing_api_budget_exhausted",
+                    "code": "2303",
+                }).encode()
+                self.send_response(402)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(err)))
+                self.end_headers()
+                self.wfile.write(err)
+                return
+            if model == "mistral-large-latest":
+                err = json.dumps({"message": "Model not available on Free plan"}).encode()
+                self.send_response(403)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(err)))
+                self.end_headers()
+                self.wfile.write(err)
+                return
+            ua = self.headers.get("User-Agent", "")
+            accept = self.headers.get("Accept", "")
+            meta = payload.get("metadata") or {}
+            if (
+                not ua.startswith("mistral-client-python/Mistral-Vibe/")
+                or accept != "text/event-stream"
+                or meta.get("call_source") != "vibe_code"
+                or "stream_options" in payload
+                or "max_tokens" in payload
+                or payload.get("reasoning_effort") == "medium"
+            ):
+                err = json.dumps({
+                    "message": "Vibe contract violation",
+                    "ua": ua,
+                    "accept": accept,
+                    "metadata": meta,
+                    "has_stream_options": "stream_options" in payload,
+                    "has_max_tokens": "max_tokens" in payload,
+                    "reasoning_effort": payload.get("reasoning_effort"),
+                }).encode()
+                self.send_response(400)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(err)))
+                self.end_headers()
+                self.wfile.write(err)
+                return
+            chat_requests.append((model, dict(self.headers), payload))
             chunks = [
                 {"choices": [{"delta": {"content": [{"type": "thinking", "thinking": [
                     {"type": "text", "text": "Free tier reasoning."}]}]}}]},
@@ -355,6 +407,23 @@ def run_mistral(binary):
                                "expires": int((time.time() + 3600) * 1000),
                            }), "free-user"))
 
+            direct = subprocess.run(
+                [str(binary), "-ne", "-p", "--model", "mistral/zai-glm-5-3-flash-vibe-free", "Say hello."],
+                cwd=root, env=env, capture_output=True, text=True, timeout=45,
+            )
+            assert direct.returncode == 0, (direct.stdout, direct.stderr)
+            assert "Mistral free tier ok." in direct.stdout, direct.stdout
+            assert "not found for provider" not in direct.stderr, direct.stderr
+            assert chat_requests[-1][0] == "zai-glm-5-3-flash-vibe-free", chat_requests[-1]
+            assert chat_requests[-1][2].get("reasoning_effort") == "high", chat_requests[-1][2]
+
+            for paid_model in ("mistral/devstral-medium-latest", "mistral/mistral-large-latest"):
+                paid = subprocess.run(
+                    [str(binary), "--offline", "-ne", "-p", "--model", paid_model, "Say hello."],
+                    cwd=root, env=env, capture_output=True, text=True, timeout=45,
+                )
+                assert paid.returncode != 0, f"expected paid {paid_model} failure"
+
             listed = command("--list-models")
             ids = mistral_ids(listed)
             assert ids == {"zai-glm-5-3-flash-vibe-free"}, f"expected only free-tier model, got {ids}\n{listed}"
@@ -366,7 +435,7 @@ def run_mistral(binary):
 
             answer = command("--offline", "-ne", "-p", "--model", "mistral/zai-glm-5-3-flash-vibe-free", "Say hello.")
             assert "Mistral free tier ok." in answer, answer
-            assert chat_models[-1] == "zai-glm-5-3-flash-vibe-free", chat_models
+            assert chat_requests[-1][0] == "zai-glm-5-3-flash-vibe-free", chat_requests[-1]
 
             interactive(binary, root, env, "mistral", "zai-glm-5-3-flash-vibe-free")
 

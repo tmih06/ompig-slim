@@ -163,8 +163,15 @@ func decodeJWTPayload(segment string) ([]byte, error) {
 }
 
 // AccountQuotaScope is OMP's quota scope for one model, keeping Codex chat and Spark meters
-// separate. Providers without a per-model meter use the unscoped ("") block.
+// separate and isolating Mistral free-tier models from paid budget exhaustion. Providers
+// without a per-model meter use the unscoped ("") block.
 func AccountQuotaScope(provider, modelID string) string {
+	if provider == mistralProviderID {
+		if mistralIsFreeModelID(AccountPolicyModelID(modelID)) {
+			return "free"
+		}
+		return "paid"
+	}
 	if !isCodexAccountProvider(provider) {
 		return ""
 	}
@@ -181,7 +188,7 @@ func AccountRequestBlockScopes(provider, modelID string) []string {
 	if isCodexAccountProvider(provider) {
 		scopes = append(scopes, "shared")
 	}
-	if isCodexAccountProvider(provider) || provider == "cursor" {
+	if isCodexAccountProvider(provider) || provider == "cursor" || provider == mistralProviderID {
 		scopes = append(scopes, "model-policy:"+id)
 	}
 	return scopes
@@ -286,6 +293,9 @@ func accountFailureBlockAt(provider, modelID, message string, status int, retryA
 		return &AccountFailureScope{Scope: "auth", Until: now + MinAccountBlockMs}
 	}
 	if kind == "permission" || status == 403 || accountPolicyDeniedAccount.MatchString(message) {
+		if provider == mistralProviderID && !accountPolicyDeniedAccount.MatchString(message) {
+			return &AccountFailureScope{Scope: "model-policy:" + id, Until: now + MinAccountBlockMs}
+		}
 		return &AccountFailureScope{Scope: "account-policy", Until: now + MinAccountBlockMs}
 	}
 	if kind == "quota" || IsAccountQuotaErrorMessage(message) || (status == 429 && !accountPolicyConcurrency.MatchString(message)) {

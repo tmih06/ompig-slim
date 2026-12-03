@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/MichaelKinsy/PiG/ai"
 	"github.com/MichaelKinsy/PiG/coding"
@@ -231,7 +232,7 @@ func selectStartupModel(ctx context.Context, options startupModelOptions, settin
 	}
 	var result startupModel
 	result.Role, _ = modelroles.Role(options.CLIModel)
-	selected, err := selectSessionOptionModel(rt, modelRuntime, options, settings, &result)
+	selected, err := selectSessionOptionModel(ctx, rt, modelRuntime, services, options, settings, &result)
 	if err != nil {
 		result.Errors = append(result.Errors, err)
 	}
@@ -333,7 +334,7 @@ func selectStartupModel(ctx context.Context, options startupModelOptions, settin
 
 // selectSessionOptionModel mirrors upstream main.ts buildSessionOptions: the
 // explicit --model resolution. It records thinking and diagnostics in result.
-func selectSessionOptionModel(rt *startupModelRuntime, modelRuntime *coding.ModelRuntime, options startupModelOptions, settings codingagent.Settings, result *startupModel) (*codingagent.RuntimeModel, error) {
+func selectSessionOptionModel(ctx context.Context, rt *startupModelRuntime, modelRuntime *coding.ModelRuntime, services *coding.AgentSessionServices, options startupModelOptions, settings codingagent.Settings, result *startupModel) (*codingagent.RuntimeModel, error) {
 	if model, thinking, ok := testFauxCLIModel(options); ok {
 		result.Thinking = thinking
 		return model, nil
@@ -363,6 +364,9 @@ func selectSessionOptionModel(rt *startupModelRuntime, modelRuntime *coding.Mode
 			}
 		}
 		resolved := coding.ResolveCliModel(coding.ResolveCliModelOptions{CliProvider: options.CLIProvider, CliModel: options.CLIModel, CliThinking: ai.ThinkingLevel(options.CLIThinking), InlineApiKey: options.APIKey != "", ModelRuntime: modelRuntime})
+		if refreshed, ok := refreshUnresolvedCLIModel(ctx, rt, modelRuntime, services, options, resolved); ok {
+			resolved = refreshed
+		}
 		if resolved.Warning != "" {
 			result.Warnings = append(result.Warnings, resolved.Warning)
 		}
@@ -380,6 +384,48 @@ func selectSessionOptionModel(rt *startupModelRuntime, modelRuntime *coding.Mode
 		}
 	}
 	return nil, cliErr
+}
+
+// refreshUnresolvedCLIModel performs a bounded single-provider catalog refresh
+// when an explicit --model misses the local catalog on a live-discovered
+// provider (such as mistral/zai-glm-5-3-flash-vibe-free before --list-models).
+func refreshUnresolvedCLIModel(ctx context.Context, rt *startupModelRuntime, modelRuntime *coding.ModelRuntime, services *coding.AgentSessionServices, options startupModelOptions, resolved coding.ResolveCliModelResult) (coding.ResolveCliModelResult, bool) {
+	if (resolved.Warning == "" && resolved.Error == "") || options.APIKey != "" || !codingagent.ModelNetworkEnabled() || services == nil || services.Registry() == nil {
+		return coding.ResolveCliModelResult{}, false
+	}
+	providerID := strings.ToLower(strings.TrimSpace(options.CLIProvider))
+	if providerID == "" && resolved.Model != nil {
+		providerID = resolved.Model.ProviderMeta.ProviderID
+	}
+	if providerID == "" && rt != nil && rt.HasConfiguredAuth("mistral") {
+		providerID = "mistral"
+	}
+	if providerID == "" {
+		return coding.ResolveCliModelResult{}, false
+	}
+	typed := services.Registry().ModelRegistry.GetTypedProvider(providerID, nil)
+	if typed == nil || typed.ModelCatalog == nil {
+		return coding.ResolveCliModelResult{}, false
+	}
+	refreshCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	force := true
+	services.Registry().ModelRegistry.RefreshCatalogs(refreshCtx, codingagent.CatalogRefreshOptions{
+		AllowNetwork: true,
+		Force:        &force,
+		Providers:    []string{providerID},
+	})
+	retried := coding.ResolveCliModel(coding.ResolveCliModelOptions{
+		CliProvider:  options.CLIProvider,
+		CliModel:     options.CLIModel,
+		CliThinking:  ai.ThinkingLevel(options.CLIThinking),
+		InlineApiKey: false,
+		ModelRuntime: modelRuntime,
+	})
+	if retried.Model != nil && retried.Warning == "" && retried.Error == "" {
+		return retried, true
+	}
+	return coding.ResolveCliModelResult{}, false
 }
 
 // testFauxCLIModel selects the test-only test-faux provider for a --model naming it, without the registry resolution a real --model takes
