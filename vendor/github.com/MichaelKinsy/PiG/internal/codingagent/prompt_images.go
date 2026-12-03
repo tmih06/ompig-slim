@@ -13,10 +13,7 @@ import (
 // NormalizePromptContent applies the given model's profile once, before new
 // images enter history. Prompt failures become text hints, unlike tool results.
 func NormalizePromptContent(content []ai.UserContentBlock, autoResize bool, model *ai.Model, processImage imageprocessing.ProcessImageFunc) []ai.UserContentBlock {
-	var options *ai.ModelImageResizeOptions
-	if model != nil && model.InputLimits != nil && model.InputLimits.Images != nil {
-		options = model.InputLimits.Images.Resize
-	}
+	options := promptImageResizeOptions(model)
 	normalized := make([]ai.UserContentBlock, 0, len(content))
 	var hints []string
 	for _, block := range content {
@@ -48,6 +45,13 @@ func NormalizePromptContent(content []ai.UserContentBlock, autoResize bool, mode
 		}
 	}
 	return append([]ai.UserContentBlock{ai.TextContent{Text: hintText}}, normalized...)
+}
+
+func promptImageResizeOptions(model *ai.Model) *ai.ModelImageResizeOptions {
+	if model != nil && model.InputLimits != nil && model.InputLimits.Images != nil {
+		return model.InputLimits.Images.Resize
+	}
+	return nil
 }
 
 func promptContent(text string, images []ai.ImageContent) ai.UserContentBlocks {

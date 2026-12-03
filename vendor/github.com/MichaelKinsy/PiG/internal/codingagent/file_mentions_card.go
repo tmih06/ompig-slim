@@ -105,6 +105,11 @@ func fileMentionDetail(mention FileMention) string {
 		return "skipped: binary, " + tools.FormatSize(int(mention.ByteSize))
 	case "fetchFailed":
 		return "fetch failed"
+	case "imageFailed":
+		return "skipped: image processing"
+	}
+	if mention.ImageAttached {
+		return "image attached"
 	}
 	if mention.IsURL {
 		if mention.LineCount == 1 {
