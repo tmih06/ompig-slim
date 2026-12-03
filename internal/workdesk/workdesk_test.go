@@ -15,6 +15,7 @@ import (
 	"time"
 
 	_ "github.com/MichaelKinsy/PiG/ai/all"
+	"ompig-slim/internal/privatefs"
 	"ompig-slim/internal/workdesk"
 )
 
@@ -225,4 +226,160 @@ func TestEventsFilePreservesExistingParentPermissions(t *testing.T) {
 	}
 	assertPrivatePath(t, missingDir)
 	assertPrivatePath(t, nestedEventsPath)
+}
+
+func unsetEnvForTest(t *testing.T, key string) {
+	t.Helper()
+	prev, existed := os.LookupEnv(key)
+	if err := os.Unsetenv(key); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if existed {
+			_ = os.Setenv(key, prev)
+		} else {
+			_ = os.Unsetenv(key)
+		}
+	})
+}
+
+func seedFreshMetadataSnapshot(t *testing.T, agentDir string) {
+	t.Helper()
+	now := time.Now().UnixMilli()
+	raw, err := json.Marshal(map[string]any{
+		"version":   1,
+		"fetchedAt": now,
+		"checkedAt": now,
+		"rows":      []any{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(agentDir, "models-metadata.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRunRefreshesAccountCatalogWhenModelNotCached(t *testing.T) {
+	unsetEnvForTest(t, "PI_OFFLINE")
+	unsetEnvForTest(t, "PIG_OFFLINE")
+	home := t.TempDir()
+	agentDir := filepath.Join(home, "agent")
+	t.Setenv("PIG_HOME", home)
+	t.Setenv("PIG_CODING_AGENT_DIR", agentDir)
+	t.Setenv("OMPIG_SLIM_CODING_AGENT_DIR", agentDir)
+	t.Setenv("MISTRAL_API_KEY", "fixture-mistral-key")
+	if err := privatefs.EnsurePrivateDir(agentDir); err != nil {
+		t.Fatal(err)
+	}
+	seedFreshMetadataSnapshot(t, agentDir)
+	var catalogCalls, chatCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/model-catalog":
+			catalogCalls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"models":[{"id":"discovered-account-model","label":"Discovered","max_context_length":128000,"capabilities":{"completion_chat":true,"function_calling":true}}]}`))
+		case "/v1/chat/completions":
+			chatCalls.Add(1)
+			answer(w, "discovered answer")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	modelsRaw, err := json.Marshal(map[string]any{
+		"providers": map[string]any{
+			"mistral": map[string]any{"baseUrl": server.URL + "/v1"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(agentDir, "models.json"), modelsRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	state, cwd := t.TempDir(), t.TempDir()
+	args := []string{"run", "--state", state, "--cwd", cwd, "--model", "mistral/discovered-account-model", "--request-id", "discover-1", "Say hi"}
+	var out bytes.Buffer
+	if err := workdesk.Run(t.Context(), args, &out); err != nil {
+		t.Fatalf("durable run with uncached account model failed: %v", err)
+	}
+	var result workdesk.Result
+	if err := json.Unmarshal(out.Bytes(), &result); err != nil {
+		t.Fatalf("decode receipt: %v\n%s", err, out.String())
+	}
+	if result.Status != "done" || !strings.Contains(result.Answer, "discovered answer") {
+		t.Fatalf("unexpected receipt: %+v", result)
+	}
+	if catalogCalls.Load() != 1 || chatCalls.Load() != 1 {
+		t.Fatalf("catalog calls = %d, chat calls = %d, want 1 and 1", catalogCalls.Load(), chatCalls.Load())
+	}
+
+	// Second run in a fresh state dir should hit the cached models-store.json
+	// without re-fetching the model catalog.
+	out.Reset()
+	state2 := t.TempDir()
+	args2 := []string{"run", "--state", state2, "--cwd", cwd, "--model", "mistral/discovered-account-model", "--request-id", "discover-2", "Say hi again"}
+	if err := workdesk.Run(t.Context(), args2, &out); err != nil {
+		t.Fatalf("second durable run with cached model failed: %v", err)
+	}
+	if catalogCalls.Load() != 1 {
+		t.Errorf("catalog calls after cache warm = %d, want 1", catalogCalls.Load())
+	}
+}
+
+func TestRunModelRefreshRespectsDeadline(t *testing.T) {
+	unsetEnvForTest(t, "PI_OFFLINE")
+	unsetEnvForTest(t, "PIG_OFFLINE")
+	home := t.TempDir()
+	agentDir := filepath.Join(home, "agent")
+	t.Setenv("PIG_HOME", home)
+	t.Setenv("PIG_CODING_AGENT_DIR", agentDir)
+	t.Setenv("OMPIG_SLIM_CODING_AGENT_DIR", agentDir)
+	t.Setenv("MISTRAL_API_KEY", "fixture-mistral-key")
+	if err := privatefs.EnsurePrivateDir(agentDir); err != nil {
+		t.Fatal(err)
+	}
+	seedFreshMetadataSnapshot(t, agentDir)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var catalogCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/model-catalog" {
+			catalogCalls.Add(1)
+			cancel()
+			<-r.Context().Done()
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+	modelsRaw, err := json.Marshal(map[string]any{
+		"providers": map[string]any{
+			"mistral": map[string]any{"baseUrl": server.URL + "/v1"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(agentDir, "models.json"), modelsRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	state, cwd := t.TempDir(), t.TempDir()
+	args := []string{"run", "--state", state, "--cwd", cwd, "--model", "mistral/never-cached-model", "--request-id", "discover-timeout", "Say hi"}
+	var out bytes.Buffer
+	start := time.Now()
+	err = workdesk.Run(ctx, args, &out)
+	if err == nil {
+		t.Fatal("expected error when model catalog refresh times out")
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Errorf("refresh timeout took %v, want prompt cancellation", elapsed)
+	}
+	if catalogCalls.Load() != 1 {
+		t.Errorf("catalog calls = %d, want 1", catalogCalls.Load())
+	}
 }
