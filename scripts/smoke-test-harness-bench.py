@@ -39,7 +39,7 @@ def solution_overlay_actions(task_id):
 def hard_task_actions(instruction):
     for manifest in sorted(TASKS_ROOT.glob("*/task.json")):
         data = json.loads(manifest.read_text())
-        if data.get("difficulty") == "hard" and instruction == data.get("instruction"):
+        if data.get("difficulty") in ("hard", "frontier") and instruction == data.get("instruction"):
             return data["id"], solution_overlay_actions(data["id"])
     return "", []
 

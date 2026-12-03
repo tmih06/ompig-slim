@@ -35,7 +35,7 @@ The Make target passes the same values:
 make harness-bench MODEL=provider/model-id TRIALS=3 WORKERS=2
 ```
 
-Built-in tasks carry a `difficulty` tier: `core` for the original regression suite and `hard` for deeper discriminating tasks. Use `--difficulty hard` or `--difficulty core` to run one tier; the Make target accepts `DIFFICULTY=hard`. A hard-only run should still use repeated trials:
+Built-in tasks carry a `difficulty` tier: `core` for the original regression suite, `hard` for deeper tasks and `frontier` for long specification-driven builds. Use `--difficulty` to run one tier; the Make target accepts `DIFFICULTY=hard`. A hard-only run should still use repeated trials:
 
 ```sh
 python3 scripts/harness_bench.py \
@@ -66,6 +66,28 @@ python3 scripts/harness_bench.py \
 ```
 
 The runner writes a temporary custom model entry in the isolated profile. It does not modify the real profile. Set `OMPIG_HARNESS_BENCH_API_KEY` when the endpoint requires a key; otherwise the runner uses a local fixture value. Loopback runs use offline mode because the custom entry fully describes the model. Real provider runs do not use offline mode: dynamic catalog and account discovery are part of model resolution.
+
+## Compare ompig-slim with Devin CLI
+
+`--container IMAGE` runs each trial in a disposable Docker container holding only the task workspace, one harness binary and a throwaway home. Both harnesses then see the same machine, neither can read the graders or reference solutions on the host, and graders run in a second container without network access. The image needs `python3` and CA certificates:
+
+```sh
+printf 'FROM python:3.12-slim-bookworm\nRUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git ripgrep procps\n' |
+  docker build -t ompig-eval:py312 -
+CGO_ENABLED=0 make build
+python3 scripts/harness_bench.py --harness ompig --container ompig-eval:py312 \
+  --model devin/swe-2-flash-max --difficulty frontier --trials 3
+python3 scripts/harness_bench.py --harness devin --container ompig-eval:py312 \
+  --model devin/swe-2-flash-max --difficulty frontier --trials 3
+```
+
+Container mode accepts only the Devin models listed as free (`swe-2-1*`, `swe-2-*` and `swe-2-flash-*` without `-lightning` or `-fast`) and refuses everything else. Subagent models and ompig-slim's model roles are pinned to the same model, model fallback is off, and each result records `models_used`.
+
+The credential comes from the Devin CLI's `credentials.toml` (`--devin-credentials`). It is placed in the temporary home of each container, removed with it, and redacted from saved artifacts. The agent runs with automatic tool approval and can read that credential inside its container, so run only tasks you trust. Container networking stays open for the model API.
+
+Each harness runs with its own defaults apart from model selection and web search, which is disabled in both. Devin CLI has no structured event stream, so tokens, tool calls and stop reasons come from its session database, which also covers runs killed at the deadline. Its tool names are translated for `tool_use` checks. Cost is not comparable and is not recorded for either harness. ompig-slim subagent usage that does not appear in the parent event stream is not counted.
+
+ompig-slim receives a `models.json` entry for the exact model member, because a fresh headless profile cannot discover the Devin catalog before it resolves `--model`.
 
 ## Read the report
 
@@ -110,6 +132,7 @@ Terminal outcomes mean different things:
 | `timeout` | The trial exceeded its deadline. |
 | `model_error` | The assistant ended with a provider or model error. |
 | `protocol_error` | The executable wrote malformed JSON events. |
+| `output_limit` | The final reply hit the output token cap. The process may exit 0, but the agent stopped mid-task. |
 | `process_error` | The executable exited nonzero without a recorded model or protocol error. |
 | `infrastructure_error` | The benchmark runner could not execute or grade the trial. |
 | `provider_quota_error` | The final model error was provider quota, rate-limit, or usage-limit exhaustion. |
@@ -118,7 +141,7 @@ Timeout, model-error, and process-error trials stay in pass rates and mean score
 
 ## Task suite
 
-The built-in suite has twelve core tasks and fourteen hard tasks:
+The built-in suite has twelve core tasks, fourteen hard tasks and four frontier tasks:
 
 | Task | Difficulty | Family | Behavior measured |
 |---|---|---|---|
@@ -148,6 +171,13 @@ The built-in suite has twelve core tasks and fourteen hard tasks:
 | `streaming-redaction-pipeline` | hard | `streaming-data-safety` | Redact nested JSONL in streaming order, preserve malformed-line records, and scale linearly on large input. |
 | `journal-recovery-repair` | hard | `state-recovery` | Replay a versioned operation journal with exact duplicate, missing-key, malformed-input, and conflict semantics. |
 | `order-pipeline-migration` | hard | `multi-file-migration` | Normalize, validate, group, merge, and report multi-line order migrations across module boundaries. |
+
+| `version-resolver` | frontier | `constraint-solving` | SemVer ranges and an optimal dependency solution, checked against brute force, with a search time budget. |
+| `cron-dst-schedule` | frontier | `temporal-logic` | Cron fire times with calendar modifiers and daylight-saving gaps and overlaps. |
+| `crash-safe-kv` | frontier | `durability` | A transactional store checked by injecting a crash before every filesystem call, including during recovery. |
+| `mica-interpreter` | frontier | `language-implementation` | An interpreter with exact error lines, `defer`/`try` interaction, deep recursion and speed budgets. |
+
+Frontier tasks have a long, complete specification, hidden differential or fault-injection graders and a 60-minute timeout. A trial passes only with every group correct, so use the mean score as well as the pass rate. They are the tier meant to separate harnesses; the other tiers are near the ceiling for current models and mainly show resource use.
 
 The core suite is regression coverage for basic competent execution. The hard suite is the discriminating suite: hidden fixtures require general implementations rather than visible-input hardcoding, and repeated-trial medians expose token and time cost even when pass rates stay high.
 
@@ -196,7 +226,7 @@ grader/
 }
 ```
 
-`difficulty` is optional for external task roots and defaults to `core`; built-in tasks state it explicitly. The only accepted values are `core` and `hard`.
+`difficulty` is optional for external task roots and defaults to `core`; built-in tasks state it explicitly. The accepted values are `core`, `hard` and `frontier`.
 
 Check types:
 

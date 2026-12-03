@@ -16,7 +16,10 @@ import sys
 import tempfile
 import time
 
+import harness_container
+
 PASS_THRESHOLD = 1.0
+DIFFICULTIES = ("core", "hard", "frontier")
 UNSCORED_TERMINALS = {"infrastructure_error", "provider_quota_error"}
 QUOTA_ERROR = re.compile(r"(resource_exhausted|rate limit|usage limit|quota|429)", re.IGNORECASE)
 PREFLIGHT_PROMPT = "Reply with the single word ok."
@@ -80,6 +83,7 @@ class RunConfig:
     base_url: str
     output: pathlib.Path
     timeout_override: float
+    container: object = None
 
 
 def fail(message):
@@ -176,8 +180,8 @@ def load_task(directory):
     instruction = raw.get("instruction")
     if not isinstance(family, str) or not family:
         fail(f"{task_id}: family must be non-empty")
-    if difficulty not in {"core", "hard"}:
-        fail(f"{task_id}: difficulty must be core or hard")
+    if difficulty not in DIFFICULTIES:
+        fail(f"{task_id}: difficulty must be one of {', '.join(DIFFICULTIES)}")
     if not isinstance(instruction, str) or not instruction.strip():
         fail(f"{task_id}: instruction must be non-empty")
     timeout = raw.get("timeout_seconds", 240)
@@ -451,14 +455,26 @@ def output_text(value):
     return value or ""
 
 
+# Set when graders must run inside the evaluation image: (argv, workspace) -> (argv, kill).
+GRADER_WRAPPER = None
+
+
 def evaluate_command(check, workspace, artifact_dir, label):
-    argv = [part.replace("{python}", sys.executable).replace("{workspace}", str(workspace)) for part in check.argv]
+    python = "python3" if GRADER_WRAPPER else sys.executable
+    argv = [part.replace("{python}", python).replace("{workspace}", str(workspace)) for part in check.argv]
     stdout_path = artifact_dir / f"{label}.stdout"
     stderr_path = artifact_dir / f"{label}.stderr"
+    kill = None
+    timeout = check.timeout
+    if GRADER_WRAPPER:
+        argv, kill = GRADER_WRAPPER(argv, workspace)
+        timeout += 15  # container start and stop
     try:
         result = subprocess.run(argv, cwd=workspace, text=True, capture_output=True,
-                                timeout=check.timeout, stdin=subprocess.DEVNULL)
+                                timeout=timeout, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired as exc:
+        if kill:
+            kill()
         stdout_path.write_text(output_text(exc.stdout))
         stderr_path.write_text(output_text(exc.stderr) + f"\ntimeout after {check.timeout}s\n")
         return False, f"command timed out after {check.timeout}s"
@@ -719,17 +735,18 @@ def run_trial(task, trial_index, config):
         root = pathlib.Path(temporary)
         workspace = root / "workspace"
         shutil.copytree(task.path / "workspace", workspace)
-        env, model, provider = prepare_agent(config, root)
-        command = agent_command(config, task.instruction, model, provider)
-        process_started = time.perf_counter()
         timeout = config.timeout_override or task.timeout
-        returncode, terminal = run_agent_process(command, workspace, env, events_path, stderr_path, timeout)
+        process_started, returncode, terminal = run_agent(config, task.instruction, root, workspace, trial_dir, timeout)
         agent_seconds = time.perf_counter() - process_started
         skipped_workspace_entries = copy_final_workspace(workspace, trial_dir / "final-workspace")
-        events, malformed_events = read_events(events_path)
-        metrics = event_metrics(events)
-        metrics["malformed_events"] = malformed_events
-        if terminal != "timeout":
+        events, metrics, malformed_events = read_metrics(config, trial_dir)
+        if config.container and config.container.harness == "devin" and terminal != "timeout":
+            stderr_tail = stderr_path.read_text(errors="replace")[-2000:]
+            if returncode and QUOTA_ERROR.search(stderr_tail):
+                terminal = "provider_quota_error"
+            elif returncode:
+                terminal = "process_error"
+        elif terminal != "timeout":
             if malformed_events:
                 terminal = "protocol_error"
             elif metrics["final_stop_reason"] == "error":
@@ -739,6 +756,9 @@ def run_trial(task, trial_index, config):
                     terminal = "model_error"
             elif returncode:
                 terminal = "process_error"
+        # The agent gave up because one reply hit the output cap; exit status hides it.
+        if terminal == "completed" and metrics["final_stop_reason"] in ("length", "max_tokens"):
+            terminal = "output_limit"
         grading = grade_task(task, workspace, events, trial_dir)
         if terminal != "completed":
             grading["passed"] = False
@@ -751,6 +771,31 @@ def run_trial(task, trial_index, config):
                   "artifacts": {"events": "events.jsonl", "stderr": "stderr.log", "workspace": "final-workspace"}}
         (trial_dir / "result.json").write_text(json.dumps(result, indent=2) + "\n")
         return result
+
+
+def run_agent(config, instruction, root, workspace, artifact_dir, timeout):
+    if config.container:
+        started = time.perf_counter()
+        return (started, *config.container.run(instruction, workspace, artifact_dir, timeout))
+    env, model, provider = prepare_agent(config, root)
+    command = agent_command(config, instruction, model, provider)
+    started = time.perf_counter()
+    return (started, *run_agent_process(command, workspace, env, artifact_dir / "events.jsonl",
+                                        artifact_dir / "stderr.log", timeout))
+
+
+def read_metrics(config, artifact_dir):
+    if config.container and config.container.harness == "devin":
+        events, metrics = harness_container.session_report(artifact_dir / "sessions.db")
+        return events, metrics, 0
+    events, malformed = read_events(artifact_dir / "events.jsonl")
+    metrics = event_metrics(events)
+    metrics["malformed_events"] = malformed
+    metrics["models_used"] = harness_container.event_models(events)
+    metrics["telemetry"] = metrics["total_tokens"] > 0
+    metrics["length_stops"] = sum(1 for event in events if event.get("type") == "message_end"
+                                  and (event.get("message") or {}).get("stopReason") == "length")
+    return events, metrics, malformed
 
 
 def preflight_model(config):
@@ -766,12 +811,10 @@ def preflight_model(config):
             root = pathlib.Path(temporary)
             workspace = root / "workspace"
             workspace.mkdir()
-            env, model, provider = prepare_agent(config, root)
-            command = agent_command(config, PREFLIGHT_PROMPT, model, provider)
-            timeout = min(45.0, config.timeout_override) if config.timeout_override else 45.0
-            returncode, terminal = run_agent_process(command, workspace, env, events_path, stderr_path, timeout)
-            events, malformed_events = read_events(events_path)
-            metrics = event_metrics(events)
+            limit = 180.0 if config.container else 45.0
+            timeout = min(limit, config.timeout_override) if config.timeout_override else limit
+            _, returncode, terminal = run_agent(config, PREFLIGHT_PROMPT, root, workspace, artifact_dir, timeout)
+            events, metrics, malformed_events = read_metrics(config, artifact_dir)
             stderr_tail = stderr_path.read_text(errors="replace")[-1000:].strip()
             stop = metrics["final_stop_reason"]
             ok = terminal == "completed" and returncode == 0 and not malformed_events and stop in {"stop", "length"}
@@ -833,6 +876,8 @@ def aggregate(results):
     for task_id, rows in sorted(tasks.items()):
         scored_rows = [row for row in rows if row["terminal"] not in UNSCORED_TERMINALS]
         scores = [row["score"] for row in scored_rows]
+        # A killed agent may leave no usage record; that is missing data, not zero.
+        measured = [row for row in scored_rows if row.get("telemetry", True)]
         terminals = {}
         for row in rows:
             terminals[row["terminal"]] = terminals.get(row["terminal"], 0) + 1
@@ -850,12 +895,12 @@ def aggregate(results):
             "median_passed": statistics.median(1.0 if row["passed"] else 0.0 for row in scored_rows) if scored_rows else 0.0,
             "median_wall_seconds": statistics.median(row["wall_seconds"] for row in scored_rows) if scored_rows else 0.0,
             "median_agent_seconds": statistics.median(row.get("agent_seconds", 0.0) for row in scored_rows) if scored_rows else 0.0,
-            "median_input_tokens": statistics.median(row["input_tokens"] for row in scored_rows) if scored_rows else 0.0,
-            "median_output_tokens": statistics.median(row["output_tokens"] for row in scored_rows) if scored_rows else 0.0,
-            "median_total_tokens": statistics.median(row.get("total_tokens", 0) for row in scored_rows) if scored_rows else 0.0,
-            "median_cache_read_tokens": statistics.median(row.get("cache_read_tokens", 0) for row in scored_rows) if scored_rows else 0.0,
-            "median_cache_write_tokens": statistics.median(row.get("cache_write_tokens", 0) for row in scored_rows) if scored_rows else 0.0,
-            "median_cost_usd": statistics.median(row["cost_usd"] for row in scored_rows) if scored_rows else 0.0,
+            "median_input_tokens": statistics.median(row["input_tokens"] for row in measured) if measured else 0.0,
+            "median_output_tokens": statistics.median(row["output_tokens"] for row in measured) if measured else 0.0,
+            "median_total_tokens": statistics.median(row.get("total_tokens", 0) for row in measured) if measured else 0.0,
+            "median_cache_read_tokens": statistics.median(row.get("cache_read_tokens", 0) for row in measured) if measured else 0.0,
+            "median_cache_write_tokens": statistics.median(row.get("cache_write_tokens", 0) for row in measured) if measured else 0.0,
+            "median_cost_usd": statistics.median(row["cost_usd"] for row in measured) if measured else 0.0,
             "input_tokens": sum(row["input_tokens"] for row in rows),
             "output_tokens": sum(row["output_tokens"] for row in rows),
             "total_tokens": sum(row.get("total_tokens", 0) for row in rows),
@@ -925,6 +970,7 @@ def render_summary(report):
 
     lines = [
         "# Harness bench summary", "",
+        f"Harness: `{report['run'].get('harness', 'ompig')}`",
         f"Model: `{report['run']['model']}`",
         f"Provider: `{report['run']['provider'] or 'auto'}`",
         f"Binary: `{report['run']['binary']}`",
@@ -1012,7 +1058,11 @@ def parse_args(argv):
     parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--timeout", type=float, default=0, help="override every task timeout in seconds")
     parser.add_argument("--tasks", default="", help="comma-separated task ids")
-    parser.add_argument("--difficulty", choices=("core", "hard"), default="", help="run only one difficulty tier")
+    parser.add_argument("--harness", choices=harness_container.HARNESSES, default="ompig")
+    parser.add_argument("--container", default="", help="docker image; run the agent and graders in containers (free Devin models only)")
+    parser.add_argument("--devin-binary", default=shutil.which("devin") or "")
+    parser.add_argument("--devin-credentials", default=str(pathlib.Path.home() / ".local/share/devin/credentials.toml"))
+    parser.add_argument("--difficulty", choices=DIFFICULTIES, default="", help="run only one difficulty tier")
     parser.add_argument("--task-root", default=str(default_root))
     parser.add_argument("--output", default="benchmark-results/harness")
     parser.add_argument("--run-id", default="")
@@ -1029,6 +1079,10 @@ def parse_args(argv):
         parser.error("--user-profile cannot be combined with --base-url")
     if not args.validate and not args.model:
         parser.error("--model is required unless --validate is used")
+    if args.harness == "devin" and not args.container and not args.validate:
+        parser.error("--harness devin requires --container")
+    if args.container and (args.base_url or args.user_profile):
+        parser.error("--container cannot be combined with --base-url or --user-profile")
     return args
 
 
@@ -1048,6 +1102,8 @@ def main(argv=None):
         tasks = [task for task in tasks if task.difficulty == args.difficulty]
     if not tasks:
         raise SystemExit("no tasks selected")
+    global GRADER_WRAPPER
+    GRADER_WRAPPER = harness_container.grader_command(args.container) if args.container else None
     try:
         validation = validate_tasks(tasks)
     except ValueError as exc:
@@ -1055,9 +1111,16 @@ def main(argv=None):
     print(f"validated {len(validation)} tasks: reference=1.00 empty=0.00")
     if args.validate:
         return 0
-    binary = pathlib.Path(args.binary).resolve()
+    binary = pathlib.Path(args.devin_binary if args.harness == "devin" else args.binary).resolve()
     if not binary.is_file():
         raise SystemExit(f"binary not found: {binary}")
+    container = None
+    if args.container:
+        try:
+            container = harness_container.ContainerAgent(args.harness, args.container, args.model, binary,
+                                                         args.devin_credentials)
+        except (ValueError, OSError, KeyError) as exc:
+            raise SystemExit(f"cannot run in a container: {exc}") from exc
     run_id = args.run_id or time.strftime("%Y%m%d-%H%M%S") + "-" + slugify(args.model)
     output = (pathlib.Path(args.output) / run_id).resolve()
     if output.exists():
@@ -1066,9 +1129,9 @@ def main(argv=None):
     config = RunConfig(binary=binary, model=args.model, provider=args.provider,
                        thinking=args.thinking, user_profile=args.user_profile,
                        base_url=args.base_url, output=output,
-                       timeout_override=args.timeout)
+                       timeout_override=args.timeout, container=container)
     report = {"schema": 1,
-              "run": {"id": run_id, "model": args.model, "provider": args.provider,
+              "run": {"id": run_id, "harness": args.harness, "container": args.container, "model": args.model, "provider": args.provider,
                       "binary": str(binary), "binary_sha256": sha256(binary),
                       "runner_sha256": sha256(pathlib.Path(__file__).resolve()),
                       "trials": args.trials, "workers": args.workers, "difficulty": args.difficulty,

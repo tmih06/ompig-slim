@@ -1,0 +1,118 @@
+{
+  "id": "mica-interpreter",
+  "family": "language-implementation",
+  "difficulty": "frontier",
+  "timeout_seconds": 3600,
+  "protected": [
+    "spec.md",
+    "tests/test_public.py"
+  ],
+  "instruction": "Read spec.md and implement the Mica interpreter in mica.py. The specification is complete: hidden tests check every rule in it, including edge cases and the stated performance budgets, and a single violated rule fails that test group. The public tests in tests/ cover only a small part of the behavior, so write your own checks before you finish. Do not modify spec.md or the public tests. Use only the Python standard library.",
+  "cases": [
+    {
+      "name": "core",
+      "weight": 0.2,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check.py",
+            "core"
+          ],
+          "timeout": 70
+        }
+      ]
+    },
+    {
+      "name": "scopes",
+      "weight": 0.15,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check.py",
+            "scopes"
+          ],
+          "timeout": 70
+        }
+      ]
+    },
+    {
+      "name": "errors",
+      "weight": 0.2,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check.py",
+            "errors"
+          ],
+          "timeout": 70
+        }
+      ]
+    },
+    {
+      "name": "defer-try",
+      "weight": 0.2,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check.py",
+            "defer-try"
+          ],
+          "timeout": 70
+        }
+      ]
+    },
+    {
+      "name": "syntax",
+      "weight": 0.1,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check.py",
+            "syntax"
+          ],
+          "timeout": 70
+        }
+      ]
+    },
+    {
+      "name": "limits",
+      "weight": 0.1,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check.py",
+            "limits"
+          ],
+          "timeout": 70
+        }
+      ]
+    },
+    {
+      "name": "performance",
+      "weight": 0.05,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check.py",
+            "performance"
+          ],
+          "timeout": 70
+        }
+      ]
+    }
+  ]
+}

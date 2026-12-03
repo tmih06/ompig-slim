@@ -1,0 +1,73 @@
+{
+  "id": "cron-dst-schedule",
+  "family": "temporal-logic",
+  "difficulty": "frontier",
+  "timeout_seconds": 3600,
+  "protected": [
+    "spec.md",
+    "tests/test_public.py"
+  ],
+  "instruction": "Read spec.md and implement next_fires() in cron.py. The specification is complete: hidden tests check every rule in it, including edge cases and the stated performance budgets, and a single violated rule fails that test group. The public tests in tests/ cover only a small part of the behavior, so write your own checks before you finish. Do not modify spec.md or the public tests. Use only the Python standard library.",
+  "cases": [
+    {
+      "name": "fields",
+      "weight": 0.25,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check.py",
+            "fields"
+          ],
+          "timeout": 60
+        }
+      ]
+    },
+    {
+      "name": "calendar",
+      "weight": 0.25,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check.py",
+            "calendar"
+          ],
+          "timeout": 60
+        }
+      ]
+    },
+    {
+      "name": "dst",
+      "weight": 0.3,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check.py",
+            "dst"
+          ],
+          "timeout": 60
+        }
+      ]
+    },
+    {
+      "name": "performance",
+      "weight": 0.2,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check.py",
+            "performance"
+          ],
+          "timeout": 60
+        }
+      ]
+    }
+  ]
+}

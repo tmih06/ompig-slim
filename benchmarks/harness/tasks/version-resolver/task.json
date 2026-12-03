@@ -1,0 +1,73 @@
+{
+  "id": "version-resolver",
+  "family": "constraint-solving",
+  "difficulty": "frontier",
+  "timeout_seconds": 3600,
+  "protected": [
+    "spec.md",
+    "tests/test_public.py"
+  ],
+  "instruction": "Read spec.md and implement satisfies() and resolve() in resolver.py. The specification is complete: hidden tests check every rule in it, including edge cases and the stated performance budgets, and a single violated rule fails that test group. The public tests in tests/ cover only a small part of the behavior, so write your own checks before you finish. Do not modify spec.md or the public tests. Use only the Python standard library.",
+  "cases": [
+    {
+      "name": "ranges",
+      "weight": 0.25,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check.py",
+            "ranges"
+          ],
+          "timeout": 60
+        }
+      ]
+    },
+    {
+      "name": "dependencies",
+      "weight": 0.25,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check.py",
+            "dependencies"
+          ],
+          "timeout": 60
+        }
+      ]
+    },
+    {
+      "name": "peers-conflicts",
+      "weight": 0.25,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check.py",
+            "peers-conflicts"
+          ],
+          "timeout": 60
+        }
+      ]
+    },
+    {
+      "name": "scale",
+      "weight": 0.25,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check.py",
+            "scale"
+          ],
+          "timeout": 60
+        }
+      ]
+    }
+  ]
+}

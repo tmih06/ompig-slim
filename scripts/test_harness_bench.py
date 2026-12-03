@@ -6,6 +6,7 @@ import json
 import os
 import pathlib
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -13,6 +14,7 @@ import unittest
 from unittest import mock
 
 import harness_bench
+import harness_container
 
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -418,6 +420,72 @@ print(json.dumps({"type": "message_end", "message": {"role": "assistant", "conte
             summary = (output / "integration" / "summary.md").read_text()
             self.assertIn("Median task tokens", summary)
             self.assertIn("Median resources by task", summary)
+
+
+class ContainerHarnessTests(unittest.TestCase):
+    """Guard model billing and Devin telemetry without Docker or a provider."""
+
+    def test_only_free_devin_models_are_accepted(self):
+        """A billed lane or another vendor's model must never start a run."""
+        self.assertEqual(harness_container.free_model("devin/swe-2-flash-max"), "swe-2-flash-max")
+        self.assertEqual(harness_container.free_model("swe-2-1"), "swe-2-1")
+        for model in ("devin/swe-2-flash-max-lightning", "swe-2-1-lightning", "swe-2-flash-fast",
+                      "devin/claude-opus-5-5-medium", "devin/adaptive", "openai/swe-2-flash-max", "swe-2-flash"):
+            with self.subTest(model=model), self.assertRaisesRegex(ValueError, "free"):
+                harness_container.free_model(model)
+
+    def test_session_database_yields_usage_and_tool_events(self):
+        """Usage survives a killed run, copied rows count once and exec reads as bash."""
+        assistant = {"message_id": "a", "role": "assistant", "content": "",
+                     "tool_calls": [{"id": "c1", "name": "exec", "arguments": {"command": "false"}}],
+                     "metadata": {"generation_model": "swe-2-flash-max", "finish_reason": "length",
+                                  "metrics": {"input_tokens": 10, "output_tokens": 4, "cache_read_tokens": 6}}}
+        tool = {"message_id": "t", "role": "tool", "content": "no", "tool_call_id": "c1",
+                "metadata": {"extensions": {"chisel/tool_result_meta": {"success": True},
+                                            "chisel/terminal_output": {"exit": {"exit_code": 1}}}}}
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "sessions.db"
+            database = sqlite3.connect(path)
+            database.execute("create table message_nodes (row_id integer primary key, chat_message text)")
+            database.executemany("insert into message_nodes (chat_message) values (?)",
+                                 [(json.dumps(row),) for row in (assistant, assistant, tool)])
+            database.commit()
+            database.close()
+            events, metrics = harness_container.session_report(path)
+        self.assertEqual((metrics["input_tokens"], metrics["output_tokens"], metrics["cache_read_tokens"]), (10, 4, 6))
+        self.assertEqual(metrics["total_tokens"], 20)
+        self.assertEqual(metrics["models_used"], ["swe-2-flash-max"])
+        self.assertEqual((metrics["length_stops"], metrics["final_stop_reason"], metrics["tool_errors"]), (1, "length", 1))
+        self.assertEqual([(e["type"], e.get("toolName"), e.get("isError")) for e in events],
+                         [("tool_execution_start", "bash", None), ("tool_execution_end", None, True)])
+        self.assertTrue(metrics["telemetry"])
+
+    def test_missing_session_database_is_missing_telemetry_not_zero_usage(self):
+        events, metrics = harness_container.session_report(pathlib.Path("/nonexistent/sessions.db"))
+        self.assertEqual((events, metrics["telemetry"]), ([], False))
+
+    def test_devin_requires_a_container(self):
+        """Devin runs with auto-approval, so it is never started on the host."""
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            harness_bench.parse_args(["--harness", "devin", "--model", "devin/swe-2-flash-max"])
+
+    def test_truncated_reply_is_not_a_completed_run(self):
+        """An agent that stops on the output cap exits 0 but did not finish."""
+        task = next(t for t in harness_bench.load_tasks(TASKS_ROOT) if t.id == "repair-python-calc")
+
+        def truncated(config, instruction, root, workspace, artifact_dir, timeout):
+            harness_bench.copy_contents(task.path / "solution", workspace)
+            message = {"role": "assistant", "stopReason": "length", "content": [], "usage": {"output": 1}}
+            (artifact_dir / "events.jsonl").write_text(json.dumps({"type": "message_end", "message": message}) + "\n")
+            (artifact_dir / "stderr.log").write_text("")
+            return 0.0, 0, "completed"
+
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(harness_bench, "run_agent", truncated):
+            config = harness_bench.RunConfig(binary=pathlib.Path("unused"), model="m", provider="", thinking="",
+                                             user_profile=False, base_url="", output=pathlib.Path(directory),
+                                             timeout_override=0)
+            result = harness_bench.run_trial(task, 1, config)
+        self.assertEqual((result["terminal"], result["passed"], result["length_stops"]), ("output_limit", False, 1))
 
 
 if __name__ == "__main__":
