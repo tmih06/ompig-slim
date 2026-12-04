@@ -128,30 +128,32 @@ Terminal-Bench middleware, Factory compression).
 
 ## Phase 4 — Stacked PRs (Wave 2 improvements)
 
-Stacked sequentially on top of `feat/harness-bench` (PR #148):
+Synced `feat/harness-bench` (PR #148) with `origin/main` (`39fa4e2`) to resolve four merge conflicts (`Makefile`, `benchmarks/pi/package*.json`, `docs/benchmarks.md`) and enable full GitHub Actions CI. Stacked Wave-2 PRs sequentially on top of PR #148:
 
-### Stack PR 1 — `feat/harness-loopguard-verify` (base: `feat/harness-bench`)
+### Stack PR 1 — PR #167 (`feat/harness-loopguard-verify`, base: `feat/harness-bench`)
 - **Goal:** Prevent premature stops with untested edits and break symptom-patching cycles on a single file (motivated by LangChain Terminal-Bench `PreCompletionChecklistMiddleware`, DeepSeek Harness stop-verification, and `cron-dst-schedule` / `crash-safe-kv` traces where the agent repeatedly edited one file without stepping back).
-- **Changes (`internal/loopguard/` + `docs/loop-guard.md`):**
+- **Changes (`fe21d99`, `internal/loopguard/` + `docs/loop-guard.md`):**
   - `verify.go`: `verifyTracker` tracks non-doc `edit`/`write` paths (skipping `.md`, `.markdown`, `.txt`, `.rst`, `.adoc`) since the last successful `bash`/`powershell` command (including nested `codemode` actions). On `OnAgentBeforeSettle`, if unverified edits remain, injects one hidden `unverified-edits-reminder` with `Continue: true` (once per edited batch, capped at `2` per run; skipped when already continuing or when the assistant ended by asking the user a question `?`).
   - `thrash.go`: `editThrash` counts successful `edit`/`write` turns per hashed file path across a run (including interleaved shell runs and nested `codemode` edits). At `6` turns on the same file, appends one hidden `edit-thrash-redirect` advisory steer and resets that file's counter.
   - `guard.go` + `guard_test.go` + `verify_thrash_test.go`: wired both trackers into `loopguard.Extension` with reset on `OnAgentStart`, added unit tests and real-`coding.Session` integration tests (`go test -race ./internal/loopguard`, `golangci-lint`, `semgrep`).
-- **Pending live measurement:** Will be evaluated together with the full Wave-2 stack (`ompig-v3`) once `v2-frontier-rest` completes.
+- **CI catch & fix (`9c38b55`):**
+  - **Failure observed:** GitHub Actions `Native smoke-0` and `Native smoke-1` failed on `scripts/smoke-test-streaming-rules.py` (both headless and `--tui`) because 1–2 turn file-write fixtures with no shell history received an extra verification-nudge turn (`4` requests vs expected `3`).
+  - **Root fix:** Tightened `verifyTracker` to activate only when the run already ran `bash`/`powershell` (`sawShell`) or reached multi-step coding work (`toolTurns >= 3`), so quick 1–2 turn file writes settle cleanly while multi-step tasks and post-test edits still get nudged. Verified all `smoke-test-streaming-rules.py` headless, fullscreen, and regular cases pass locally, pushed `9c38b55`, and synced forward into PR #168 (`ddc727f`) and PR #169 (`cbbea87`).
 
-### Stack PR 2 — `feat/harness-bash-headtail` (base: `feat/harness-loopguard-verify`)
+### Stack PR 2 — PR #168 (`feat/harness-bash-headtail`, base: `feat/harness-loopguard-verify`)
 - **Goal:** Preserve BOTH the opening failure/traceback header AND the final summary when `bash`/`powershell` output exceeds `2000` lines or `50 KB` (Codex CLI & Claude Code head+tail pattern; previously tail-only truncation dropped the first error in long pytest/compiler outputs).
-- **Changes (`vendor/github.com/MichaelKinsy/PiG/internal/codingagent/tools/`):**
+- **Changes (`6ac667b`, `vendor/github.com/MichaelKinsy/PiG/internal/codingagent/tools/`):**
   - `output_accumulator.go`: keep a bounded UTF-8-safe `head` prefix (`maxBytes/2 + 2` bytes) alongside the rolling `tail`. When output is truncated and both halves fit whole lines with middle lines omitted, `Snapshot` emits a 50/50 head+tail split around `[... N lines omitted ...]` while still spilling the complete raw stream to the temp file; single gigantic lines fall back cleanly to `LastLinePartial` tail truncation.
   - `shell_tool.go`: update `formatShellOutput` notice to `[Showing first H and last T of N lines ...]` when head+tail split is active, and update the shell tool description.
   - `output_accumulator_headtail_test.go`: unit + `BashTool.Execute` tests covering line-limit split, byte-limit split across multi-byte UTF-8 chunks, single-line fallback, and full temp-file integrity.
 
-### Stack PR 3 — `feat/harness-context-pruning` (base: `feat/harness-bash-headtail`)
+### Stack PR 3 — PR #169 (`feat/harness-context-pruning`, base: `feat/harness-bash-headtail`)
 - **Goal:** Trim oversized stale tool outputs before expensive full LLM compaction triggers — without breaking prompt-cache hit rates — and guide the model to actually use `codemode` for batched multi-step inspections (only 1/468 calls in baseline traces).
-- **Changes:**
+- **Changes (`8a8c41c`):**
   - `internal/contextprune/prune.go` + `prune_test.go`: hidden `OnContext` inline extension (`context-prune`, wired in `cmd/ompig-slim/main.go`). Watermark-gated (`>= 55%` of context window, min `40k` tokens) and sticky: replaces oldest `>= 2 KB` text-only tool results outside the protected recent tail (`20k` tokens and `6` tool results) with stable byte-for-byte placeholders down to `40%`, then keeps the exact same prefix across subsequent turns until the next watermark or compaction. Never mutates persisted transcripts or image results.
   - `prompts/system.md`: added concise guidance under `<tools>` to batch multi-file reads, searches, or chained verification checks in a single `codemode` script returning distilled output.
   - `docs/compaction.md`: documented stale tool-result pruning policy.
 
-### Upcoming PRs in the stack
-4. **PR Stack 4 (`feat/harness-bash-bg`, base: `feat/harness-context-pruning`):**
-   - Evaluate and implement non-destructive background/output handling for slow shell commands if it fits cleanly within PiG's tool contract.
+### Stack PR 4 evaluation — Slow shell auto-backgrounding (deferred)
+- **Evaluated:** Adding automatic background-shell promotion (`get_output` / `kill_shell`, as used by Devin CLI) to `vendor/github.com/MichaelKinsy/PiG/internal/codingagent/tools/bash_operations.go`.
+- **Decision:** Deferred for now. Across all 27 recorded `ompig-slim` benchmark trials, **0 trials hung inside `bash`** (`bash` already supports an explicit `timeout` parameter and returns partial output on timeout). Conversely, Devin CLI's auto-backgrounding cost **71 extra tool calls** (`63× get_output` + `8× kill_shell` across 12 trials) polling long commands. Adding a cross-platform stateful background-process daemon to `vendor/PiG` would grow the native core and Windows process-cleanup surface area without solving an observed failure mode. Will revisit only if live `ompig-v3` traces show actual shell hangs.
