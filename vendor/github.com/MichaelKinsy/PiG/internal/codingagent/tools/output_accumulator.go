@@ -17,11 +17,14 @@ import (
 	"github.com/MichaelKinsy/PiG/internal/utf8stream"
 )
 
-// OutputSnapshot mirrors upstream OutputSnapshot.
+// OutputSnapshot mirrors upstream OutputSnapshot, plus HeadLines/TailLines
+// when head+tail split truncation omitted the middle of a large shell output.
 type OutputSnapshot struct {
 	Content        string
 	Truncation     TruncationResult
 	FullOutputPath string
+	HeadLines      int
+	TailLines      int
 }
 
 // OutputAccumulator incrementally tracks streaming output with bounded
@@ -34,12 +37,15 @@ type OutputAccumulator struct {
 
 	maxLines        int
 	maxBytes        int
+	maxHeadBytes    int
 	maxRollingBytes int
 	tempFilePrefix  string
 	decoder         utf8stream.Decoder
 
 	// raw holds the raw bytes until the full-output file exists. Append copies a chunk into it, since the caller's slice is only lent for the call.
 	raw []byte
+	// head retains the first maxHeadBytes decoded UTF-8 bytes so truncated snapshots preserve both the opening error/header and the closing summary.
+	head []byte
 	// tail is the decoded rolling tail as UTF-8 bytes: a chunk is decoded straight onto its end, so appending costs the chunk, not a copy of the tail (a string concatenation copied up to 4 maxBytes per chunk), and a snapshot makes the one string it keeps.
 	tail                     []byte
 	tailStartsAtLineBoundary bool
@@ -77,6 +83,7 @@ func newOutputAccumulator(maxLines, maxBytes int, tempFilePrefix string) *Output
 	return &OutputAccumulator{
 		maxLines:                 maxLines,
 		maxBytes:                 maxBytes,
+		maxHeadBytes:             max(maxBytes/2+2, 2),
 		maxRollingBytes:          max(maxBytes*2, 1),
 		tempFilePrefix:           tempFilePrefix,
 		tailStartsAtLineBoundary: true,
@@ -137,6 +144,13 @@ func (a *OutputAccumulator) Snapshot(persistIfTruncated bool) OutputSnapshot {
 	if a.hasSnapshot && a.snapshotBytes == a.totalDecodedBytes && a.snapshot.FullOutputPath == a.tempFilePath {
 		return a.snapshot
 	}
+	if truncated {
+		if snap, ok := a.headTailSnapshot(); ok {
+			a.snapshot = snap
+			a.snapshotBytes, a.hasSnapshot = a.totalDecodedBytes, true
+			return a.snapshot
+		}
+	}
 	tr := truncationResult(truncate.TruncateTailBytes(a.snapshotText(), a.maxBytes, a.maxLines), a.maxBytes, a.maxLines)
 	truncatedBy := ""
 	if truncated {
@@ -155,6 +169,51 @@ func (a *OutputAccumulator) Snapshot(persistIfTruncated bool) OutputSnapshot {
 	a.snapshot = OutputSnapshot{Content: tr.Content, Truncation: tr, FullOutputPath: a.tempFilePath}
 	a.snapshotBytes, a.hasSnapshot = a.totalDecodedBytes, true
 	return a.snapshot
+}
+
+// headTailSnapshot builds a 50/50 head+tail snapshot around an explicit line
+// omission marker so large shell outputs preserve both the first error/header
+// and the final summary. Falls back to tail-only truncation when either side
+// cannot fit a whole line or no middle lines are omitted.
+func (a *OutputAccumulator) headTailSnapshot() (OutputSnapshot, bool) {
+	headMaxBytes := a.maxBytes / 2
+	tailMaxBytes := a.maxBytes - headMaxBytes
+	headMaxLines := a.maxLines / 2
+	tailMaxLines := a.maxLines - headMaxLines
+	if headMaxBytes <= 0 || tailMaxBytes <= 0 || headMaxLines <= 0 || tailMaxLines <= 0 {
+		return OutputSnapshot{}, false
+	}
+	headCut := truncate.CutHead(string(a.head), headMaxBytes, headMaxLines)
+	tailText := a.snapshotText()
+	tailCut := truncate.CutTail(tailText, tailMaxBytes, tailMaxLines)
+	omittedLines := a.totalLines - headCut.Lines - tailCut.Lines
+	if headCut.Lines == 0 || tailCut.Lines == 0 || tailCut.Partial || omittedLines <= 0 {
+		return OutputSnapshot{}, false
+	}
+	marker := "\n\n[... " + strconv.Itoa(omittedLines) + " lines omitted ...]\n\n"
+	content := string(a.head[:headCut.End]) + marker + string(tailText[tailCut.Start:tailCut.End])
+	truncatedBy := "lines"
+	if headCut.ByBytes || tailCut.ByBytes {
+		truncatedBy = "bytes"
+	}
+	tr := TruncationResult{
+		Content:     content,
+		Truncated:   true,
+		TruncatedBy: truncatedBy,
+		TotalLines:  a.totalLines,
+		TotalBytes:  a.totalDecodedBytes,
+		OutputLines: headCut.Lines + tailCut.Lines,
+		OutputBytes: len(content),
+		MaxLines:    a.maxLines,
+		MaxBytes:    a.maxBytes,
+	}
+	return OutputSnapshot{
+		Content:        content,
+		Truncation:     tr,
+		FullOutputPath: a.tempFilePath,
+		HeadLines:      headCut.Lines,
+		TailLines:      tailCut.Lines,
+	}, true
 }
 
 // CloseTempFile closes the full-output file, if one was opened.
@@ -195,6 +254,18 @@ func (a *OutputAccumulator) decodeOntoTail(data []byte, stream bool) {
 	size := len(text)
 	if size == 0 {
 		return
+	}
+	if len(a.head) < a.maxHeadBytes {
+		need := a.maxHeadBytes - len(a.head)
+		if size <= need {
+			a.head = append(a.head, text...)
+		} else {
+			end := need
+			for end < size && text[end]&0xc0 == 0x80 {
+				end++
+			}
+			a.head = append(a.head, text[:end]...)
+		}
 	}
 	a.totalDecodedBytes += size
 	newlines := bytes.Count(text, newline)
