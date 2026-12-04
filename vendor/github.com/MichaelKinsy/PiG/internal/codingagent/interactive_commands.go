@@ -1113,6 +1113,9 @@ func (m *InteractiveMode) buildSlashContext(ctx context.Context) *SlashContext {
 		Logout: func(provider string) error {
 			return m.runOAuthLogout(ctx, provider)
 		},
+		LogoutProfile: func(provider tui.OAuthProvider) (string, error) {
+			return m.runProfileLogout(ctx, provider)
+		},
 		ExtRunner: m.newRunner,
 		Skills:    m.opts.Skills,
 	}

@@ -155,7 +155,11 @@ func main() {
 		},
 		BeforeExit: finishSync,
 		ProfileLogin: &cli.ProfileLoginOption{
-			ID: broker.LoginProviderID, Name: broker.LoginProviderName, Login: broker.Login,
+			ID:                 broker.LoginProviderID,
+			Name:               broker.LoginProviderName,
+			Login:              broker.Login,
+			HasSavedConnection: broker.HasSavedConnection,
+			Logout:             broker.Logout,
 		},
 	})
 }

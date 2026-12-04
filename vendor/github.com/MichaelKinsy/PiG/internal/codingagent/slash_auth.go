@@ -113,6 +113,20 @@ func handleLogoutCommand(sc *SlashContext) error {
 	if !ok {
 		return nil
 	}
+	if provider.AuthType == "profile" {
+		if sc.LogoutProfile == nil {
+			return fmt.Errorf("Logout failed: %s does not support profile disconnect", provider.Name)
+		}
+		message, err := sc.LogoutProfile(provider)
+		if err != nil {
+			return fmt.Errorf("Logout failed: %w", err)
+		}
+		if message == "" {
+			message = defaultProfileLogoutMessage(provider.Name)
+		}
+		showStatusOrAppend(sc, message)
+		return nil
+	}
 	accounts, err := sc.LogoutAccounts(provider.ID)
 	if err != nil {
 		return fmt.Errorf("Could not read stored accounts: %w", err)
