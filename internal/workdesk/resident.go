@@ -36,13 +36,14 @@ const (
 )
 
 type submissionSummary struct {
-	latest      *durable.SubmissionRecord
-	unsettled   []durable.SubmissionRecord
-	admittedSeq map[int64]struct{}
-	hasInitial  bool
-	turn        int
-	lastSeq     int64
-	waiting     bool
+	latest         *durable.SubmissionRecord
+	unsettled      []durable.SubmissionRecord
+	admittedSeq    map[int64]struct{}
+	hasInitial     bool
+	turn           int
+	lastSeq        int64
+	lastInputEntry durable.EntryId
+	waiting        bool
 }
 
 func controlRequestID(baseRequestID string, seq int64) string {
@@ -98,6 +99,9 @@ func summarizeSubmissions(records []durable.SubmissionRecord, job assignment) su
 		}
 		if rec.Type == durable.SubmissionTypeInput {
 			summary.turn++
+			if rec.Entry != nil && *rec.Entry > summary.lastInputEntry {
+				summary.lastInputEntry = *rec.Entry
+			}
 		}
 		switch rec.Status {
 		case durable.SubmissionQueued, durable.SubmissionPlaced:

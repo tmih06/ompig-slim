@@ -434,6 +434,152 @@ def resident(binary):
         thread.join()
 
 
+def asklead(binary):
+    """Drive ask_lead through the compiled CLI: question, answer, batch end."""
+    calls = []
+    counters = {}
+    calls_lock = threading.Lock()
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            """Keep successful smoke output deterministic and free of HTTP logs."""
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            key = "batch" if "batch-worker" in request_text(body) else "resident"
+            with calls_lock:
+                counters[key] = counters.get(key, 0) + 1
+                count = counters[key]
+                calls.append((key, body))
+            if count == 1:
+                content = {"choices": [{"index": 0, "delta": {
+                    "role": "assistant", "content": "Blocked on the schema."}, "finish_reason": None}]}
+                calls_delta = {"choices": [{"index": 0, "delta": {"tool_calls": [{
+                    "index": 0, "id": "fixture-call", "type": "function", "function": {
+                        "name": "ask_lead",
+                        "arguments": json.dumps({"question": "Reuse the users table or add accounts?"})}}]},
+                    "finish_reason": None}]}
+                stop = {"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]}
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                self.wfile.write(("data: " + json.dumps(content) + "\n\ndata: " + json.dumps(calls_delta) +
+                                  "\n\ndata: " + json.dumps(stop) + "\n\ndata: [DONE]\n\n").encode())
+                return
+            answer(self, "Reused the users table.")
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with tempfile.TemporaryDirectory(prefix="ompig-durable-ask-") as directory:
+            root = Path(directory)
+            profile, workspace, state = root / "profile", root / "repo", root / "state"
+            profile.mkdir()
+            workspace.mkdir()
+            (profile / "models.json").write_text(json.dumps({"providers": {"desk-fixture": {
+                "api": "openai-completions",
+                "baseUrl": f"http://127.0.0.1:{server.server_port}/v1",
+                "apiKey": "fixture-key",
+                "models": [{"id": "fixture", "name": "fixture", "contextWindow": 128000, "maxTokens": 1024}],
+            }}}))
+            env = {**os.environ, "PIG_HOME": str(root / "home"),
+                   "OMPIG_SLIM_CODING_AGENT_DIR": str(profile), "PI_OFFLINE": "1"}
+            for key in list(env):
+                if key.startswith("OMPIG_BROKER_"):
+                    del env[key]
+
+            control_file = state / "control.jsonl"
+
+            def read_status():
+                res = subprocess.run([binary, "durable", "status", "--state", str(state)],
+                                     env=env, capture_output=True, text=True, timeout=15)
+                assert res.returncode == 0, res.stderr
+                return json.loads(res.stdout)
+
+            def receipt_queue(proc):
+                lines = queue.Queue()
+
+                def pump():
+                    for line in proc.stdout:
+                        lines.put(line)
+                    lines.put("")
+
+                threading.Thread(target=pump, daemon=True).start()
+                return lines
+
+            def read_receipt_line(proc, lines):
+                try:
+                    line = lines.get(timeout=25)
+                except queue.Empty:
+                    raise AssertionError("worker emitted no receipt within 25s") from None
+                assert line, f"worker exited early: {proc.stderr.read()}"
+                return json.loads(line)
+
+            run_cmd = [
+                binary, "durable", "run", "--resident",
+                "--state", str(state), "--cwd", str(workspace),
+                "--model", "desk-fixture/fixture", "--request-id", "ask-smoke",
+                "implement the account schema",
+            ]
+            with subprocess.Popen(run_cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as proc:
+                try:
+                    lines = receipt_queue(proc)
+                    r1 = read_receipt_line(proc, lines)
+                    assert r1["status"] == "done" and r1["waiting"] is True, r1
+                    assert r1["question"] == "Reuse the users table or add accounts?", r1
+                    assert r1["answer"] == "Blocked on the schema.", r1
+
+                    st = read_status()
+                    assert st["waiting"] is True and st["question"] == r1["question"] and st["turn"] == 1, st
+
+                    with control_file.open("a", encoding="utf-8") as handle:
+                        handle.write(json.dumps({"seq": 1, "content": "Reuse the users table."}) + "\n")
+                        handle.flush()
+                    r2 = read_receipt_line(proc, lines)
+                    assert r2["status"] == "done" and r2["turn"] == 2 and r2["question"] == "", r2
+                    assert r2["waiting"] is True and r2["last_seq"] == 1, r2
+
+                    st2 = read_status()
+                    assert st2["question"] == "" and st2["turn"] == 2, st2
+
+                    proc.send_signal(signal.SIGTERM)
+                    rc = proc.wait(timeout=10)
+                    assert rc == 0, f"expected clean exit on SIGTERM, got {rc}: {proc.stderr.read()}"
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=10)
+
+            with calls_lock:
+                resident_rounds = [body for key, body in calls if key == "resident"]
+                assert len(resident_rounds) == 2, f"ask_lead did not end the turn: {len(resident_rounds)} model rounds"
+                turn2 = request_text(resident_rounds[1])
+                assert "Reuse the users table or add accounts?" in turn2, turn2
+                assert "Reuse the users table." in turn2, turn2
+
+            # A batch run ends with status question and exit code zero.
+            state_batch = root / "state-batch"
+            batch_cmd = [binary, "durable", "run", "--state", str(state_batch), "--cwd", str(workspace),
+                         "--model", "desk-fixture/fixture", "--request-id", "ask-batch-smoke",
+                         "implement the batch-worker schema"]
+            batch = subprocess.run(batch_cmd, env=env, capture_output=True, text=True, timeout=60)
+            assert batch.returncode == 0, batch.stderr
+            receipt = json.loads(batch.stdout)
+            assert receipt["status"] == "question", receipt
+            assert receipt["question"] == "Reuse the users table or add accounts?", receipt
+            assert receipt["waiting"] is False, receipt
+            res = subprocess.run([binary, "durable", "status", "--state", str(state_batch)],
+                                 env=env, capture_output=True, text=True, timeout=15)
+            assert res.returncode == 0, res.stderr
+            assert json.loads(res.stdout)["status"] == "question", res.stdout
+            print("durable CLI: ask_lead question, answer and batch status passed")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
 def link(binary):
     """Drive a resident worker over the link: deliver a message, then stop it."""
     finished = threading.Event()
@@ -541,6 +687,7 @@ def run(binary):
     print("durable CLI: SIGKILL recovery, deduplication and status passed")
     compaction(binary)
     resident(binary)
+    asklead(binary)
     link(binary)
     version = subprocess.check_output([binary, "--version"], text=True, timeout=10).strip()
     assert version and version[0].isdigit(), version

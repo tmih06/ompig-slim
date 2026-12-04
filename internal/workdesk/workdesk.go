@@ -325,10 +325,13 @@ func executeWorkdesk(ctx context.Context, opts runOptions, job assignment, out i
 	if err = registry.Install(newProgressExtension(job)); err != nil {
 		return err
 	}
+	if err = registry.Install(newAskLeadExtension()); err != nil {
+		return err
+	}
 	root, err := h.Root(ctx, &harness.RootOptions{Agent: &harness.AgentChange{
 		Model: harness.SetTo(durable.ModelRef{Provider: provider, ModelId: id}), Cwd: harness.SetTo(job.CWD),
 		MaxTurns:     harness.SetTo(float64(job.MaxTurns)),
-		Instructions: harness.SetTo("Work autonomously on the assigned objective. Inspect the repository instructions, implement the change, run relevant checks, and inspect the diff. Use update_progress after meaningful milestones. Do not ask for routine confirmations. Never claim checks passed unless run. If a tool was interrupted, inspect its effects before deciding whether to retry. Report blockers honestly. Ticket orchestration, push and PR policy belong to the caller."),
+		Instructions: harness.SetTo("Work autonomously on the assigned objective. Inspect the repository instructions, implement the change, run relevant checks, and inspect the diff. Use update_progress after meaningful milestones. When blocked on a decision only the lead can make, call ask_lead once with the question and stop; treat the next user message as the answer. Do not ask for routine confirmations. Never claim checks passed unless run. If a tool was interrupted, inspect its effects before deciding whether to retry. Report blockers honestly. Ticket orchestration, push and PR policy belong to the caller."),
 	}})
 	if err != nil {
 		return err
@@ -419,7 +422,11 @@ func runOneShot(
 	}
 	result.Turn = summary.turn
 	result.Waiting = summary.waiting
-	result.Question = ""
+	result.Question, err = questionOf(ctx, storage, settled.ConversationId, summary.lastInputEntry)
+	if err != nil {
+		return err
+	}
+	endAsQuestion(&result, job)
 	result.LastSeq = summary.lastSeq
 	result.EventsOffset = offset
 	if usage, usageErr := h.Usage(ctx); usageErr == nil {
@@ -428,7 +435,7 @@ func runOneShot(
 	if err = json.NewEncoder(out).Encode(result); err != nil {
 		return err
 	}
-	if result.Status != statusDone {
+	if result.Status != statusDone && result.Status != questionStatus {
 		return fmt.Errorf("workdesk ended %s: %s", result.Status, result.Reason)
 	}
 	return nil
@@ -888,10 +895,25 @@ func receiptFromSummary(
 	}
 	rec.Turn = summary.turn
 	rec.Waiting = summary.waiting
-	rec.Question = ""
+	question, err := questionOf(ctx, storage, summary.latest.ConversationId, summary.lastInputEntry)
+	if err != nil {
+		return rec, err
+	}
+	rec.Question = question
 	rec.LastSeq = summary.lastSeq
 	rec.EventsOffset = eventsOffset
+	endAsQuestion(&rec, job)
 	return rec, nil
+}
+
+// endAsQuestion reports a non-resident receipt whose turn ended in a question
+// as the terminal question status: asking the lead is the designed end of a
+// batch run, not a failure. A resident worker keeps reporting done on a
+// question turn because it stays alive for the answer.
+func endAsQuestion(result *Result, job assignment) {
+	if !job.Resident && result.Status == statusDone && result.Question != "" {
+		result.Status = questionStatus
+	}
 }
 
 // receipt derives output from the canonical submission and immutable answer.
