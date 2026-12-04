@@ -45,6 +45,12 @@ when a call needs an earlier call's result to decide.
 Prefer a dedicated tool over its shell equivalent: it shows the user what you are doing
 and returns structured output.
 
+When `codemode` is available and a step requires chaining multiple reads, searches, or
+checks (for example inspecting several files, filtering large outputs, or running a
+multi-step verification script), prefer a single `codemode` script that computes and
+prints only the distilled result instead of spending several turns and flooding context
+with raw intermediate output.
+
 When a tool caps its output, it tells you how to widen the search. Widen it rather than
 re-running the same query.
 </tools>

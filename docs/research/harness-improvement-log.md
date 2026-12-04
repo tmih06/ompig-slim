@@ -145,8 +145,13 @@ Stacked sequentially on top of `feat/harness-bench` (PR #148):
   - `shell_tool.go`: update `formatShellOutput` notice to `[Showing first H and last T of N lines ...]` when head+tail split is active, and update the shell tool description.
   - `output_accumulator_headtail_test.go`: unit + `BashTool.Execute` tests covering line-limit split, byte-limit split across multi-byte UTF-8 chunks, single-line fallback, and full temp-file integrity.
 
+### Stack PR 3 — `feat/harness-context-pruning` (base: `feat/harness-bash-headtail`)
+- **Goal:** Trim oversized stale tool outputs before expensive full LLM compaction triggers — without breaking prompt-cache hit rates — and guide the model to actually use `codemode` for batched multi-step inspections (only 1/468 calls in baseline traces).
+- **Changes:**
+  - `internal/contextprune/prune.go` + `prune_test.go`: hidden `OnContext` inline extension (`context-prune`, wired in `cmd/ompig-slim/main.go`). Watermark-gated (`>= 55%` of context window, min `40k` tokens) and sticky: replaces oldest `>= 2 KB` text-only tool results outside the protected recent tail (`20k` tokens and `6` tool results) with stable byte-for-byte placeholders down to `40%`, then keeps the exact same prefix across subsequent turns until the next watermark or compaction. Never mutates persisted transcripts or image results.
+  - `prompts/system.md`: added concise guidance under `<tools>` to batch multi-file reads, searches, or chained verification checks in a single `codemode` script returning distilled output.
+  - `docs/compaction.md`: documented stale tool-result pruning policy.
+
 ### Upcoming PRs in the stack
-3. **PR Stack 3 (`feat/harness-context-pruning`, base: `feat/harness-bash-headtail`):**
-   - Model-free stale tool-result middle pruning before full compaction + clearer `codemode` batching guidance in `prompts/system.md`.
 4. **PR Stack 4 (`feat/harness-bash-bg`, base: `feat/harness-context-pruning`):**
    - Evaluate and implement non-destructive background/output handling for slow shell commands if it fits cleanly within PiG's tool contract.
