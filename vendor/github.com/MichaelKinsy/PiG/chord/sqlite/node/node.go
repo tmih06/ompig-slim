@@ -37,9 +37,10 @@ var errDatabaseNotOpen = errors.New("database is not open")
 // DatabaseSync is one native SQLite connection whose operations run on the caller's goroutine, the Go counterpart of
 // node:sqlite's DatabaseSync.
 type DatabaseSync struct {
-	mu   sync.Mutex
-	db   *sql.DB
-	conn *sql.Conn
+	mu       sync.Mutex
+	db       *sql.DB
+	conn     *sql.Conn
+	readOnly bool
 	// prepared is called with the SQL text of every statement Prepare compiles (ObservePrepare).
 	prepared func(sqlText string)
 }
@@ -65,7 +66,7 @@ func NewDatabaseSync(path string, options DatabaseSyncOptions) (*DatabaseSync, e
 		_ = db.Close()
 		return nil, err
 	}
-	database := &DatabaseSync{db: db, conn: conn}
+	database := &DatabaseSync{db: db, conn: conn, readOnly: options.ReadOnly}
 	if _, err := conn.ExecContext(
 		context.Background(), fmt.Sprintf("PRAGMA busy_timeout = %d", max(options.TimeoutMs, 0)),
 	); err != nil {
@@ -419,13 +420,16 @@ func (aggregate *AggregateError) Error() string { return aggregate.Message }
 // NodeSqliteDatabase is the SqliteDatabase adapter backed by a native connection.
 type NodeSqliteDatabase struct {
 	nodeSqliteExecutor
-	access *serialOperationQueue
-	closed bool
+	access   *serialOperationQueue
+	closed   bool
+	readOnly bool
 }
 
 // NewNodeSqliteDatabase adapts database; the adapter owns it from now on. It is Pi's `new NodeSqliteDatabase(database: DatabaseSync)`.
 func NewNodeSqliteDatabase(database *DatabaseSync) *NodeSqliteDatabase {
-	return newNodeSqliteDatabase(database)
+	adapter := newNodeSqliteDatabase(database)
+	adapter.readOnly = database.readOnly
+	return adapter
 }
 
 // newNodeSqliteDatabase adapts any native connection, so a test can wrap one to observe or fail its calls.
@@ -509,7 +513,10 @@ func (adapter *NodeSqliteDatabase) Close() error {
 	}
 	adapter.statements.order.Init()
 	adapter.statements.mu.Unlock()
-	checkpointErr := adapter.database.Exec("PRAGMA wal_checkpoint(TRUNCATE)")
+	var checkpointErr error
+	if !adapter.readOnly {
+		checkpointErr = adapter.database.Exec("PRAGMA wal_checkpoint(TRUNCATE)")
+	}
 	// Pi closes in a finally block, so a close failure replaces the checkpoint failure.
 	if closeErr := adapter.database.Close(); closeErr != nil {
 		return closeErr

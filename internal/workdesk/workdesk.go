@@ -31,10 +31,11 @@ import (
 )
 
 const (
-	cmdRun     = "run"
-	cmdResume  = "resume"
-	cmdStatus  = "status"
-	cmdLink    = "link"
+	cmdRun    = "run"
+	cmdResume = "resume"
+	cmdStatus = "status"
+
+	cmdEnable  = "enable"
 	statusDone = "done"
 
 	eventInput          = "input"
@@ -48,6 +49,8 @@ const (
 // assignment is the fsynced admission intent. Replaying its request ID bridges a
 // crash between writing this file and admitting the input to the task journal.
 // Version gates host policy changes independently of PiG's storage migrations.
+// Version 1 never selects an extension; version 2 pins one by ID. Any other
+// combination is an invalid assignment the host refuses rather than guessing.
 type assignment struct {
 	Version    int    `json:"version"`
 	RequestID  string `json:"request_id"`
@@ -57,6 +60,7 @@ type assignment struct {
 	MaxTurns   int    `json:"max_turns"`
 	Resident   bool   `json:"resident,omitempty"`
 	EventsFile string `json:"events_file,omitempty"`
+	Extension  string `json:"extension,omitempty"`
 }
 
 func (a assignment) sameAssignment(other assignment) bool {
@@ -66,11 +70,15 @@ func (a assignment) sameAssignment(other assignment) bool {
 		a.CWD == other.CWD &&
 		a.Model == other.Model &&
 		a.MaxTurns == other.MaxTurns &&
-		a.Resident == other.Resident
+		a.Resident == other.Resident &&
+		a.Extension == other.Extension
 }
 
 // Result is a committed submission receipt, not a claim that a PR is approved.
 // Unanswered includes retry/turn-limit failures; pending needs a running host.
+// Question is generic: the plain host never fills it, a selected extension
+// projects it from committed state. fields carries the projection's flattened
+// extras, which never override a canonical field.
 type Result struct {
 	RequestID    string        `json:"request_id"`
 	Status       string        `json:"status"`
@@ -78,12 +86,12 @@ type Result struct {
 	Reason       string        `json:"reason,omitempty"`
 	Usage        []UsageReport `json:"usage,omitempty"`
 	Events       []WorkerEvent `json:"events,omitempty"`
-	Progress     ProgressView  `json:"progress"`
 	Turn         int           `json:"turn"`
 	Waiting      bool          `json:"waiting"`
 	Question     string        `json:"question"`
 	LastSeq      int64         `json:"last_seq"`
 	EventsOffset int64         `json:"events_offset"`
+	fields       map[string]json.RawMessage
 }
 
 // WorkerEvent is a provider-neutral transcript event suitable for a daemon
@@ -129,8 +137,8 @@ type runOptions struct {
 	eventsPath  string
 	controlPath string
 	resident    bool
-	linkURL     string
-	tokenPath   string
+
+	extensionID string
 	job         assignment
 }
 
@@ -141,10 +149,10 @@ func parseRunOptions(args []string) (runOptions, error) {
 		}
 	}
 	if len(args) == 0 {
-		return runOptions{}, errors.New("usage: durable run|resume|status|link --state DIR [options]")
+		return runOptions{}, errors.New("usage: durable run|resume|status|enable --state DIR [options]")
 	}
 	opts := runOptions{command: args[0]}
-	if opts.command != cmdRun && opts.command != cmdResume && opts.command != cmdStatus && opts.command != cmdLink {
+	if opts.command != cmdRun && opts.command != cmdResume && opts.command != cmdStatus && opts.command != cmdEnable {
 		return runOptions{}, fmt.Errorf("unknown durable command %q", opts.command)
 	}
 	flags := flag.NewFlagSet("durable "+opts.command, flag.ContinueOnError)
@@ -156,9 +164,8 @@ func parseRunOptions(args []string) (runOptions, error) {
 	if opts.command == cmdRun || opts.command == cmdResume {
 		flags.BoolVar(&opts.resident, "resident", false, "keep the worker alive across turns")
 	}
-	if opts.command == cmdLink {
-		flags.StringVar(&opts.linkURL, "url", "", "controller link endpoint (required)")
-		flags.StringVar(&opts.tokenPath, "token-file", "", "file holding the bearer token (required)")
+	if opts.command == cmdRun || opts.command == cmdStatus || opts.command == cmdEnable {
+		flags.StringVar(&opts.extensionID, "extension", "", "durable extension ID to select or inspect with")
 	}
 	if opts.command == cmdRun {
 		flags.StringVar(&opts.job.CWD, "cwd", "", "repository directory (required)")
@@ -182,51 +189,82 @@ func parseRunOptions(args []string) (runOptions, error) {
 		}
 	}
 	if opts.command == cmdRun {
-		opts.job.Version = 1
-		opts.job.Resident = opts.resident
-		opts.job.EventsFile = opts.eventsPath
-		opts.job.Prompt = strings.Join(flags.Args(), " ")
-		if opts.job.CWD == "" || opts.job.Model == "" || strings.TrimSpace(opts.job.RequestID) == "" || strings.TrimSpace(opts.job.Prompt) == "" || opts.job.MaxTurns < 1 {
-			return runOptions{}, errors.New("run requires --cwd, --model, --request-id, a prompt, and --max-turns >= 1")
-		}
-		if _, _, ok := strings.Cut(opts.job.Model, "/"); !ok {
-			return runOptions{}, errors.New("--model must be provider/model")
-		}
-		if opts.job.CWD, err = filepath.Abs(opts.job.CWD); err != nil {
+		if err := opts.finishRun(flags.Args()); err != nil {
 			return runOptions{}, err
 		}
-	} else if flags.NArg() != 0 {
-		return runOptions{}, errors.New("resume/status/link accept no prompt")
+		return opts, nil
 	}
-	if opts.command == cmdLink && (opts.linkURL == "" || opts.tokenPath == "") {
-		return runOptions{}, errors.New("link requires --url and --token-file")
+	if flags.NArg() != 0 {
+		return runOptions{}, errors.New("resume/status/enable accept no prompt")
+	}
+	if opts.command == cmdEnable && opts.extensionID == "" {
+		return runOptions{}, errors.New("enable requires --extension ID")
 	}
 	return opts, nil
 }
 
-// Run executes run/resume/status and writes one JSON receipt. Callers provide
-// cancellation and handle errors; cancellation stops this host, not its durable
-// assignment. Concurrent writers fail immediately; status never starts tasks.
-func Run(ctx context.Context, args []string, out io.Writer) (runErr error) {
+func (opts *runOptions) finishRun(prompt []string) error {
+	opts.job.Resident = opts.resident
+	opts.job.EventsFile = opts.eventsPath
+	opts.job.Prompt = strings.Join(prompt, " ")
+	opts.job.Extension = opts.extensionID
+	opts.job.Version = 1
+	if opts.extensionID != "" {
+		opts.job.Version = 2
+	}
+	if opts.job.CWD == "" || opts.job.Model == "" || strings.TrimSpace(opts.job.RequestID) == "" || strings.TrimSpace(opts.job.Prompt) == "" || opts.job.MaxTurns < 1 {
+		return errors.New("run requires --cwd, --model, --request-id, a prompt, and --max-turns >= 1")
+	}
+	if _, _, ok := strings.Cut(opts.job.Model, "/"); !ok {
+		return errors.New("--model must be provider/model")
+	}
+	cwd, err := filepath.Abs(opts.job.CWD)
+	if err != nil {
+		return fmt.Errorf("resolve working directory: %w", err)
+	}
+	opts.job.CWD = cwd
+	return nil
+}
+
+// Run executes run/resume/status/enable with no extension: the plain host.
+// It writes one JSON receipt per turn. Callers provide cancellation and handle
+// errors; cancellation stops this host, not its durable assignment. Concurrent
+// writers fail immediately; status never starts tasks.
+func Run(ctx context.Context, args []string, out io.Writer) error {
+	return RunWithExtension(ctx, args, out, Extension{})
+}
+
+// RunWithExtension is Run with one durable extension registered in the
+// process. Selection is still explicit: only an assignment pinned to its ID
+// (run --extension, or an enable migration) executes or projects through it.
+// A pin the binary does not carry fails before inference or storage starts.
+func RunWithExtension(ctx context.Context, args []string, out io.Writer, ext Extension) (runErr error) {
 	opts, err := parseRunOptions(args)
 	if err != nil {
 		return err
 	}
 	if opts.help {
-		if _, err = fmt.Fprintln(out, "usage: ompig-slim durable run --state DIR --cwd REPO --model PROVIDER/MODEL --request-id ID [--max-turns 100] [--resident] [--events-file FILE] [--control-file FILE] PROMPT\n       ompig-slim durable resume --state DIR [--resident] [--events-file FILE] [--control-file FILE]\n       ompig-slim durable status --state DIR [--events-file FILE]\n       ompig-slim durable link --state DIR --url URL --token-file FILE [--events-file FILE] [--control-file FILE]"); err != nil {
+		if _, err = fmt.Fprintln(out, "usage: ompig-slim durable run --state DIR --cwd REPO --model PROVIDER/MODEL --request-id ID [--extension ID] [--max-turns 100] [--resident] [--events-file FILE] [--control-file FILE] PROMPT\n       ompig-slim durable resume --state DIR [--resident] [--events-file FILE] [--control-file FILE]\n       ompig-slim durable status --state DIR [--extension ID] [--events-file FILE]\n       ompig-slim durable enable --state DIR --extension ID"); err != nil {
 			return fmt.Errorf("write durable usage: %w", err)
 		}
 		return nil
 	}
-	if opts.command == cmdLink {
-		return newLinker(opts, os.Stderr).run(ctx)
+	if err = validateExtensionContract(ext); err != nil {
+		return err
+	}
+	if opts.command == cmdEnable {
+		return enableExtension(opts, ext)
 	}
 	if opts.command == cmdStatus {
 		job, loadErr := loadAssignment(opts.statePath)
 		if loadErr != nil {
 			return loadErr
 		}
-		result, statusErr := status(ctx, opts.statePath, opts.eventsPath, job)
+		projection, selErr := selectedForInspection(job, ext, opts.extensionID)
+		if selErr != nil {
+			return selErr
+		}
+		result, statusErr := status(ctx, opts.statePath, opts.eventsPath, job, projection)
 		if statusErr != nil {
 			return statusErr
 		}
@@ -250,7 +288,11 @@ func Run(ctx context.Context, args []string, out io.Writer) (runErr error) {
 	}
 	defer func() { runErr = errors.Join(runErr, lock.Close()) }()
 
-	job, err := loadOrSaveAssignment(opts)
+	job, err := loadOrSaveAssignment(opts, ext)
+	if err != nil {
+		return err
+	}
+	selected, err := selectedForExecution(job, ext)
 	if err != nil {
 		return err
 	}
@@ -261,10 +303,77 @@ func Run(ctx context.Context, args []string, out io.Writer) (runErr error) {
 	if !info.IsDir() {
 		return errors.New("saved --cwd is not a directory")
 	}
-	return executeWorkdesk(ctx, opts, job, out)
+	return executeWorkdesk(ctx, opts, job, selected, out)
 }
 
-func loadOrSaveAssignment(opts runOptions) (assignment, error) {
+// Inspection is the read-only host view a link ships to its controller: the
+// receipt, the workspace, and the resolved events file the offsets count into.
+type Inspection struct {
+	Result     Result
+	CWD        string
+	EventsPath string
+}
+
+// Inspect reads committed state without opening a scheduler, writing the
+// store, or resolving model credentials. The extension argument is the
+// explicit projection selection: a pinned workdesk must match it, an unpinned
+// one projects through it. A workdesk that does not exist reports absence
+// through errors.Is(err, os.ErrNotExist).
+func Inspect(ctx context.Context, statePath, eventsPath string, ext Extension) (Inspection, error) {
+	job, err := loadAssignment(statePath)
+	if err != nil {
+		return Inspection{}, err
+	}
+	projection, err := selectedForInspection(job, ext, ext.ID)
+	if err != nil {
+		return Inspection{}, err
+	}
+	resolved := resolveEventsPath(statePath, eventsPath, job)
+	result, err := status(ctx, statePath, eventsPath, job, projection)
+	return Inspection{Result: result, CWD: job.CWD, EventsPath: resolved}, err
+}
+
+// enableExtension migrates a version 1 workdesk to a pinned version 2
+// assignment under the owner lock. It is idempotent for the same pin and
+// never switches or removes one: rollback is restoring the pre-upgrade
+// snapshot, not editing the assignment. A stopped workdesk may hold unsettled
+// submissions: the pin names the same tools and checkpoint storage they were
+// admitted with, so a resume continues them under the extension.
+func enableExtension(opts runOptions, ext Extension) (runErr error) {
+	if _, err := requireRegistered(opts.extensionID, ext); err != nil {
+		return err
+	}
+	if err := privatefs.EnsurePrivateDir(opts.statePath); err != nil {
+		return err
+	}
+	lock := flock.New(filepath.Join(opts.statePath, "owner.lock"))
+	owned, err := lock.TryLock()
+	if err != nil {
+		return fmt.Errorf("lock workdesk for enable: %w", err)
+	}
+	if !owned {
+		return errors.New("workdesk already has an active owner")
+	}
+	defer func() { runErr = errors.Join(runErr, lock.Close()) }()
+
+	job, err := loadAssignment(opts.statePath)
+	if err != nil {
+		return err
+	}
+	if job.Version == 2 {
+		if job.Extension == opts.extensionID {
+			return nil
+		}
+		return fmt.Errorf("workdesk is pinned to extension %q; enable never switches a selection", job.Extension)
+	}
+	job.Version = 2
+	job.Extension = opts.extensionID
+	// The receipt stays silent: the assignment carries the immutable prompt,
+	// which is not the enable invoker's to read back.
+	return saveAssignment(opts.statePath, job)
+}
+
+func loadOrSaveAssignment(opts runOptions, ext Extension) (assignment, error) {
 	saved, err := loadAssignment(opts.statePath)
 	if err == nil {
 		if opts.command == cmdRun && !saved.sameAssignment(opts.job) {
@@ -276,6 +385,13 @@ func loadOrSaveAssignment(opts runOptions) (assignment, error) {
 		return saved, nil
 	}
 	if opts.command == cmdRun && errors.Is(err, os.ErrNotExist) {
+		// A fresh pinned assignment is validated before the first write: a
+		// binary that cannot supply the pin must not admit work without it.
+		if opts.job.Version == 2 {
+			if _, selErr := requireRegistered(opts.job.Extension, ext); selErr != nil {
+				return assignment{}, selErr
+			}
+		}
 		if saveErr := saveAssignment(opts.statePath, opts.job); saveErr != nil {
 			return assignment{}, saveErr
 		}
@@ -284,7 +400,7 @@ func loadOrSaveAssignment(opts runOptions) (assignment, error) {
 	return assignment{}, err
 }
 
-func executeWorkdesk(ctx context.Context, opts runOptions, job assignment, out io.Writer) (runErr error) {
+func executeWorkdesk(ctx context.Context, opts runOptions, job assignment, ext Extension, out io.Writer) (runErr error) {
 	cleanupCtx := context.WithoutCancel(ctx)
 	models, err := coding.CreateModelRuntime(ctx, coding.CreateModelRuntimeOptions{})
 	if err != nil {
@@ -322,16 +438,15 @@ func executeWorkdesk(ctx context.Context, opts runOptions, job assignment, out i
 	if err = registry.Install(modelcontext.DurableExtension()); err != nil {
 		return err
 	}
-	if err = registry.Install(newProgressExtension(job)); err != nil {
-		return err
-	}
-	if err = registry.Install(newAskLeadExtension()); err != nil {
-		return err
+	if ext.Build != nil {
+		if err = registry.Install(ext.Build(job.RequestID)); err != nil {
+			return fmt.Errorf("install extension %q: %w", ext.ID, err)
+		}
 	}
 	root, err := h.Root(ctx, &harness.RootOptions{Agent: &harness.AgentChange{
 		Model: harness.SetTo(durable.ModelRef{Provider: provider, ModelId: id}), Cwd: harness.SetTo(job.CWD),
 		MaxTurns:     harness.SetTo(float64(job.MaxTurns)),
-		Instructions: harness.SetTo("Work autonomously on the assigned objective. Inspect the repository instructions, implement the change, run relevant checks, and inspect the diff. Use update_progress after meaningful milestones. When blocked on a decision only the lead can make, call ask_lead once with the question and stop; treat the next user message as the answer. Do not ask for routine confirmations. Never claim checks passed unless run. If a tool was interrupted, inspect its effects before deciding whether to retry. Report blockers honestly. Ticket orchestration, push and PR policy belong to the caller."),
+		Instructions: harness.SetTo("Work autonomously on the assigned objective. Inspect the repository instructions, implement the change, run relevant checks, and inspect the diff. Do not ask for routine confirmations. Never claim checks passed unless run. If a tool was interrupted, inspect its effects before deciding whether to retry. Report blockers honestly. Ticket orchestration, push and PR policy belong to the caller."),
 	}})
 	if err != nil {
 		return err
@@ -364,9 +479,9 @@ func executeWorkdesk(ctx context.Context, opts runOptions, job assignment, out i
 			busy: eventWriter.toolRunning,
 			stop: func() { stop(errStopRequested) },
 		}
-		return residentExit(stopCtx, runResident(stopCtx, h, root, storage, eventWriter, opts.statePath, eventsPath, controlPath, job, out, stopper))
+		return residentExit(stopCtx, runResident(stopCtx, h, root, storage, eventWriter, opts.statePath, eventsPath, controlPath, job, ext, out, stopper))
 	}
-	return runOneShot(ctx, h, root, storage, eventWriter, opts.statePath, eventsPath, opts.controlPath, job, out)
+	return runOneShot(ctx, h, root, storage, eventWriter, opts.statePath, eventsPath, opts.controlPath, job, ext, out)
 }
 
 func runOneShot(
@@ -379,6 +494,7 @@ func runOneShot(
 	eventsPath string,
 	controlPath string,
 	job assignment,
+	ext Extension,
 	out io.Writer,
 ) error {
 	if controlPath != "" {
@@ -416,17 +532,15 @@ func runOneShot(
 	}
 	summary := summarizeSubmissions(records, job)
 	offset := eventsFileOffset(statePath, eventsPath, job)
-	result, err := receipt(ctx, storage, settled, job)
+	// The projection sees the settled record of the turn this receipt reports,
+	// never a global latest document: a receipt cannot carry a later turn's
+	// question.
+	result, err := receipt(ctx, storage, settled, job, ext)
 	if err != nil {
 		return err
 	}
 	result.Turn = summary.turn
 	result.Waiting = summary.waiting
-	result.Question, err = questionOf(ctx, storage, settled.ConversationId, summary.lastInputEntry)
-	if err != nil {
-		return err
-	}
-	endAsQuestion(&result, job)
 	result.LastSeq = summary.lastSeq
 	result.EventsOffset = offset
 	if usage, usageErr := h.Usage(ctx); usageErr == nil {
@@ -435,8 +549,11 @@ func runOneShot(
 	if err = json.NewEncoder(out).Encode(result); err != nil {
 		return err
 	}
-	if result.Status != statusDone && result.Status != questionStatus {
-		return fmt.Errorf("workdesk ended %s: %s", result.Status, result.Reason)
+	// The exit follows the underlying submission, not the projected status: a
+	// projected question ends a batch run successfully because its submission
+	// settled done.
+	if settled.Status != durable.SubmissionDone {
+		return fmt.Errorf("workdesk ended %s: %s", settled.Status, result.Reason)
 	}
 	return nil
 }
@@ -512,7 +629,8 @@ func openStorage(state string) (*durablesqlite.SqliteStorage, error) {
 }
 
 // loadAssignment refuses unknown host versions rather than silently changing
-// the recovery policy of an existing journal.
+// the recovery policy of an existing journal. Version 1 carries no extension
+// pin and version 2 requires one; anything else never ran a supported host.
 func loadAssignment(state string) (assignment, error) {
 	var job assignment
 	raw, err := os.ReadFile(filepath.Join(state, "job.json"))
@@ -522,7 +640,12 @@ func loadAssignment(state string) (assignment, error) {
 	if err = json.Unmarshal(raw, &job); err != nil {
 		return job, err
 	}
-	if job.Version != 1 {
+	switch {
+	case job.Version == 1 && job.Extension == "":
+	case job.Version == 2 && job.Extension != "":
+	case job.Version == 1 || job.Version == 2:
+		return job, fmt.Errorf("invalid workdesk version %d combination", job.Version)
+	default:
 		return job, fmt.Errorf("unsupported workdesk version %d", job.Version)
 	}
 	return job, nil
@@ -556,17 +679,21 @@ func saveAssignment(state string, job assignment) error {
 	return privatefs.SyncDir(state)
 }
 
-// status reads committed records without opening a scheduler or using model
-// credentials. An admission intent without a database is still pending work.
-func status(ctx context.Context, state, eventsPath string, job assignment) (result Result, err error) {
+// status reads committed records through the legacy plain projection. The
+// link owns this signature until its replacement is verified on a real worker.
+
+// status reads committed records without opening a scheduler or using
+// model credentials. An admission intent without a database is still pending
+// work. The store opens read-only, so inspection never writes the journal.
+func status(ctx context.Context, state, eventsPath string, job assignment, ext Extension) (result Result, err error) {
 	offset := eventsFileOffset(state, eventsPath, job)
-	result = Result{RequestID: job.RequestID, Status: "pending", Progress: ProgressView{}, EventsOffset: offset}
+	result = Result{RequestID: job.RequestID, Status: "pending", EventsOffset: offset}
 	if _, statErr := os.Stat(filepath.Join(state, "session.sqlite")); errors.Is(statErr, os.ErrNotExist) {
 		return result, nil
 	} else if statErr != nil {
 		return result, statErr
 	}
-	storage, openErr := openStorage(state)
+	storage, openErr := openInspectionStorage(state)
 	if openErr != nil {
 		return result, openErr
 	}
@@ -582,7 +709,7 @@ func status(ctx context.Context, state, eventsPath string, job assignment) (resu
 		return result, nil
 	}
 	summary := summarizeSubmissions(records, job)
-	return receiptFromSummary(ctx, storage, summary, job, offset)
+	return receiptFromSummary(ctx, storage, summary, job, ext, offset)
 }
 
 // eventFile is the events file as its writer uses it, open for appending.
@@ -874,69 +1001,57 @@ func receiptFromSummary(
 	storage durable.Storage,
 	summary submissionSummary,
 	job assignment,
+	ext Extension,
 	eventsOffset int64,
 ) (Result, error) {
 	result := Result{
 		RequestID:    job.RequestID,
 		Status:       "pending",
-		Progress:     ProgressView{},
 		Turn:         summary.turn,
 		Waiting:      summary.waiting,
-		Question:     "",
 		LastSeq:      summary.lastSeq,
 		EventsOffset: eventsOffset,
 	}
 	if summary.latest == nil {
 		return result, nil
 	}
-	rec, err := receipt(ctx, storage, *summary.latest, job)
+	rec, err := receipt(ctx, storage, *summary.latest, job, ext)
 	if err != nil {
 		return result, err
 	}
 	rec.Turn = summary.turn
 	rec.Waiting = summary.waiting
-	question, err := questionOf(ctx, storage, summary.latest.ConversationId, summary.lastInputEntry)
-	if err != nil {
-		return rec, err
-	}
-	rec.Question = question
 	rec.LastSeq = summary.lastSeq
 	rec.EventsOffset = eventsOffset
-	endAsQuestion(&rec, job)
 	return rec, nil
 }
 
-// endAsQuestion reports a non-resident receipt whose turn ended in a question
-// as the terminal question status: asking the lead is the designed end of a
-// batch run, not a failure. A resident worker keeps reporting done on a
-// question turn because it stays alive for the answer.
-func endAsQuestion(result *Result, job assignment) {
-	if !job.Resident && result.Status == statusDone && result.Question != "" {
-		result.Status = questionStatus
-	}
-}
-
-// receipt derives output from the canonical submission and immutable answer.
-func receipt(ctx context.Context, storage durable.Storage, record durable.SubmissionRecord, job assignment) (Result, error) {
-	result := Result{RequestID: job.RequestID, Status: string(record.Status), Progress: ProgressView{}}
-	var err error
-	result.Progress, err = readProgress(ctx, storage, record.ConversationId, job.RequestID)
-	if err != nil {
-		return result, err
-	}
+// receipt derives output from the canonical submission and immutable answer,
+// then lets the selected extension project its view of that same submission.
+func receipt(ctx context.Context, storage durable.Storage, record durable.SubmissionRecord, job assignment, ext Extension) (Result, error) {
+	result := Result{RequestID: job.RequestID, Status: string(record.Status)}
 	if record.Reason != nil {
 		result.Reason = *record.Reason
 	}
-	if record.Answer == nil {
-		return result, nil
+	if record.Answer != nil {
+		entry, err := storage.Entry(ctx, *record.Answer)
+		if err != nil {
+			return result, err
+		}
+		if entry != nil {
+			appendAnswer(&result, entry.Entry)
+		}
 	}
-	entry, err := storage.Entry(ctx, *record.Answer)
-	if err != nil || entry == nil {
+	if err := projectTurn(ctx, storage, ext, record, job, &result); err != nil {
 		return result, err
 	}
-	for messageIndex, message := range entry.Entry.Model {
+	return result, nil
+}
+
+func appendAnswer(result *Result, entry durable.EntryRecord) {
+	for messageIndex, message := range entry.Model {
 		for eventIndex, event := range workerEventsFromMessage(message) {
-			event.ID = fmt.Sprintf("%d:%d:%d", entry.Entry.Id, messageIndex, eventIndex)
+			event.ID = fmt.Sprintf("%d:%d:%d", entry.Id, messageIndex, eventIndex)
 			result.Events = append(result.Events, event)
 		}
 		assistant, ok := message.(ai.AssistantMessage)
@@ -957,5 +1072,4 @@ func receipt(ctx context.Context, storage durable.Storage, record durable.Submis
 			})
 		}
 	}
-	return result, nil
 }

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	_ "github.com/MichaelKinsy/PiG/ai/all"
+	"ompig-slim/internal/nightshiftworker"
 	"ompig-slim/internal/privatefs"
 	"ompig-slim/internal/workdesk"
 )
@@ -129,13 +130,15 @@ func TestProgressCheckpointUpdatesInspectsAndResumes(t *testing.T) {
 	})
 	args := []string{"run", "--state", state, "--cwd", cwd, "--model", "desk-fixture/fixture", "--request-id", "progress-1", "Implement and verify"}
 	var out bytes.Buffer
-	if err := workdesk.Run(context.Background(), args, &out); err != nil {
+	if err := runWorker(context.Background(), args, &out); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(resumedBody, "added the change") {
 		t.Fatalf("resume context omitted committed progress: %s", resumedBody)
 	}
-	var result workdesk.Result
+	var result struct {
+		Progress nightshiftworker.ProgressView `json:"progress"`
+	}
 	if err := json.Unmarshal(out.Bytes(), &result); err != nil {
 		t.Fatal(err)
 	}
@@ -146,10 +149,12 @@ func TestProgressCheckpointUpdatesInspectsAndResumes(t *testing.T) {
 		t.Fatal(err)
 	}
 	out.Reset()
-	if err := workdesk.Run(context.Background(), []string{"status", "--state", state}, &out); err != nil {
+	if err := runWorker(context.Background(), []string{"status", "--state", state}, &out); err != nil {
 		t.Fatal(err)
 	}
-	var status workdesk.Result
+	var status struct {
+		Progress nightshiftworker.ProgressView `json:"progress"`
+	}
 	if err := json.Unmarshal(out.Bytes(), &status); err != nil {
 		t.Fatal(err)
 	}

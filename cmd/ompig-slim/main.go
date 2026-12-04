@@ -35,8 +35,7 @@ import (
 // brokerStartupNeeded reports whether normal CLI execution can use broker-backed
 // credentials. These fast paths are handled without opening the configured broker.
 func brokerStartupNeeded(args []string) bool {
-	// `durable link` runs without a model, and its only peer is its --url.
-	if len(args) >= 2 && args[0] == "durable" && (args[1] == "status" || args[1] == "link") {
+	if len(args) > 0 && args[0] == "durable" && (len(args) < 2 || (args[1] != "run" && args[1] != "resume")) {
 		return false
 	}
 	if slices.Contains(args, "--offline") || slices.Contains(args, "--version") || slices.Contains(args, "-v") || slices.Contains(args, "--help") || slices.Contains(args, "-h") {

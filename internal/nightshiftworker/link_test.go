@@ -1,10 +1,9 @@
-package workdesk
+package nightshiftworker
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+ sqlitenode "github.com/MichaelKinsy/PiG/durable/storage/sqlite/node"
 
 	"github.com/gofrs/flock"
 )
@@ -120,7 +121,7 @@ func testLinker(t *testing.T, state, url string) *linker {
 	if err := os.WriteFile(token, []byte("placeholder\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	l := newLinker(runOptions{statePath: state, linkURL: url, tokenPath: token}, io.Discard)
+	l := newLinker(linkOptions{statePath: state, url: url, tokenPath: token}, io.Discard)
 	l.look, l.backoffMin, l.backoffMax = 10*time.Millisecond, 20*time.Millisecond, 80*time.Millisecond
 	return l
 }
@@ -232,7 +233,7 @@ func TestIdleLinkSendsNothingMore(t *testing.T) {
 // news would reread it, and run git, for as long as it lived.
 func TestAnIdleLinkStopsRereadingItsOwnWorkdesk(t *testing.T) {
 	state := t.TempDir()
-	worker, err := openStorage(state)
+	worker, err := sqlitenode.OpenNodeSqliteStorage(filepath.Join(state, "session.sqlite"), sqlitenode.NodeSqliteStorageOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +242,7 @@ func TestAnIdleLinkStopsRereadingItsOwnWorkdesk(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	if err := saveAssignment(state, assignment{Version: 1, RequestID: "idle", CWD: state}); err != nil {
+	if err := saveLinkTestJob(state, testJob{Version: 1, RequestID: "idle", CWD: state}); err != nil {
 		t.Fatal(err)
 	}
 	l := testLinker(t, state, "http://127.0.0.1:1")
@@ -325,28 +326,9 @@ func TestLinkStopTellsTheWorkerAndUploadsTheRest(t *testing.T) {
 	if got := controller.storedCounts(); len(got) != 1 {
 		t.Errorf("stored %d events, want the last one", len(got))
 	}
-	messages, _ := decodeControlMessages([]byte(readFile(t, control)), 0)
+	messages := readTestControl(t, control)
 	if len(messages) != 1 || !messages[0].Stop {
 		t.Errorf("control file reads %+v", messages)
-	}
-}
-
-func TestStopWaitsForTheRunningTool(t *testing.T) {
-	path := filepath.Join(t.TempDir(), defaultControlFile)
-	writeFile(t, path, `{"stop":true}`+"\n"+`{"seq":9,"content":"too late"}`+"\n")
-	busy, stopped := true, 0
-	watcher := &controlWatcher{path: path, diagnostics: io.Discard, stopper: &residentStopper{
-		busy: func() bool { return busy },
-		stop: func() { stopped++ },
-	}}
-	watcher.poll(t.Context())
-	if stopped != 0 {
-		t.Fatal("stopped during a tool call")
-	}
-	busy = false
-	watcher.poll(t.Context())
-	if stopped == 0 {
-		t.Error("did not stop once the tool finished")
 	}
 }
 
@@ -431,28 +413,6 @@ func TestLinkCutsAHugeEventShort(t *testing.T) {
 	}
 }
 
-func TestStopExitsCleanlyOnlyForItsOwnCancellation(t *testing.T) {
-	stopped, stop := context.WithCancelCause(t.Context())
-	stop(errStopRequested)
-	shutdown, cancel := context.WithCancelCause(t.Context())
-	cancel(nil)
-	lost := errors.New("write the receipt: broken pipe")
-	for name, test := range map[string]struct {
-		ctx       context.Context
-		err, want error
-	}{
-		"stop cancels the wait":  {stopped, fmt.Errorf("wait: %w", context.Canceled), nil},
-		"stop cancels the model": {stopped, fmt.Errorf("model: %w", errStopRequested), nil},
-		"stop between turns":     {stopped, nil, nil},
-		"a failure after a stop": {stopped, lost, lost},
-		"a cancel without stop":  {shutdown, context.Canceled, context.Canceled},
-	} {
-		if got := residentExit(test.ctx, test.err); !errors.Is(got, test.want) {
-			t.Errorf("%s: %v, want %v", name, got, test.want)
-		}
-	}
-}
-
 // Each batch says where it starts, so a controller can tell the next batch
 // from one that skips events it never received.
 func TestLinkSaysWhereEachBatchStarts(t *testing.T) {
@@ -491,7 +451,7 @@ func TestLinkReadsTheEventsFileJobRecorded(t *testing.T) {
 	eventually(t, "the first request", func() bool { return len(controller.seen()) == 1 })
 
 	// The assignment lands after the link started, naming a non-default file.
-	if err := saveAssignment(state, assignment{Version: 1, RequestID: "job-events", CWD: state, EventsFile: events}); err != nil {
+	if err := saveLinkTestJob(state, testJob{Version: 1, RequestID: "job-events", CWD: state, EventsFile: events}); err != nil {
 		t.Fatal(err)
 	}
 	writeFile(t, events, `{"id":"1","type":"text"}`+"\n"+`{"id":"2","type":"text"}`+"\n")
@@ -502,7 +462,7 @@ func TestLinkPrefersTheEventsFileFlag(t *testing.T) {
 	controller, url := startController(t)
 	state := t.TempDir()
 	flagged := filepath.Join(state, "flagged.jsonl")
-	if err := saveAssignment(state, assignment{Version: 1, RequestID: "job-events", CWD: state, EventsFile: filepath.Join(state, "job.jsonl")}); err != nil {
+	if err := saveLinkTestJob(state, testJob{Version: 1, RequestID: "job-events", CWD: state, EventsFile: filepath.Join(state, "job.jsonl")}); err != nil {
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(state, "job.jsonl"), `{"id":"job","type":"text"}`+"\n")
@@ -522,4 +482,31 @@ func TestLinkPrefersTheEventsFileFlag(t *testing.T) {
 	if !strings.Contains(got.String(), `"id":"flag"`) || strings.Contains(got.String(), `"id":"job"`) {
 		t.Errorf("the flag's file was not the one read: %s", got.String())
 	}
+}
+
+type testJob struct {
+	Version    int    `json:"version"`
+	RequestID  string `json:"request_id"`
+	CWD        string `json:"cwd"`
+	EventsFile string `json:"events_file"`
+}
+
+func saveLinkTestJob(state string, job testJob) error {
+	raw, err := json.Marshal(job)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(state, "job.json"), raw, 0o600)
+}
+
+func readTestControl(t *testing.T, path string) []controlMessage {
+	t.Helper()
+	var out []controlMessage
+	for line := range strings.SplitSeq(readFile(t, path), "\n") {
+		var m controlMessage
+		if json.Unmarshal([]byte(line), &m) == nil {
+			out = append(out, m)
+		}
+	}
+	return out
 }

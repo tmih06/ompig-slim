@@ -44,6 +44,16 @@ if [[ -n "${VERSION:-}" ]]; then
     ldflags+=" -X github.com/MichaelKinsy/PiG/internal/coding/pigversion.HarnessVersion=$version"
 fi
 
+write_checksum() {
+    local archive_name="${1##*/}"
+    if command -v sha256sum >/dev/null 2>&1; then
+        (cd "$out" && sha256sum "$archive_name" > "$archive_name.sha256")
+    else
+        (cd "$out" && shasum -a 256 "$archive_name" > "$archive_name.sha256")
+    fi
+    printf '%s\n' "$1"
+}
+
 for platform in "${platforms[@]}"; do
     os="${platform%-*}"
     arch="${platform##*-}"
@@ -90,11 +100,15 @@ PY
     else
         tar -C "$stage/$platform" -czf "$archive" ompig-slim
     fi
-    archive_name="${archive##*/}"
-    if command -v sha256sum >/dev/null 2>&1; then
-        (cd "$out" && sha256sum "$archive_name" > "$archive_name.sha256")
-    else
-        (cd "$out" && shasum -a 256 "$archive_name" > "$archive_name.sha256")
+    write_checksum "$archive"
+    if [[ "$os" == linux ]]; then
+        worker=ompig-nightshift-worker
+        worker_package="$stage/$platform/$worker"
+        mv "$package" "$worker_package"
+        rm "$worker_package/$binary"
+        CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" "${GO:-go}" build -mod=vendor -trimpath -ldflags="$ldflags" -o "$worker_package/$worker" "./cmd/$worker"
+        archive="$out/$worker-$platform.tar.gz"
+        tar -C "$stage/$platform" -czf "$archive" "$worker"
+        write_checksum "$archive"
     fi
-    printf '%s\n' "$archive"
 done

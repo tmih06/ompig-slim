@@ -36,14 +36,13 @@ const (
 )
 
 type submissionSummary struct {
-	latest         *durable.SubmissionRecord
-	unsettled      []durable.SubmissionRecord
-	admittedSeq    map[int64]struct{}
-	hasInitial     bool
-	turn           int
-	lastSeq        int64
-	lastInputEntry durable.EntryId
-	waiting        bool
+	latest      *durable.SubmissionRecord
+	unsettled   []durable.SubmissionRecord
+	admittedSeq map[int64]struct{}
+	hasInitial  bool
+	turn        int
+	lastSeq     int64
+	waiting     bool
 }
 
 func controlRequestID(baseRequestID string, seq int64) string {
@@ -99,9 +98,6 @@ func summarizeSubmissions(records []durable.SubmissionRecord, job assignment) su
 		}
 		if rec.Type == durable.SubmissionTypeInput {
 			summary.turn++
-			if rec.Entry != nil && *rec.Entry > summary.lastInputEntry {
-				summary.lastInputEntry = *rec.Entry
-			}
 		}
 		switch rec.Status {
 		case durable.SubmissionQueued, durable.SubmissionPlaced:
@@ -403,6 +399,7 @@ func buildTurnResult(
 	statePath string,
 	eventsPath string,
 	job assignment,
+	ext Extension,
 ) (Result, error) {
 	// The receipt's events_offset covers the turn it reports, so a turn the
 	// file does not hold yet gets no receipt; a resume writes it and reports it.
@@ -410,7 +407,7 @@ func buildTurnResult(
 		return Result{}, err
 	}
 	offset := eventsFileOffset(statePath, eventsPath, job)
-	result, err := receiptFromSummary(ctx, storage, summary, job, offset)
+	result, err := receiptFromSummary(ctx, storage, summary, job, ext, offset)
 	if err != nil {
 		return result, err
 	}
@@ -429,6 +426,7 @@ type residentRunner struct {
 	eventsPath  string
 	controlPath string
 	job         assignment
+	ext         Extension
 	out         io.Writer
 	stopper     *residentStopper
 }
@@ -443,6 +441,7 @@ func runResident(
 	eventsPath string,
 	controlPath string,
 	job assignment,
+	ext Extension,
 	out io.Writer,
 	stopper *residentStopper,
 ) error {
@@ -462,6 +461,7 @@ func runResident(
 		eventsPath:  eventsPath,
 		controlPath: controlPath,
 		job:         job,
+		ext:         ext,
 		out:         out,
 		stopper:     stopper,
 	}
@@ -538,7 +538,7 @@ func (r residentRunner) start(
 	}
 	var emittedID durable.SubmissionId
 	if summary.latest != nil {
-		result, err := buildTurnResult(ctx, r.h, r.storage, r.eventWriter, summary, r.statePath, r.eventsPath, r.job)
+		result, err := buildTurnResult(ctx, r.h, r.storage, r.eventWriter, summary, r.statePath, r.eventsPath, r.job, r.ext)
 		if err != nil {
 			return phaseStopping, 0, err
 		}
@@ -583,7 +583,7 @@ func (r residentRunner) runTurn(ctx context.Context, lastEmittedID durable.Submi
 		if summary.latest == nil || summary.latest.Id == lastEmittedID {
 			return phaseWaiting, lastEmittedID, nil
 		}
-		result, err := buildTurnResult(ctx, r.h, r.storage, r.eventWriter, summary, r.statePath, r.eventsPath, r.job)
+		result, err := buildTurnResult(ctx, r.h, r.storage, r.eventWriter, summary, r.statePath, r.eventsPath, r.job, r.ext)
 		if err != nil {
 			return phaseStopping, lastEmittedID, err
 		}
