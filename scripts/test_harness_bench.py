@@ -460,6 +460,26 @@ class ContainerHarnessTests(unittest.TestCase):
                          [("tool_execution_start", "bash", None), ("tool_execution_end", None, True)])
         self.assertTrue(metrics["telemetry"])
 
+    def test_one_token_cache_probe_is_not_a_turn_or_a_truncation(self):
+        """Devin CLI logs empty one-token replies that stop on "length"."""
+        answer = {"message_id": "a", "role": "assistant", "content": "done",
+                  "metadata": {"finish_reason": "stop", "metrics": {"input_tokens": 10, "output_tokens": 4}}}
+        probe = {"message_id": "p", "role": "assistant", "content": "",
+                 "metadata": {"finish_reason": "length", "metrics": {"input_tokens": 7, "output_tokens": 1}}}
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "sessions.db"
+            database = sqlite3.connect(path)
+            database.execute("create table message_nodes (row_id integer primary key, chat_message text)")
+            database.executemany("insert into message_nodes (chat_message) values (?)",
+                                 [(json.dumps(row),) for row in (answer, probe)])
+            database.commit()
+            database.close()
+            _, metrics = harness_container.session_report(path)
+        self.assertEqual((metrics["turns"], metrics["length_stops"], metrics["final_stop_reason"], metrics["final_text"]),
+                         (1, 0, "stop", "done"))
+        # The probe was still a real request, so its tokens count.
+        self.assertEqual((metrics["input_tokens"], metrics["output_tokens"]), (17, 5))
+
     def test_missing_session_database_is_missing_telemetry_not_zero_usage(self):
         events, metrics = harness_container.session_report(pathlib.Path("/nonexistent/sessions.db"))
         self.assertEqual((events, metrics["telemetry"]), ([], False))

@@ -197,13 +197,18 @@ def session_report(path):
         usage = metadata.get("metrics") or {}
         if not usage:
             continue
-        metrics["turns"] += 1
         metrics["telemetry"] = True
         for field, key in (("input_tokens", "input_tokens"), ("output_tokens", "output_tokens"),
                            ("cache_read_tokens", "cache_read_tokens"), ("cache_write_tokens", "cache_creation_tokens")):
             metrics[field] += int(usage.get(key) or 0)
         if metadata.get("generation_model"):
             models.add(metadata["generation_model"])
+        # Devin CLI also logs empty one-token requests that stop on "length".
+        # They cost tokens but are not turns of the task.
+        if (not message.get("content") and not message.get("tool_calls") and not message.get("thinking")
+                and int(usage.get("output_tokens") or 0) <= 1):
+            continue
+        metrics["turns"] += 1
         for call in message.get("tool_calls") or []:
             name = str(call.get("name") or (call.get("function") or {}).get("name", ""))
             metrics["tool_calls"][name] = metrics["tool_calls"].get(name, 0) + 1
