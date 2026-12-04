@@ -22,6 +22,9 @@ import (
 	"github.com/MichaelKinsy/PiG/ai"
 	_ "github.com/MichaelKinsy/PiG/ai/all"
 	"github.com/MichaelKinsy/PiG/coding"
+	"github.com/MichaelKinsy/PiG/coding/extension"
+
+	"ompig-slim/internal/loopguard"
 )
 
 const (
@@ -81,11 +84,11 @@ func (m savedMessage) thinking() string {
 	return all.String()
 }
 
-func TestSessionStopsAThinkingLoopAndSavesWhatWasShown(t *testing.T) {
+func TestSessionStopsSteersAndRetriesAThinkingLoop(t *testing.T) {
 	t.Setenv("PI_OFFLINE", "1")
 	t.Setenv("PIG_HOME", t.TempDir())
 
-	// The first response loops; the retry streams cumulative snapshots.
+	// The first two responses loop; the third streams cumulative snapshots.
 	looping := make([][]byte, 3*(128<<10)/len(loopLine))
 	for i := range looping {
 		looping[i] = frame(thinkingField, loopLine)
@@ -105,7 +108,7 @@ func TestSessionStopsAThinkingLoopAndSavesWhatWasShown(t *testing.T) {
 		mu.Lock()
 		requests = append(requests, body)
 		frames := snapshots
-		if len(requests) == 1 {
+		if len(requests) <= 2 {
 			frames = looping
 		}
 		mu.Unlock()
@@ -139,7 +142,18 @@ func TestSessionStopsAThinkingLoopAndSavesWhatWasShown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	session, err := coding.NewSession(services, coding.SessionOptions{Model: model})
+	loader := coding.NewDefaultResourceLoader(coding.DefaultResourceLoaderOptions{
+		CWD: cwd, AgentDir: dir, SettingsManager: settings,
+		NoExtensions: true, NoContextFiles: true, NoSkills: true, NoThemes: true, NoPromptTemplates: true,
+		ExtensionFactories: []extension.InlineExtension{extension.NamedInlineExtension{
+			Name: "tool-call-loop-guard", Factory: loopguard.Extension, Hidden: true,
+		}},
+	})
+	if err := loader.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	defer loader.Close()
+	session, err := coding.NewSession(services, coding.SessionOptions{Model: model, ResourceLoader: loader})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,8 +203,17 @@ func TestSessionStopsAThinkingLoopAndSavesWhatWasShown(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	if len(requests) != 2 || len(saved) != 2 || len(shown) != 2 {
-		t.Fatalf("requests %d, saved responses %d, shown responses %d, want 2 each", len(requests), len(saved), len(shown))
+	if len(requests) != 3 || len(saved) != 3 || len(shown) != 3 {
+		t.Fatalf("requests %d, saved responses %d, shown responses %d, want 3 each", len(requests), len(saved), len(shown))
+	}
+	// Each stopped response earns one steer that the retry carries to the model.
+	for i, want := range []int{0, 1, 2} {
+		if got := strings.Count(requests[i], `<system-interrupt reason="thinking_loop_detected">`); got != want {
+			t.Errorf("request %d carries %d thinking-loop steers, want %d", i+1, got, want)
+		}
+	}
+	if got := strings.Count(string(log), `"customType":"thinking-loop-redirect"`); got != 2 {
+		t.Errorf("session saved %d steers, want 2", got)
 	}
 	for i := range saved {
 		if saved[i].thinking() != shown[i] {
@@ -207,10 +230,10 @@ func TestSessionStopsAThinkingLoopAndSavesWhatWasShown(t *testing.T) {
 	if len(stopped.Diagnostics) == 0 || stopped.Diagnostics[0].Details["code"] != "thinking_loop" {
 		t.Errorf("diagnostics %v", stopped.Diagnostics)
 	}
-	if strings.Contains(requests[1], loopLine) {
+	if strings.Contains(requests[1], loopLine) || strings.Contains(requests[2], loopLine) {
 		t.Error("the retry sent the looping reasoning back to the model")
 	}
-	if saved[1].thinking() != healthy || saved[1].StopReason != "stop" {
-		t.Errorf("retried response: %q %q", saved[1].StopReason, saved[1].thinking())
+	if saved[2].thinking() != healthy || saved[2].StopReason != "stop" {
+		t.Errorf("retried response: %q %q", saved[2].StopReason, saved[2].thinking())
 	}
 }

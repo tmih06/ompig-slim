@@ -1,6 +1,6 @@
 # Loop guard
 
-The primary agent's loop guard adds a hidden corrective message at the completed
+The primary agent's loop guard adds a hidden corrective message at the finished
 turn boundary. The message reaches the next provider request and the saved
 session together, including with extensions disabled. It does not block tools,
 retry calls, force writes, terminate the run, or override continuation decisions.
@@ -53,7 +53,8 @@ a turn-boundary detector, not a detector for loops inside one script.
 ## State and diagnostics
 
 Both detectors start fresh on every agent run. Aborted or errored turns,
-no-call turns, and all-`wait` turns clear their state. State is not reconstructed
+no-call turns, and all-`wait` turns clear their state. The one errored turn that
+earns a steer is a stopped [thinking loop](#devin-thinking-loops). State is not reconstructed
 from history or shared with another session or child agent.
 
 Continued failures can earn another steer. The deterministic counter saturates
@@ -92,6 +93,16 @@ stays in the saved session, with a `provider_failure` diagnostic whose code is
 `thinking_loop`, and is left out of the retried request. Token usage is not
 reported for a stopped response, because Devin sends it at the end.
 
+Leaving the attempt out would make the retry identical to the request that just
+looped. The `internal/loopguard` extension therefore adds a hidden
+`thinking-loop-redirect` message when it sees the `thinking_loop` code. The
+message tells the model its reasoning repeated, to stop that analysis, and to
+take one small step with a tool call. It is saved in the session and reaches the
+retried request. Every stopped response adds one, so retries that loop again
+carry more than one. It adds no retries of its own: when they run out, the
+message stays in context for the next prompt. Child agents do not have the loop
+guard, so they retry without it.
+
 A line ends at a newline or after `.`, `!` or `?` and a space. Any line not seen
 earlier in the response restarts the 128 KiB count, so repetitive reasoning that
 still makes progress is left alone. In recorded benchmark runs, loops that ended
@@ -103,5 +114,5 @@ Separately, a thinking fragment that repeats all earlier reasoning and adds to
 it is treated as a cumulative snapshot, and only the addition is shown and
 saved. This matches how tool-call arguments are handled.
 
-`internal/devinstream` checks both behaviors through a real Session against a
-loopback provider. The vendored `ai` package tests cover fragment shapes.
+`internal/devinstream` checks the stop, the steered retry and the snapshot
+handling through a real Session against a loopback provider. The vendored `ai` package tests cover fragment shapes.
