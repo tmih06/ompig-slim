@@ -19,8 +19,8 @@ import threading
 import time
 
 
-def run_pty_session(binary, root, agent, drive, extra_env=None, quit_on_done=True):
-    """Run ompig-slim in an isolated PTY and drain output through exit."""
+def isolated_agent_env(root, agent, extra_env=None):
+    """Build an isolated environment targeting root/agent without caller overrides."""
     env = dict(os.environ, PIG_TEST_FAUX="1", PIG_STARTUP_TRACE="1",
                PI_OFFLINE="1", PI_SKIP_VERSION_CHECK="1", PI_TELEMETRY="0",
                PIG_HOME=str(root), PI_HOME=str(root), TERM="xterm-256color")
@@ -31,6 +31,12 @@ def run_pty_session(binary, root, agent, drive, extra_env=None, quit_on_done=Tru
         env.pop(key, None)
     if extra_env:
         env.update(extra_env)
+    return env
+
+
+def run_pty_session(binary, root, agent, drive, extra_env=None, quit_on_done=True):
+    """Run ompig-slim in an isolated PTY and drain output through exit."""
+    env = isolated_agent_env(root, agent, extra_env)
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
     process = subprocess.Popen([str(binary), "-ne", "--model", "test-faux/model"],
@@ -323,9 +329,16 @@ def run_broker_logout(binary):
 
             # 2. Saved connection appears as [profile sync], supports Esc cancel,
             # disconnects cleanly without printing secret or touching hosted state.
+            subprocess.run(
+                [str(binary), "broker", "setup", "--url", broker_url, "--token-stdin", "--verify"],
+                input=broker_secret.encode(),
+                env=isolated_agent_env(root, agent),
+                cwd=root,
+                check=True,
+                stdout=subprocess.DEVNULL,
+            )
             conn_file = agent / "remote-broker.json"
-            conn_file.write_text(json.dumps({"url": broker_url, "secret": broker_secret}))
-            os.chmod(conn_file, 0o600)
+            assert conn_file.exists(), "broker setup did not write remote-broker.json"
 
             def check_saved_disconnect(master, captured, wait_for, wait_captured):
                 os.write(master, b"/logout\r")
