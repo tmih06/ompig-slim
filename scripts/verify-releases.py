@@ -16,6 +16,7 @@ ARTIFACTS = (
     ("windows-x64", "zip", 0x8664),
     ("windows-arm64", "zip", 0xAA64),
 )
+PROGRAMS = {"ompig-slim": ARTIFACTS, "ompig-nightshift-worker": ARTIFACTS[:2]}
 WINDOWS_DEVICES = {"CON", "PRN", "AUX", "NUL"} | {
     prefix + digit for prefix in ("COM", "LPT") for digit in "123456789¹²³"
 }
@@ -35,9 +36,9 @@ def verify_pe(binary, machine):
     assert struct.unpack_from("<H", binary, optional + 68)[0] == 3, "expected console subsystem"
 
 
-def safe_member_name(name, windows=False):
+def safe_member_name(name, program, windows=False):
     parts = name.removesuffix("/").split("/")
-    assert parts[0] == "ompig-slim" and all(part not in ("", ".", "..") for part in parts), name
+    assert parts[0] == program and all(part not in ("", ".", "..") for part in parts), name
     assert not any(character in name for character in ("\\", ":", "\0")), name
     if windows:
         assert not any(character in name for character in '<>"|?*') and all(ord(character) >= 32 for character in name), name
@@ -46,7 +47,8 @@ def safe_member_name(name, windows=False):
 
 
 def verify(directory):
-    expected = {f"ompig-slim-{platform}.{extension}" for platform, extension, _ in ARTIFACTS}
+    expected = {f"{program}-{platform}.{extension}" for program, artifacts in PROGRAMS.items()
+                for platform, extension, _ in artifacts}
     expected |= {name + ".sha256" for name in expected}
     actual = {path.name for path in directory.iterdir() if path.is_file() and
               path.name.endswith((".tar.gz", ".zip", ".sha256"))}
@@ -58,8 +60,9 @@ def verify(directory):
             ("LICENSE", "LICENCE", "COPYING", "COPYRIGHT", "NOTICE", "PATENTS"))
         or "NOTICES" in path.name.upper()
     )]
-    for platform, extension, machine in ARTIFACTS:
-        archive = directory / f"ompig-slim-{platform}.{extension}"
+    packages = ((program, *artifact) for program, artifacts in PROGRAMS.items() for artifact in artifacts)
+    for program, platform, extension, machine in packages:
+        archive = directory / f"{program}-{platform}.{extension}"
         digest, filename = pathlib.Path(str(archive) + ".sha256").read_text().split()
         assert filename == archive.name, f"wrong checksum filename: {filename}"
         assert hashlib.sha256(archive.read_bytes()).hexdigest() == digest, archive
@@ -73,22 +76,22 @@ def verify(directory):
             # Read in archive order: seeking backwards in a tar.gz restarts decompression.
             contents = {}
             for member, name in zip(members, names):
-                safe_member_name(name, windows=is_zip)
+                safe_member_name(name, program, windows=is_zip)
                 if is_zip:
                     member_type = stat.S_IFMT(member.external_attr >> 16)
                     expected_types = (0, stat.S_IFDIR) if member.is_dir() else (0, stat.S_IFREG)
                     assert member_type in expected_types, f"unexpected member: {name}"
                     if not member.is_dir():
-                        contents[name.removeprefix("ompig-slim/")] = package.read(member)
+                        contents[name.removeprefix(f"{program}/")] = package.read(member)
                 else:
                     assert member.isfile() or member.isdir(), f"unexpected member: {name}"
                     if member.isfile():
-                        contents[name.removeprefix("ompig-slim/")] = package.extractfile(member).read()
+                        contents[name.removeprefix(f"{program}/")] = package.extractfile(member).read()
             if is_zip:
-                verify_pe(contents["ompig-slim.exe"], machine)
+                verify_pe(contents[f"{program}.exe"], machine)
             else:
-                binary = contents["ompig-slim"]
-                assert package.getmember("ompig-slim/ompig-slim").mode & 0o111
+                binary = contents[program]
+                assert package.getmember(f"{program}/{program}").mode & 0o111
                 if platform.startswith("linux"):
                     assert binary[:6] == b"\x7fELF\x02\x01", "expected 64-bit little-endian ELF"
                     assert struct.unpack_from("<H", binary, 18)[0] == machine
@@ -105,7 +108,7 @@ def verify(directory):
             if path.is_file():
                 assert contents["licenses/github.com/MichaelKinsy/PiG/LICENSES/" + path.name] == path.read_bytes(), path
         assert contents["licenses/github.com/MichaelKinsy/PiG/REUSE.toml"] == (pig / "REUSE.toml").read_bytes()
-        print(f"{platform}: checksum, executable, and license contents verified")
+        print(f"{program}-{platform}: checksum, executable, and license contents verified")
 
 
 if __name__ == "__main__":

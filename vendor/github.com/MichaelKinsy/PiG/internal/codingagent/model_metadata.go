@@ -34,15 +34,19 @@ import (
 // runtime created with refreshOnCreate:false (or offline) lists enriched models on its very first
 // read. Starting the decode while the registry finishes independent construction preserves that
 // contract without putting the whole file read on construction's critical path.
-func newRegistryModelMetadata(agentDir string) *modelmetadata.Service {
+func newRegistryModelMetadataService(agentDir string) *modelmetadata.Service {
 	var store modelmetadata.Store = modelmetadata.NewInMemoryStore()
 	if path := modelmetadata.DefaultPath(agentDir); path != "" {
 		store = modelmetadata.NewFileStore(path)
 	}
-	service := modelmetadata.New(modelmetadata.Options{
+	return modelmetadata.New(modelmetadata.Options{
 		Store:      store,
 		References: builtinMetadataReferences,
 	})
+}
+
+func newRegistryModelMetadata(agentDir string) *modelmetadata.Service {
+	service := newRegistryModelMetadataService(agentDir)
 	// A missing or corrupt snapshot is an empty catalog, never a startup failure.
 	service.Preload()
 	return service
@@ -76,8 +80,10 @@ func (r *ModelRegistry) modelMetadata() *modelmetadata.Service {
 	if service := r.metadata.Load(); service != nil {
 		return service
 	}
-	created := newRegistryModelMetadata(r.agentDir)
-	r.metadata.CompareAndSwap(nil, created)
+	created := newRegistryModelMetadataService(r.agentDir)
+	if r.metadata.CompareAndSwap(nil, created) {
+		created.Preload()
+	}
 	return r.metadata.Load()
 }
 
@@ -89,10 +95,14 @@ func (r *ModelRegistry) ModelMetadata() *modelmetadata.Service { return r.modelM
 // The memo is dropped so a replacement never serves enrichment resolved against the previous rows.
 // The store happens first and the memo is keyed by the service pointer as well as its generation, so a
 // read already in flight against the old service cannot leave an entry the new one accepts; forget
-// then releases the old entries promptly.
+// then releases the old entries promptly, and the replaced service is closed so its background
+// preload or refresh cannot outlive the swap.
 func (r *ModelRegistry) SetModelMetadata(service *modelmetadata.Service) {
-	r.metadata.Store(service)
+	previous := r.metadata.Swap(service)
 	r.enricher.forget()
+	if previous != nil && previous != service {
+		previous.Close()
+	}
 }
 
 // LoadModelMetadata restores the durable snapshot once.

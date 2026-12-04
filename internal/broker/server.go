@@ -255,5 +255,12 @@ func replaceFile(path string, data []byte) error {
 	if err = f.Close(); err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), path)
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return retryTransientFile(isTransientRenameError, func() error {
+		return root.Rename(filepath.Base(f.Name()), filepath.Base(path))
+	}, nil)
 }

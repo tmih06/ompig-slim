@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -34,6 +35,30 @@ func testClients(t testing.TB) (*Client, *Client, *httptest.Server) {
 		return &Client{base: server.URL, token: "sync-secret", dir: t.TempDir(), http: server.Client()}
 	}
 	return client(), client(), server
+}
+
+// manualClock separates cache invalidation assertions from host scheduling speed.
+type manualClock struct {
+	mu      sync.Mutex
+	current time.Time
+}
+
+func installManualClock(client *Client) *manualClock {
+	clock := &manualClock{current: time.Now()}
+	client.clock = clock.Now
+	return clock
+}
+
+func (c *manualClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.current
+}
+
+func (c *manualClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	c.current = c.current.Add(d)
+	c.mu.Unlock()
 }
 
 // openStore gives tests real SQLite credentials while preserving the user's DB.

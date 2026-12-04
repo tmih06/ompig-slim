@@ -207,7 +207,7 @@ func (m *InteractiveMode) runPromptTurnWithImages(ctx context.Context, prompt st
 		// after the claim means a refused run (a busy agent, a missing model)
 		// leaves the deferred messages queued for the next turn.
 		run, err := m.agent.BeginSendMessagesWith(runCtx, func() []agent.AgentMessage {
-			return append(promptStartingMessages(prompt, content, mentions), m.agent.TakePendingNextTurn()...)
+			return append(promptMessages(content, mentions), m.agent.TakePendingNextTurn()...)
 		})
 		if err != nil {
 			return nil, err

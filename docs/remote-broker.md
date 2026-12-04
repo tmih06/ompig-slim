@@ -93,6 +93,15 @@ Open `/login`, choose **Remote ompig-slim broker**, and enter the URL and shared
 secret. Verification must succeed before saving. Restart to activate the new
 connection; changing discovery while a runtime is running is not supported.
 
+To disconnect from the TUI when a device-local saved connection exists, open
+`/logout` and select **Remote ompig-slim broker** (`[profile sync]`). This
+removes `<agent-dir>/remote-broker.json` and its secret without touching
+hosted broker state, synchronized preferences, or pre-existing local
+credentials, and requires a restart before local credential-store discovery
+takes effect. Connections supplied solely through environment variables are not
+offered as removable in `/logout`; if `OMPIG_BROKER_*` overrides remain set,
+unset them and restart to disconnect completely.
+
 The device-local `<agent-dir>/remote-broker.json` is mode 0600 and never uploaded
 or stored as a provider credential. Failed verification leaves an existing
 connection untouched. Existing provider endpoints and model selections remain
@@ -266,8 +275,9 @@ session, and a catalog change still needs `F5` in the manager. Client
 paths/environment references are not rewritten, so referenced resources must
 exist on each client.
 Shared settings may run commands or load packages: trust the broker as fully as
-your profile. Disconnecting does not export hosted credentials back to local
-SQLite; only pre-existing local credentials remain after `broker clear`.
+your profile. Disconnecting (via `/logout` or `ompig-slim broker clear`) does
+not export hosted credentials back to local SQLite; only pre-existing local
+credentials remain after disconnecting.
 
 ## API and security boundary
 

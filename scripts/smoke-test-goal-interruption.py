@@ -165,11 +165,13 @@ def main(binary):
                     f"expected the held third goal turn, got {len(first)} requests"
                 assert all(has_poke(c) for c in first[1:]), "an active goal did not continue"
 
-                # 2. Escape while a continuation is running. The editor gives the
-                # first Escape to an open completion popup, so a user interrupts
-                # with a second press; sending both is what a person does.
+                # 2. Escape while a continuation is running. Close any completion
+                # popup first, wait out a possible accidental working-gesture arm,
+                # then send the deliberate double press within its 500ms window.
                 os.write(master, b"\x1b")
-                pump(0.5)
+                pump(0.65)
+                os.write(master, b"\x1b")
+                pump(0.1)
                 os.write(master, b"\x1b")
                 pump(3)
                 settle = len(snapshot())

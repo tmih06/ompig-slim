@@ -12,16 +12,15 @@ import (
 // instantiating a TUI. Order of cases matches dispatchKey: keep the
 // two in sync.
 //
-// Split: Ctrl+C and Esc map to *different* actions even
-// though both can abort while working. The dispatcher decides what
+// Split: Ctrl+C and Esc map to different actions. The dispatcher decides what
 // to do based on idle/working state. Classification does not change bindings.
 type keyAction int
 
 const (
 	actionInsert             keyAction = iota // pass to editor.HandleInput as-is
 	actionExit                                // Ctrl+D
-	actionClearEditor                         // Ctrl+C : working: abort; idle non-empty: clear; idle empty: no-op
-	actionInterrupt                           // Esc     : working: abort; idle: no-op
+	actionClearEditor                         // Ctrl+C : working: clear/interrupt; idle: clear/exit
+	actionInterrupt                           // Esc     : working: interrupt; idle: no-op
 	actionToggleTools                         // Ctrl+O
 	actionExternalEditor                      // Ctrl+G : open $VISUAL || $EDITOR on the editor buffer
 	actionPasteImage                          // Ctrl+V : read clipboard image, write tmpfile, insert path at cursor
@@ -135,8 +134,9 @@ type dispatchOutcome int
 const (
 	outcomeNop dispatchOutcome = iota // do nothing (idle Esc, idle empty Ctrl+C)
 	outcomeExit
-	outcomeAbort       // working: abort current op (Ctrl+C or Esc while working)
-	outcomeClearEditor // idle, editor non-empty: clear + flash
+	outcomeWorkingInterrupt        // working Esc: first press guides, quick second aborts
+	outcomeWorkingClearOrInterrupt // working Ctrl+C: clear first, quick second aborts
+	outcomeClearEditor             // idle Ctrl+C: first clears, quick second exits
 	outcomeToggleTools
 	outcomeExternalEditor
 	outcomePasteImage
@@ -166,11 +166,9 @@ const (
 // else is state-invariant):
 //
 //	Idle Esc                 → outcomeNop
-//	Working Esc              → outcomeAbort
-//	Ctrl+C (any state)       → outcomeClearEditor (dispatcher escalates:
-//	                           1st clears the editor, 2nd within 500ms exits;
-//	                           never aborts: abort is Esc-only, matching
-//	                           upstream handleCtrlC / onEscape)
+//	Working Esc              → outcomeWorkingInterrupt
+//	Idle Ctrl+C              → outcomeClearEditor
+//	Working Ctrl+C           → outcomeWorkingClearOrInterrupt
 func resolveOutcome(action keyAction, idle, editorEmpty bool) dispatchOutcome {
 	switch action {
 	case actionExit:
@@ -256,17 +254,16 @@ func resolveOutcome(action keyAction, idle, editorEmpty bool) dispatchOutcome {
 		return outcomeDequeue
 	case actionInterrupt:
 		if !idle {
-			return outcomeAbort
+			return outcomeWorkingInterrupt
 		}
 		return outcomeNop
 	case actionClearEditor:
-		// Ctrl+C (app.clear) maps to upstream handleCtrlC: clear the
-		// editor on the first press, exit on a second within 500ms. It
-		// never aborts a running turn: that is Esc (actionInterrupt).
-		// The clear-vs-exit escalation needs wall-clock state, so it
-		// lives in the dispatcher's outcomeClearEditor case; here we
-		// always route Ctrl+C there regardless of idle/editor state so
-		// the second-press exit timer is always armed.
+		if !idle {
+			return outcomeWorkingClearOrInterrupt
+		}
+		// Idle Ctrl+C keeps upstream handleCtrlC: clear the editor on the
+		// first press, exit on a second within 500ms. The clear-vs-exit
+		// escalation needs wall-clock state, so it lives in the dispatcher.
 		return outcomeClearEditor
 	}
 	return outcomeInsert

@@ -119,9 +119,13 @@ func (m *InteractiveMode) remoteEditorConfig() extension.RemoteEditorConfig {
 		config.ShowHardwareCursor = cursor.GetShowHardwareCursor()
 	}
 	if indicator := m.activeStatusIndicator; indicator != nil && m.remoteEditor.editor.EmbedWorkingStatus() {
+		message := indicator.Message
+		if indicator.Hint != "" {
+			message += " · " + indicator.Hint
+		}
 		config.WorkingStatus = &extension.RemoteEditorStatus{
 			Kind:              indicator.Kind,
-			Message:           indicator.Message,
+			Message:           message,
 			Frames:            append([]string{}, indicator.Frames...),
 			Frame:             indicator.Frame,
 			SpinnerColor:      indicator.SpinnerColorPrefix(),

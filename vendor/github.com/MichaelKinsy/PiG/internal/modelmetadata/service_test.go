@@ -175,6 +175,100 @@ func TestFileStoreMissingReadDoesNotWaitForSnapshotLock(t *testing.T) {
 	}
 }
 
+type cancelAwareSnapshotStore struct {
+	started  chan struct{}
+	finished chan struct{}
+	canceled chan struct{}
+}
+
+func (s *cancelAwareSnapshotStore) Read(ctx context.Context) (*ai.ModelCatalogMetadataSnapshot, error) {
+	close(s.started)
+	defer close(s.finished)
+	<-ctx.Done()
+	close(s.canceled)
+	return nil, ctx.Err()
+}
+
+func (s *cancelAwareSnapshotStore) Write(context.Context, ai.ModelCatalogMetadataSnapshot) error {
+	return nil
+}
+
+func TestServiceCloseCancelsAndWaitsForPreload(t *testing.T) {
+	store := &cancelAwareSnapshotStore{
+		started:  make(chan struct{}),
+		finished: make(chan struct{}),
+		canceled: make(chan struct{}),
+	}
+	service := New(Options{Store: store})
+	service.Preload()
+	<-store.started
+
+	service.Close()
+	select {
+	case <-store.finished:
+	default:
+		t.Fatal("Close returned while preload was still running")
+	}
+	select {
+	case <-store.canceled:
+	default:
+		t.Fatal("Close did not cancel the preload context")
+	}
+	// Closing twice and reading after Close must remain safe and non-blocking.
+	service.Close()
+	if rows := service.Rows(); len(rows) != 0 {
+		t.Fatalf("rows after aborted preload = %+v", rows)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestServiceCloseCancelsAndWaitsForRefresh(t *testing.T) {
+	started := make(chan struct{})
+	released := make(chan struct{})
+	client := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			close(started)
+			<-r.Context().Done()
+			close(released)
+			return nil, r.Context().Err()
+		}),
+	}
+
+	service := New(Options{
+		Store:  NewInMemoryStore(),
+		URL:    "http://metadata.invalid/models.json",
+		Client: client,
+	})
+
+	refreshDone := make(chan RefreshResult, 1)
+	var workers sync.WaitGroup
+	workers.Add(1)
+	go func() {
+		defer workers.Done()
+		result, err := service.Refresh(context.Background(), RefreshOptions{Force: true})
+		if err != nil {
+			t.Errorf("Refresh returned unexpected error on Close: %v", err)
+		}
+		refreshDone <- result
+	}()
+
+	<-started
+	service.Close()
+	select {
+	case <-released:
+	default:
+		t.Fatal("Close returned while in-flight refresh HTTP request was still running")
+	}
+	workers.Wait()
+	result := <-refreshDone
+	if result.Error == "" {
+		t.Fatal("expected aborted refresh error after Close")
+	}
+}
+
 func TestParsePrunesWireRows(t *testing.T) {
 	rows := payloadRows(t)
 	var flash *ai.ModelCatalogMetadataRow

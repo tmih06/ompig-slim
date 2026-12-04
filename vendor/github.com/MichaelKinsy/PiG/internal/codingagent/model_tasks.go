@@ -198,9 +198,12 @@ func (r *ModelRegistry) awaitProviderTasks(ctx context.Context, tasks []func(con
 	return ctx.Err()
 }
 
-// CloseModelTasks stops admission, cancels the owner, and waits for admitted jobs and failed Promise siblings to drain. It then cancels the remote catalog collection's refreshes and waits for its operations, which are only this registry's catalog refreshes, so no store or credential read they started outlives Close. It also cancels the native Models collection's active refreshes, including a queued registration refresh's provider callbacks, without waiting for caller-owned Models operations such as in-flight streams or logins. Call it outside model callbacks.
+// CloseModelTasks stops admission, cancels the owner, and waits for admitted jobs and failed Promise siblings to drain. It also closes the metadata service so any background preload or refresh drains before Close returns. It then cancels the remote catalog collection's refreshes and waits for its operations, which are only this registry's catalog refreshes, so no store or credential read they started outlives Close. It also cancels the native Models collection's active refreshes, including a queued registration refresh's provider callbacks, without waiting for caller-owned Models operations such as in-flight streams or logins. Call it outside model callbacks.
 func (r *ModelRegistry) CloseModelTasks() {
 	r.modelTasks.close()
+	if metadata := r.metadata.Load(); metadata != nil {
+		metadata.Close()
+	}
 	// Admission is closed, so no remote refresh can add an operation while Close waits for them.
 	r.remoteMu.Lock()
 	remote := r.remoteCollection

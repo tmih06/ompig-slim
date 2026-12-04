@@ -4,7 +4,7 @@ GOEXE := $(shell $(GO) env GOEXE)
 PREFIX ?= $(HOME)/.local
 BINDIR ?= $(PREFIX)/bin
 
-.PHONY: deps hooks build build-broker build-arena-agent build-broker-image build-workspace-image run install check test race vet gate gate-quick smoke smoke-built release release-publish benchmark harness-bench test-harness-bench test-arena-adapter test-terminal-bench-compare test-install test-self-update test-broker-container test-broker-cluster test-broker-codex-usage test-extensions
+.PHONY: deps hooks build build-nightshift-worker build-broker build-arena-agent build-broker-image build-workspace-image run install check test race vet gate gate-quick smoke smoke-built smoke-durable-extension release release-publish benchmark harness-bench test-harness-bench test-arena-adapter test-terminal-bench-compare test-install test-self-update test-broker-container test-broker-cluster test-broker-codex-usage test-extensions
 
 build:
 	$(GO) build -mod=vendor -trimpath -ldflags="-s -w" -o bin/ompig-slim$(GOEXE) ./cmd/ompig-slim
@@ -33,7 +33,10 @@ else
 	fi
 endif
 
-build build-arena-agent build-broker run install check test race vet: | deps hooks
+build build-nightshift-worker build-arena-agent build-broker run install check test race vet: | deps hooks
+
+build-nightshift-worker:
+	$(GO) build -mod=vendor -trimpath -ldflags="-s -w" -o bin/ompig-nightshift-worker$(GOEXE) ./cmd/ompig-nightshift-worker
 
 build-broker:
 	$(GO) build -mod=vendor -trimpath -ldflags="-s -w" -o bin/ompig-slim-broker$(GOEXE) ./cmd/ompig-slim-broker
@@ -83,6 +86,12 @@ endif
 
 smoke: build
 	$(MAKE) smoke-built
+ifneq ($(OS),Windows_NT)
+	$(MAKE) smoke-durable-extension
+endif
+
+smoke-durable-extension: build build-nightshift-worker
+	python3 scripts/smoke-test-durable.py ./bin/ompig-slim --worker ./bin/ompig-nightshift-worker
 
 # CI extracts a verified release binary before calling this build-free target.
 smoke-built:
@@ -98,6 +107,7 @@ else
 	python3 scripts/measure-resume.py ./bin/ompig-slim --turns 40 --via-picker --runs 1
 	python3 scripts/smoke-test-compaction-fallback.py ./bin/ompig-slim
 	python3 scripts/smoke-test-resume-scrollback.py ./bin/ompig-slim
+	python3 scripts/smoke-test-image-mentions.py ./bin/ompig-slim
 	python3 scripts/smoke-test-idle-compaction.py ./bin/ompig-slim
 	python3 scripts/smoke-test-compaction-info.py ./bin/ompig-slim
 	python3 scripts/smoke-test-model-context.py ./bin/ompig-slim
@@ -109,6 +119,7 @@ else
 	python3 scripts/smoke-test-logout.py ./bin/ompig-slim
 	python3 scripts/smoke-test-quit.py ./bin/ompig-slim
 	python3 scripts/smoke-test-slash-suggestions.py ./bin/ompig-slim
+	python3 scripts/smoke-test-interrupt-keys.py ./bin/ompig-slim
 	python3 scripts/smoke-test-session-stats.py ./bin/ompig-slim
 	python3 scripts/smoke-test-info-widgets.py ./bin/ompig-slim
 	python3 scripts/smoke-test-mistral-usage.py ./bin/ompig-slim

@@ -92,7 +92,7 @@ func TestSkillLoadReadTreeMatchesMentionShape(t *testing.T) {
 	cwd := t.TempDir()
 	skill := skillLoadFixture(t, cwd, "review")
 
-	mentions := ReadFileMentions(t.Context(), []string{filepath.Join(".agents", "skills", "review", "SKILL.md")}, cwd)
+	mentions := ReadFileMentions(t.Context(), []string{filepath.Join(".agents", "skills", "review", "SKILL.md")}, cwd).rows
 	if len(mentions) != 1 {
 		t.Fatalf("mention rows = %+v", mentions)
 	}

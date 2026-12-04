@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/MichaelKinsy/PiG/extensions/sdk/frontend"
 	"github.com/MichaelKinsy/PiG/tui/widthx"
 )
 
@@ -77,3 +78,38 @@ func TestOAuthSelectorClearingQueryKeepsClampedSelection(t *testing.T) {
 		t.Fatalf("clearing the query left %d rows, want 8", len(selector.filtered))
 	}
 }
+
+// TestOAuthSelectorProfileAlwaysShowsProfileSyncLabel verifies that a
+// profile-sync option is labeled as [profile sync] even when it is the only
+// entry in the /logout selector.
+func TestOAuthSelectorProfileAlwaysShowsProfileSyncLabel(t *testing.T) {
+	selector := NewOAuthSelectorComponent("logout", []OAuthProvider{{
+		ID:       "remote-ompig-slim-broker",
+		Name:     "Remote ompig-slim broker",
+		AuthType: "profile",
+		Status:   testAuthCheck{authType: "profile", source: "saved connection"},
+	}}, nil, nil)
+	plain := widthx.StripAnsi(strings.Join(selector.Render(120), "\n"))
+	if !strings.Contains(plain, "Remote ompig-slim broker [profile sync]") {
+		t.Fatalf("missing profile sync label in render:\n%s", plain)
+	}
+	if !strings.Contains(plain, "saved connection") {
+		t.Fatalf("missing saved connection status in render:\n%s", plain)
+	}
+	node, ok := selector.NativeNode()
+	if !ok {
+		t.Fatal("missing native node")
+	}
+	selNode := node.(frontend.Selector)
+	if len(selNode.Items) != 1 || selNode.Items[0].ID != "remote-ompig-slim-broker" || !strings.Contains(selNode.Items[0].Detail, "[profile sync]") {
+		t.Fatalf("unexpected native selector items: %+v", selNode.Items)
+	}
+}
+
+type testAuthCheck struct {
+	authType string
+	source   string
+}
+
+func (c testAuthCheck) AuthCheckType() string   { return c.authType }
+func (c testAuthCheck) AuthCheckSource() string { return c.source }
