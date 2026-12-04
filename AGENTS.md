@@ -306,6 +306,55 @@ with errors". If a rule can't be made specific enough to check, don't add it.
   **Enforced by**: `scripts/smoke-test-subagent-ui.py` (fullscreen wait_gone),
   `scripts/smoke-test-compaction-info.py`.
 
+- **Rule**: When driving a PTY, keep draining the master while waiting for
+  the child to exit; never use a bare `process.wait()` after the final key.
+  **Why**: the macOS interrupt-gesture smoke run left shutdown terminal writes
+  behind a full PTY buffer, so the harness itself kept the child alive until
+  even SIGTERM appeared ineffective (release CI run 46876338983).
+  **Enforced by**: `scripts/smoke-test-interrupt-keys.py` `wait_exiting`;
+  manual for other PTY smoke scripts.
+
+- **Rule**: When a PTY smoke test needs frame content beyond the marker its
+  read loop matched, wait for that content itself — against the monotonic
+  accumulated capture when it can arrive in the same read as the marker —
+  instead of asserting membership at one point in time.
+  **Why**: the TUI can paint one picker frame across several PTY writes, so
+  the macOS logout smoke run matched the picker title before the account rows
+  were read and the immediate `in captured` email assertion flaked (CI run
+  47093837702); conversely a fresh read-loop wait for the rows deadlocks when
+  they already arrived in the title's read.
+  **Enforced by**: `scripts/smoke-test-logout.py` `wait_captured`; manual for
+  other PTY smoke scripts.
+
+- **Rule**: Derive the events file from the durable store, never from a
+  conversation view's window or from delivered notifications alone.
+  **Why**: the events writer copied a 50-entry view, logged compaction
+  summaries as inputs, and appended after a half-written line, so a resumed
+  transcript could skip or corrupt events (nightshift#25).
+  **Enforced by**: `TestResumeRebuildsALostEventsFile`,
+  `TestKillMidTurnKeepsEveryEvent`,
+  `TestCompactionReportsNewestCommittedProgress`.
+
+- **Rule**: Cut an append-only record file back to its last whole line after a
+  failed write, and report no receipt until the file is written and flushed.
+  **Why**: a partial event would have been glued to its retry, and a turn
+  could be reported done with its reply missing from the file (nightshift#25,
+  PR #161 review).
+  **Enforced by**: `TestAFailedWriteLeavesNoTornEvent`,
+  `TestAFailedFlushIsRetried`, `TestNoReceiptUntilTheEventsFileHoldsTheTurn`.
+
+- **Rule**: Apply a held request's reply only to the state that request was
+  built from.
+  **Why**: the link could take one events file's acknowledged offset as
+  another's and skip events (PR #161 review).
+  **Enforced by**: `TestAnAnswerForAnotherEventsFileMovesNoOffset`.
+
+- **Rule**: In a test that kills a host while its tool runs, wait for the tool
+  to finish before the test returns.
+  **Why**: the orphaned shell held its temporary directory and Windows failed
+  the cleanup (PR #161 CI run 47187755675).
+  **Enforced by**: the Windows CI jobs.
+
 Maintenance: when a learned rule becomes mechanically enforced, update its
 "Enforced by". Prune rules that no longer apply. Keep this file scannable — if
 it grows past ~200 lines, move detail to `docs/rules/` and link it.

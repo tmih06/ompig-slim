@@ -35,7 +35,7 @@ import (
 // brokerStartupNeeded reports whether normal CLI execution can use broker-backed
 // credentials. These fast paths are handled without opening the configured broker.
 func brokerStartupNeeded(args []string) bool {
-	if len(args) >= 2 && args[0] == "durable" && args[1] == "status" {
+	if len(args) > 0 && args[0] == "durable" && (len(args) < 2 || (args[1] != "run" && args[1] != "resume")) {
 		return false
 	}
 	if slices.Contains(args, "--offline") || slices.Contains(args, "--version") || slices.Contains(args, "-v") || slices.Contains(args, "--help") || slices.Contains(args, "-h") {
@@ -154,7 +154,11 @@ func main() {
 		},
 		BeforeExit: finishSync,
 		ProfileLogin: &cli.ProfileLoginOption{
-			ID: broker.LoginProviderID, Name: broker.LoginProviderName, Login: broker.Login,
+			ID:                 broker.LoginProviderID,
+			Name:               broker.LoginProviderName,
+			Login:              broker.Login,
+			HasSavedConnection: broker.HasSavedConnection,
+			Logout:             broker.Logout,
 		},
 	})
 }

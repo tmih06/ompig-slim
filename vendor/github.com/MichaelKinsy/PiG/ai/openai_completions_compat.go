@@ -37,11 +37,12 @@ func detectOpenAICompletionsCompat(providerID, baseURL, modelID string) OpenAICo
 	isCerebras := providerID == "cerebras" || has("cerebras.ai")
 	//portlint:allow providerliteral detectCompat special-cases these providers by name and base URL in Pi (openai-completions.ts:1593-1694)
 	isDeepSeek := providerID == "deepseek" || strings.Contains(jsstring.ToLower(baseURL), "deepseek.com")
+	isMistral := providerID == mistralProviderID || has("api.mistral.ai")
 	//portlint:allow providerliteral detectCompat special-cases these providers by name and base URL in Pi (openai-completions.ts:1593-1694)
-	isNonStandard := isNvidia || isCerebras || providerID == "xai" || has("api.x.ai") || isTogether || has("chutes.ai") || isDeepSeek || isZai || isMoonshot ||
+	isNonStandard := isNvidia || isCerebras || providerID == "xai" || has("api.x.ai") || isTogether || has("chutes.ai") || isDeepSeek || isZai || isMoonshot || isMistral ||
 		//portlint:allow providerliteral detectCompat special-cases these providers by name and base URL in Pi (openai-completions.ts:1593-1694)
 		providerID == "opencode" || has("opencode.ai") || isCloudflareWorkersAI || isCloudflareAIGateway || isAntLing
-	useMaxTokens := has("chutes.ai") || isDeepSeek || isMoonshot || isCloudflareAIGateway || isTogether || isNvidia || isAntLing || isZai
+	useMaxTokens := has("chutes.ai") || isDeepSeek || isMoonshot || isCloudflareAIGateway || isTogether || isNvidia || isAntLing || isZai || isMistral
 	//portlint:allow providerliteral detectCompat special-cases these providers by name and base URL in Pi (openai-completions.ts:1593-1694)
 	isGrok := providerID == "xai" || has("api.x.ai")
 	isOpenAI := providerID == "openai" || has("api.openai.com")
@@ -76,7 +77,7 @@ func detectOpenAICompletionsCompat(providerID, baseURL, modelID string) OpenAICo
 		SupportsStore:                               new(!isNonStandard),
 		SupportsDeveloperRole:                       new(isOpenAI),
 		SupportsReasoningEffort:                     new(!isGrok && !isZai && !isMoonshot && !isTogether && !isCloudflareAIGateway && !isNvidia && !isAntLing),
-		SupportsUsageInStreaming:                    new(true),
+		SupportsUsageInStreaming:                    new(!isMistral),
 		SupportsFinishReason:                        new(true),
 		MaxTokensField:                              maxTokensField,
 		RequiresToolResultName:                      new(false),
@@ -94,7 +95,7 @@ func detectOpenAICompletionsCompat(providerID, baseURL, modelID string) OpenAICo
 		CacheControlFormat:             cacheControlFormat,
 		SendSessionAffinityHeaders:     new(isOpenRouter),
 		SessionAffinityFormat:          sessionAffinityFormat,
-		SupportsLongCacheRetention:     new(!isTogether && !isCloudflareWorkersAI && !isCloudflareAIGateway && !isNvidia && !isAntLing),
+		SupportsLongCacheRetention:     new(!isMistral && !isTogether && !isCloudflareWorkersAI && !isCloudflareAIGateway && !isNvidia && !isAntLing),
 	}
 }
 

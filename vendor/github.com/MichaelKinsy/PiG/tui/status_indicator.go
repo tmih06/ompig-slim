@@ -15,6 +15,7 @@ type StatusIndicator struct {
 	*Loader
 	Kind      string
 	StartedAt time.Time
+	Hint      string
 }
 
 func (s *StatusIndicator) RenderInBorder(width int) string {
@@ -24,6 +25,9 @@ func (s *StatusIndicator) RenderInBorder(width int) string {
 	}
 	line := strings.TrimPrefix(lines[1], " ")
 	line = strings.TrimRightFunc(line, func(r rune) bool { return r == '\ufeff' || (r != '\u0085' && unicode.IsSpace(r)) })
+	if s.Hint != "" {
+		line += " · " + s.Hint
+	}
 	if !s.StartedAt.IsZero() {
 		line += " " + formatElapsed(time.Since(s.StartedAt))
 	}

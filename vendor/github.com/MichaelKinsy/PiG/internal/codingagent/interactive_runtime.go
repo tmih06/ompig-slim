@@ -99,7 +99,7 @@ func (m *InteractiveMode) installRuntimeHooks() {
 }
 
 // resetWorkingStatus returns the working message, visibility and indicator to their defaults, as Pi does when a Session replacement resets extension UI (interactive-mode.ts:2474-2482).
-// Pi's reset words an already running working indicator "<default> (<interrupt key> to interrupt)", unlike the label a new indicator starts with.
+// ompig-slim product divergence: the reset hint names the deliberate double-press interrupt gesture.
 func (m *InteractiveMode) resetWorkingStatus() {
 	m.workingMessage = nil
 	m.workingVisible = true
@@ -109,7 +109,7 @@ func (m *InteractiveMode) resetWorkingStatus() {
 		if m.keybindings != nil {
 			key = m.keybindings.KeyText("app.interrupt")
 		}
-		indicator.SetMessage("Working (" + key + " to interrupt)")
+		indicator.SetMessage("Working (press " + key + " twice to interrupt)")
 		m.reconfigureRemoteEditor()
 	}
 }

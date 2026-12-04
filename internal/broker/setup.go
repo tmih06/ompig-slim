@@ -135,10 +135,22 @@ func Setup(ctx context.Context, dir string, options SetupOptions) (SetupResult, 
 // the post-condition a script wants is "no saved connection", not "a file was
 // deleted".
 func clearConnection(path string) (SetupResult, error) {
-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+	if _, err := removeSavedConnection(path); err != nil {
 		return SetupResult{}, err
 	}
 	return SetupResult{Changed: true}, nil
+}
+
+// removeSavedConnection deletes the saved connection file if present and reports
+// whether a file was removed. Missing files are not errors.
+func removeSavedConnection(path string) (bool, error) {
+	if err := os.Remove(path); err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
 }
 
 // readSavedConnection reads the saved connection, returning an empty value when

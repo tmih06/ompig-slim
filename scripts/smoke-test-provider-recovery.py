@@ -60,20 +60,21 @@ class Provider(http.server.BaseHTTPRequestHandler):
             self.server.accounts.append(account)
             if account_mode:
                 delay = 2 if account == "fixture-a" else 4
-        status = {"quota": 429, "server": 503,
+        status = {"quota": 429, "server": 503, "server-deadline": 503,
                   "auth": 401, "forbidden": 403, "billing": 402,
                   "invalid": 400, "unknown-quota": 429, "bounded": 503}[case]
         frames = None
         if count <= (2 if account_mode else 1) or case in ("auth", "forbidden", "billing", "invalid", "unknown-quota", "bounded"):
             code = {"quota": "usage_limit_reached",
-                    "server": "server_error", "auth": "invalid_api_key",
+                    "server": "server_error", "server-deadline": "server_is_overloaded",
+                    "auth": "invalid_api_key",
                     "forbidden": "permission_denied", "billing": "insufficient_quota",
                     "invalid": "invalid_request_error", "unknown-quota": "insufficient_quota",
                     "bounded": "server_error"}[case]
             wire = json.dumps({"error": {"code": code, "type": code, "message": code}}).encode()
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
-            if case == "quota":
+            if case in ("quota", "server-deadline"):
                 self.send_header("Retry-After", str(delay))
         else:
             chunks = [
@@ -159,6 +160,27 @@ def headless(binary, root, env, server):
             key = "contents" if server.api == "google-generative-ai" else "messages"
             assert calls[0][1][key] == calls[1][1][key], "retry changed the task context"
         print(f"PASS: {case} made {expected} provider requests")
+
+
+def overloaded_cap(binary, root, env, server):
+    settings_path = root / "agent" / "settings.json"
+    original = settings_path.read_text()
+    settings = json.loads(original)
+    settings["retry"]["maxDelayMs"] = 300000
+    settings_path.write_text(json.dumps(settings))
+    try:
+        server.reset("server-deadline", 361)
+        result = subprocess.run([str(binary), "-ne", "-p", "--model", "recovery-fixture/fixture",
+                                 "--session-dir", str(root / "server-deadline"), "Continue the overloaded task."],
+                                env=env, cwd=root, capture_output=True, text=True, timeout=25)
+        calls = server.snapshot()
+        assert len(calls) == 2, f"server-deadline: {len(calls)} requests, want 2; {result.stderr}"
+        elapsed = calls[1][0] - calls[0][0]
+        assert 9.0 <= elapsed < 15.0, f"server-deadline elapsed={elapsed:.2f}s, want ~10s"
+        assert result.returncode == 0 and "RECOVERY_OK" in result.stdout, result
+        print(f"PASS: server_is_overloaded capped 361s hint to {elapsed:.1f}s and recovered")
+    finally:
+        settings_path.write_text(original)
 
 
 def transport_budget(binary, root, env, server):
@@ -274,16 +296,16 @@ def interactive(binary, root, env, server):
         until(lambda: len(server.snapshot()) == 1, 10, "no cancellation fixture request")
         until(lambda: "waiting" in visible().lower(), 5, "no cancellable wait status")
         os.write(master, b"\x1b")
-        pump(0.5)
+        pump(0.1)
         os.write(master, b"\x1b")
         pump(1)
         server.reset("server")
         captured.clear()
         os.write(master, b"A new task after cancellation.\r")
-        until(lambda: len(server.snapshot()) >= 1, 5, "Escape did not release the waiting session")
+        until(lambda: len(server.snapshot()) >= 1, 5, "double Escape did not release the waiting session")
         pump(0.5)
         assert process.poll() is None, "TUI exited during cancellation"
-        print("PASS: Escape cancelled the quota wait and accepted a new task")
+        print("PASS: double Escape cancelled the quota wait and accepted a new task")
     finally:
         if process.poll() is None:
             process.terminate()
@@ -310,6 +332,7 @@ def main(binary):
                 transport_budget(binary, root, env, server)
                 print(f"PASS: {api} recovery policy")
                 if api == "openai-completions":
+                    overloaded_cap(binary, root, env, server)
                     interactive(binary, root, env, server)
                     pool_root = root / "pool"
                     pool_root.mkdir()

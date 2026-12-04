@@ -25,18 +25,36 @@ class Screen:
         self.rows, self.cols = rows, cols
         self.grid = [[" "] * cols for _ in range(rows)]
         self.r = self.c = 0
+        self.scroll_top = 0
+        self.scroll_bottom = rows - 1
         self.wrap_pending = False
         self.saved = (0, 0)
         self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
         self.pending = ""
 
+    def scroll_up(self, count=1):
+        for _ in range(max(1, count)):
+            del self.grid[self.scroll_top]
+            self.grid.insert(self.scroll_bottom, [" "] * self.cols)
+
+    def scroll_down(self, count=1):
+        for _ in range(max(1, count)):
+            del self.grid[self.scroll_bottom]
+            self.grid.insert(self.scroll_top, [" "] * self.cols)
+
     def newline(self):
         self.wrap_pending = False
-        if self.r == self.rows - 1:
-            self.grid.pop(0)
-            self.grid.append([" "] * self.cols)
-        else:
+        if self.r == self.scroll_bottom:
+            self.scroll_up(1)
+        elif self.r < self.rows - 1:
             self.r += 1
+
+    def reverse_index(self):
+        self.wrap_pending = False
+        if self.r == self.scroll_top:
+            self.scroll_down(1)
+        elif self.r > 0:
+            self.r -= 1
 
     def put(self, ch):
         if self.wrap_pending:
@@ -103,13 +121,28 @@ class Screen:
         elif final == "K":
             self.erase_line(n)
         elif final == "L":
-            for _ in range(max(1, n)):
-                self.grid.insert(self.r, [" "] * self.cols)
-                del self.grid[self.rows]
+            if self.scroll_top <= self.r <= self.scroll_bottom:
+                for _ in range(max(1, n)):
+                    self.grid.insert(self.r, [" "] * self.cols)
+                    del self.grid[self.scroll_bottom + 1]
         elif final == "M":
-            for _ in range(max(1, n)):
-                del self.grid[self.r]
-                self.grid.append([" "] * self.cols)
+            if self.scroll_top <= self.r <= self.scroll_bottom:
+                for _ in range(max(1, n)):
+                    del self.grid[self.r]
+                    self.grid.insert(self.scroll_bottom, [" "] * self.cols)
+        elif final == "S":
+            self.scroll_up(max(1, n))
+        elif final == "T":
+            self.scroll_down(max(1, n))
+        elif final == "r":
+            top = (args[0] if args and args[0] else 1) - 1
+            bottom = (args[1] if len(args) > 1 and args[1] else self.rows) - 1
+            top = min(max(0, top), self.rows - 1)
+            bottom = min(max(0, bottom), self.rows - 1)
+            if top < bottom:
+                self.scroll_top = top
+                self.scroll_bottom = bottom
+            self.r = self.c = 0
         elif final == "s":
             self.saved = (self.r, self.c)
         elif final == "u":
@@ -167,6 +200,12 @@ class Screen:
                 if i + 1 < len(text) and text[i + 1] == "c":
                     self.grid = [[" "] * self.cols for _ in range(self.rows)]
                     self.r = self.c = 0
+                    self.scroll_top = 0
+                    self.scroll_bottom = self.rows - 1
+                    i += 2
+                    continue
+                if i + 1 < len(text) and text[i + 1] == "M":
+                    self.reverse_index()
                     i += 2
                     continue
                 i += 2
@@ -448,6 +487,30 @@ def verify_screen_chunks():
     for byte in payload:
         screen.feed(bytes([byte]))
     assert screen.lines() == ["", "› ✓tree", ""], "screen lost fragmented UTF-8"
+
+    scroll_down = (
+        "\x1b[2J\x1b[1;1Hkeep-top\x1b[2;1Heditor\x1b[3;1H● Agents\x1b[4;1Hstale\x1b[5;1Hfooter"
+        "\x1b[2;4r\x1b[2;1H\x1bM\x1bM\x1b[r\x1b[2;1H\x1b[2Knew-a\x1b[3;1H\x1b[2Knew-b"
+    ).encode()
+    for split in range(len(scroll_down) + 1):
+        screen = Screen(5, 20)
+        screen.feed(scroll_down[:split])
+        screen.feed(scroll_down[split:])
+        assert screen.lines() == ["keep-top", "new-a", "new-b", "editor", "footer"], (
+            f"screen missed DECSTBM reverse-index scroll at split {split}: {screen.lines()!r}"
+        )
+
+    scroll_up = (
+        "\x1b[2J\x1b[1;1Hkeep-top\x1b[2;1Hdrop-a\x1b[3;1Hdrop-b\x1b[4;1Heditor\x1b[5;1Hfooter"
+        "\x1b[2;4r\x1b[4;1H\n\n\x1b[r\x1b[3;1H\x1b[2K● Agents\x1b[4;1H\x1b[2Krow"
+    ).encode()
+    for split in range(len(scroll_up) + 1):
+        screen = Screen(5, 20)
+        screen.feed(scroll_up[:split])
+        screen.feed(scroll_up[split:])
+        assert screen.lines() == ["keep-top", "editor", "● Agents", "row", "footer"], (
+            f"screen missed DECSTBM linefeed scroll at split {split}: {screen.lines()!r}"
+        )
 
 
 if __name__ == "__main__":

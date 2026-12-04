@@ -155,9 +155,9 @@ func (m *InteractiveMode) preflightPending() bool {
 func (m *InteractiveMode) finishPreflight(submission inputPreflight, result inputPreflightResult) {
 	// The slot is released exactly once: here, unless deliverPrompt moved the
 	// delivery to a worker, which then releases it when the prompt is delivered.
-	released := false
+	workerOwnsSlot := false
 	defer func() {
-		if !released {
+		if !workerOwnsSlot {
 			m.endPreflightDispatch()
 		}
 	}()
@@ -181,7 +181,7 @@ func (m *InteractiveMode) finishPreflight(submission inputPreflight, result inpu
 				text = expanded
 			}
 		}
-		released = m.deliverPrompt(submission, text, result.images)
+		workerOwnsSlot = m.deliverPrompt(submission, text, result.images)
 	}
 }
 
@@ -189,31 +189,59 @@ func (m *InteractiveMode) finishPreflight(submission inputPreflight, result inpu
 // with them: as a steer or follow-up when a run took the submission, or as a
 // new turn (directly or behind the held prompts).
 //
-// The read happens here, after expansion, as agent-session.ts:9484 does. A
-// mention set that fetches a URL is read on a worker, because a fetch would
-// otherwise freeze the editor for its whole timeout on this loop; the delivery
-// is posted back and runs in submission order because the worker keeps the
-// preflight slot until it delivers. A local-only mention set is read inline.
-//
-// It reports whether it kept the preflight slot: true means the delivery is
-// still in flight, so the caller must not release the slot.
+// URL fetches and image decoding run off the owner loop. The worker keeps the
+// preflight slot until delivery so a later submission cannot overtake it.
 func (m *InteractiveMode) deliverPrompt(submission inputPreflight, text string, images []ai.ImageContent) bool {
-	// Capture the working directory here, on the owner loop: a fetch runs on a
-	// worker and must not read m.opts, which /cd and session replacement rewrite.
-	cwd := m.opts.CWD
-	read := func(ctx context.Context) *fileMentionContext { return prepareFileMentions(ctx, text, cwd) }
-	// A submission without a context cannot bound a worker, so it is read and
-	// delivered inline. readPromptFileMentions tolerates the nil context.
-	if !mentionsNeedNetwork(text) || submission.ctx == nil {
-		m.deliverPromptWithMentions(submission, text, images, read(submission.ctx))
+	paths, cwd, owner := ExtractFileMentions(text), m.opts.CWD, m.runCtx
+	fetch := mentionsNeedNetwork(paths) && submission.ctx != nil
+	var read fileMentionRead
+	if !fetch {
+		read = ReadFileMentions(submission.ctx, paths, cwd)
+		if len(read.images) == 0 {
+			m.deliverPromptWithMentions(submission, text, images, prepareFileMentions(read, false, nil))
+			return false
+		}
+	}
+
+	autoResize := m.opts.SettingsManager == nil || m.opts.SettingsManager.GetImageAutoResize()
+	var options *ai.ModelImageResizeOptions
+	var imageSkipReason string
+	if m.opts.SettingsManager != nil && m.opts.SettingsManager.GetBlockImages() {
+		imageSkipReason = "images blocked by settings"
+	} else if m.agent != nil {
+		model := m.limitsModel()
+		if model != nil && !model.Capabilities.SupportsImages {
+			imageSkipReason = "model does not support images"
+		}
+		options = promptImageResizeOptions(model)
+	}
+	prepare := func(read fileMentionRead) *fileMentionContext {
+		if imageSkipReason != "" {
+			for _, image := range read.images {
+				read.rows[image.row].skipImage(imageSkipReason)
+			}
+			read.images = nil
+		}
+		return prepareFileMentions(read, autoResize, options)
+	}
+	if submission.ctx == nil {
+		m.deliverPromptWithMentions(submission, text, images, prepare(read))
 		return false
 	}
+	m.preflightMu.Lock()
+	if m.preflight == nil {
+		m.preflight = &submission
+	}
+	m.preflightMu.Unlock()
 	go func() {
-		mentions := read(submission.ctx)
-		m.runOnMain(m.runCtx, func() {
-			// deliverPromptWithMentions rechecks the session itself, so a session
-			// replaced while the fetch ran drops the delivery.
-			m.deliverPromptWithMentions(submission, text, images, mentions)
+		if fetch {
+			read = ReadFileMentions(submission.ctx, paths, cwd)
+		}
+		mentions := prepare(read)
+		m.runOnMain(owner, func() {
+			if submission.ctx.Err() == nil {
+				m.deliverPromptWithMentions(submission, text, images, mentions)
+			}
 			m.endPreflightDispatch()
 		})
 	}()
@@ -237,10 +265,11 @@ func (m *InteractiveMode) deliverPromptWithMentions(submission inputPreflight, t
 	if submission.streaming && m.enqueueIfTurnActive(func() {
 		// One slot, so the model reads the prompt and the files it named in the
 		// same turn even under the one-at-a-time queue mode.
+		batch := promptMessages(promptContent(text, images), mentions)
 		if submission.followUp {
-			m.agent.FollowUpGroup(queuedPromptMessages(text, images, mentions)...)
+			m.agent.FollowUpGroup(batch...)
 		} else {
-			m.agent.SteerGroup(queuedPromptMessages(text, images, mentions)...)
+			m.agent.SteerGroup(batch...)
 		}
 		m.updatePendingMessagesDisplay()
 	}) {

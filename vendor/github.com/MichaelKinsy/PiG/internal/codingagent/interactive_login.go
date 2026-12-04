@@ -26,30 +26,45 @@ func (m *InteractiveMode) providerAuth(id string) ai.ProviderAuth {
 }
 
 func (m *InteractiveMode) getLogoutProviderOptions() ([]tui.OAuthProvider, error) {
-	auth, err := ai.OpenCredentialStore(m.opts.AgentDir)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = auth.Close() }()
-	// listCredentials({ signal: AbortSignal.timeout(15_000) }) (interactive-mode.ts:5836) yields the providers in the store's order, which the stable
-	// name sort below keeps for equal names. With a signal, a failed read is an error rather than an empty list.
-	//portlint:allow ctxbackground AbortSignal.timeout(15_000) is the listing's only abort; it is not tied to the mode or a caller (interactive-mode.ts:5836)
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	listed, err := auth.List(ctx)
-	if err != nil {
-		return nil, err
+	profile := ProfileLogin
+	hasProfileConnection := false
+	if profile != nil && profile.HasSavedConnection != nil {
+		connected, err := profile.HasSavedConnection(m.opts.AgentDir)
+		if err != nil {
+			return nil, err
+		}
+		hasProfileConnection = connected
 	}
 	var providers []tui.OAuthProvider
-	for _, info := range listed {
-		id, credential := info.ProviderID, info
-		name := buildAuthProviderName(id)
-		if registry := m.opts.ModelRegistry; registry != nil {
-			if provider := registry.GetProvider(id); provider != nil {
-				name = provider.Name
+	auth, err := ai.OpenCredentialStore(m.opts.AgentDir)
+	if err != nil {
+		if !hasProfileConnection {
+			return nil, err
+		}
+	} else {
+		defer func() { _ = auth.Close() }()
+		// listCredentials({ signal: AbortSignal.timeout(15_000) }) (interactive-mode.ts:5836) yields the providers in the store's order, which the stable
+		// name sort below keeps for equal names. With a signal, a failed read is an error rather than an empty list.
+		//portlint:allow ctxbackground AbortSignal.timeout(15_000) is the listing's only abort; it is not tied to the mode or a caller (interactive-mode.ts:5836)
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		listed, listErr := auth.List(ctx)
+		if listErr != nil {
+			if !hasProfileConnection {
+				return nil, listErr
+			}
+		} else {
+			for _, info := range listed {
+				id, credential := info.ProviderID, info
+				name := buildAuthProviderName(id)
+				if registry := m.opts.ModelRegistry; registry != nil {
+					if provider := registry.GetProvider(id); provider != nil {
+						name = provider.Name
+					}
+				}
+				providers = append(providers, tui.OAuthProvider{ID: id, Name: name, AuthType: string(credential.Type), Status: &ai.AuthCheck{Type: credential.Type, Source: "stored credential"}})
 			}
 		}
-		providers = append(providers, tui.OAuthProvider{ID: id, Name: name, AuthType: string(credential.Type), Status: &ai.AuthCheck{Type: credential.Type, Source: "stored credential"}})
 	}
 	for _, provider := range m.oauthProviders() {
 		if slices.ContainsFunc(providers, func(p tui.OAuthProvider) bool { return p.ID == provider.ID() }) {
@@ -63,6 +78,14 @@ func (m *InteractiveMode) getLogoutProviderOptions() ([]tui.OAuthProvider, error
 	}
 	for i := range providers {
 		providers[i].Subscription = m.loginProviderSubscription(providers[i].ID)
+	}
+	if hasProfileConnection {
+		providers = append(providers, tui.OAuthProvider{
+			ID:       profile.ID,
+			Name:     profile.Name,
+			AuthType: "profile",
+			Status:   &ai.AuthCheck{Type: ai.CredentialType("profile"), Source: "saved connection"},
+		})
 	}
 	sortAuthProviders(providers)
 	return providers, nil

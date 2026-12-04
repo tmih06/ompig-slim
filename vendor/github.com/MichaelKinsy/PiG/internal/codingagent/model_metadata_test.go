@@ -400,6 +400,113 @@ func TestRegistryMetadataRefreshUpdatesMetricsAndProvenance(t *testing.T) {
 	assertMetric(55, "cached")
 }
 
+type blockingMetadataStore struct {
+	started  chan struct{}
+	finished chan struct{}
+	canceled chan struct{}
+}
+
+func (s *blockingMetadataStore) Read(ctx context.Context) (*ai.ModelCatalogMetadataSnapshot, error) {
+	close(s.started)
+	defer close(s.finished)
+	<-ctx.Done()
+	close(s.canceled)
+	return nil, ctx.Err()
+}
+
+func (s *blockingMetadataStore) Write(context.Context, ai.ModelCatalogMetadataSnapshot) error {
+	return nil
+}
+
+func TestRegistryDrainsMetadataPreloadOnReplaceAndClose(t *testing.T) {
+	t.Run("SetModelMetadata drains replaced preload", func(t *testing.T) {
+		registry := NewModelRegistry(t.TempDir())
+		defer registry.CloseModelTasks()
+
+		store := &blockingMetadataStore{
+			started:  make(chan struct{}),
+			finished: make(chan struct{}),
+			canceled: make(chan struct{}),
+		}
+		service := modelmetadata.New(modelmetadata.Options{Store: store})
+		service.Preload()
+		<-store.started
+		registry.SetModelMetadata(service)
+
+		registry.SetModelMetadata(modelmetadata.New(modelmetadata.Options{Store: modelmetadata.NewInMemoryStore()}))
+		select {
+		case <-store.finished:
+		default:
+			t.Fatal("SetModelMetadata returned while the replaced metadata service preload was still running")
+		}
+		select {
+		case <-store.canceled:
+		default:
+			t.Fatal("SetModelMetadata did not cancel the replaced metadata service preload")
+		}
+	})
+
+	t.Run("CloseModelTasks drains active preload", func(t *testing.T) {
+		registry := NewModelRegistry(t.TempDir())
+
+		store := &blockingMetadataStore{
+			started:  make(chan struct{}),
+			finished: make(chan struct{}),
+			canceled: make(chan struct{}),
+		}
+		service := modelmetadata.New(modelmetadata.Options{Store: store})
+		service.Preload()
+		<-store.started
+		registry.SetModelMetadata(service)
+
+		registry.CloseModelTasks()
+		select {
+		case <-store.finished:
+		default:
+			t.Fatal("CloseModelTasks returned while the active metadata service preload was still running")
+		}
+		select {
+		case <-store.canceled:
+		default:
+			t.Fatal("CloseModelTasks did not cancel the active metadata service preload")
+		}
+	})
+
+	t.Run("SetModelMetadata stops default file-store preload before directory removal", func(t *testing.T) {
+		parent := t.TempDir()
+		dir := filepath.Join(parent, "agent")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatalf("mkdir agent dir: %v", err)
+		}
+		path := filepath.Join(dir, modelmetadata.FileName)
+		if err := os.WriteFile(path, []byte(`{"version":2,"fetchedAt":1,"checkedAt":1,"rows":[]}`), 0o600); err != nil {
+			t.Fatalf("write metadata file: %v", err)
+		}
+		lockDir := path + ".lock"
+		if err := os.Mkdir(lockDir, 0o700); err != nil {
+			t.Fatalf("hold snapshot lock: %v", err)
+		}
+
+		registry := NewModelRegistry(dir)
+		defer registry.CloseModelTasks()
+		registry.SetModelMetadata(modelmetadata.New(modelmetadata.Options{Store: modelmetadata.NewInMemoryStore()}))
+
+		if err := os.Remove(lockDir); err != nil {
+			t.Fatalf("remove snapshot lock: %v", err)
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatalf("remove metadata file: %v", err)
+		}
+		// Give any leaked preload retry loop time to re-acquire the lock inside dir.
+		timer := time.NewTimer(60 * time.Millisecond)
+		defer timer.Stop()
+		<-timer.C
+		if err := os.Remove(dir); err != nil {
+			t.Fatalf("remove agent dir after SetModelMetadata (leaked preload left files): %v", err)
+		}
+	})
+}
+
 // Selector metrics must scale with matching catalog rows, not with the entire
 // bundled reasoning/cache-policy catalog. Keep the real bundled references here.
 func BenchmarkMetadataSelectorMetrics(b *testing.B) {

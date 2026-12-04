@@ -25,7 +25,11 @@ func TestWorkdeskProcess(t *testing.T) {
 	}
 	for i, arg := range os.Args {
 		if arg == "--" {
-			if err := workdesk.Run(context.Background(), os.Args[i+1:], os.Stdout); err != nil {
+			run := workdesk.Run
+			if os.Getenv("OMPIG_WORKDESK_WORKER") == "1" {
+				run = runWorker
+			}
+			if err := run(context.Background(), os.Args[i+1:], os.Stdout); err != nil {
 				fmt.Fprintln(os.Stderr, err)
 				os.Exit(1)
 			}

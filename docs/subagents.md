@@ -1,3 +1,128 @@
+# Subagents
+
+Subagents are built in but off by default. The `Agent` tool (with
+`get_subagent_result` and `steer_subagent`), the Agent Hub, and the footer
+tree appear only when enabled.
+
+## Quick answers
+
+| Task | Exact action |
+|---|---|
+| Enable everywhere on this machine | write `{"enabled": true}` to `~/.pi/agent/subagents.json` |
+| Enable one project | `/subagents on` in the TUI, or write the project `.pi/subagents.json` |
+| Check the state | `/subagents status` in the TUI prints `Subagents enabled=true/false` |
+| Disable one project when on globally | `"enabled": false` in that project's `.pi/subagents.json` |
+| Change any other setting | same two files; keys in the [settings reference](#settings-reference) |
+| Define a custom agent type | Markdown with YAML frontmatter in `.pi/agents/` — see [agent types](#agent-types) |
+| Pick models for `@task`/`@smol`/`@slow` | `/model` like any other role — see [model roles](model-roles.md#subagent-roles-and-tools) |
+
+New sessions pick up file changes at startup; `/subagents on`/`off` applies to
+the running session immediately.
+
+## Enabling subagents
+
+`/subagents on` in the TUI toggles subagents and `/subagents status` reports
+the current state. The toggle persists `enabled` to the project file
+`.pi/subagents.json`, so it applies only to the project you ran it in.
+
+Settings layer in this order, each file patching the one before it:
+
+1. built-in defaults (`enabled: false`)
+2. `~/.pi/agent/subagents.json` — global, every project on the machine
+3. `.pi/subagents.json` in the project — wins over the global file
+
+The files patch rather than replace: `{"enabled": true}` alone enables
+subagents and keeps every other default. A project can still opt out with
+`"enabled": false` in its own `.pi/subagents.json`.
+
+`enabled` is the only gate. When it is true the session registers the
+`Agent`, `get_subagent_result`, and `steer_subagent` tools (plus `Workflow`
+when workflows are enabled); there is no CLI flag or environment variable
+that forces them off.
+
+## Settings reference
+
+Both `subagents.json` files accept these keys; omitted keys keep the default.
+Ranges are clamped or reset to the default when out of range.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `enabled` | `false` | Master switch for the whole subsystem |
+| `maxConcurrent` | `10` | Concurrent child agents, 1–1024 |
+| `maxConcurrentForeground` | `0` | Cap on foreground children; `0` = unlimited |
+| `defaultMaxTurns` | `0` | Turn budget per child; `0` = unlimited |
+| `graceTurns` | `5` | Extra turns after the soft turn budget steers the child to wrap up |
+| `maxSubagentDepth` | `2` | How deep nested delegation may go, 0–16 |
+| `defaultJoinMode` | `smart` | Completion delivery: `async` (each alone), `group` (batched), `smart` (batched only while the parent is idle) |
+| `backgroundByDefault` | `true` | Children run in the background unless `run_in_background: false` |
+| `schedulingEnabled` | `true` | Cron/interval/one-shot scheduled agents |
+| `strictAgentFiles` | `false` | Refuse to spawn when any agent file failed to parse |
+| `agentMentions` | `direct` | `@name message` prompts dispatch straight to that agent; `off` disables |
+| `rememberAgents` | `true` | Persist agent records in the session file so resume restores them |
+| `widgetMode` | `background` | Which children the footer tree lists: `all`, `background`, `off` |
+| `outputTranscript` | `true` | Write child transcripts into the session directory |
+| `worktreeIsolation` | `true` | `isolated` children work in a git worktree |
+| `workflowsEnabled` | `true` | Built-in `Workflow` tool; auto-disabled when another extension provides one unless set explicitly |
+| `viewerMarkdown` | `assistant` | Markdown rendering in the transcript viewer: `off`, `assistant`, `all` |
+| `fallbackSubagent` | unset | Agent type used when a requested type is unknown; `"none"` disables the fallback |
+| `toolDescriptionMode` | `compact` | `Agent` tool description size: `full`, `compact`, `custom` |
+| `reportUsage` | `false` | Report child token usage events |
+| `showCost`, `showModel` | `false` | Extra columns in agent rows |
+
+## Agent types
+
+The `Agent` tool's built-in roles are `@task`, `@smol`, and `@slow`
+([model roles](model-roles.md#subagent-roles-and-tools)); an anonymous
+invocation needs no agent file at all. Custom types are Markdown files with
+YAML frontmatter, discovered in this order — later files replace earlier
+ones with the same `name`, so project types win over global ones:
+
+1. `~/.agents/agents/`
+2. `~/.pi/agent/agents/`
+3. `<project>/.agents/agents/`
+4. `<project>/.pi/agents/`
+
+Minimal example `.pi/agents/reviewer.md`:
+
+```markdown
+---
+name: reviewer
+description: Read-only code review of the current diff
+tools: read, grep, find, bash
+model: anthropic/claude-sonnet-4-5
+max_turns: 30
+---
+You are a code reviewer. Report findings by severity with file:line
+references. Never modify files.
+```
+
+The body after the frontmatter is the system prompt. Frontmatter keys:
+`name`, `description`, `display_name`, `color`, `tools` (CSV or list),
+`disallowed_tools`, `model`, `thinking`, `max_turns`, `inherit_context`,
+`run_in_background`, `isolation` (`worktree` or `off`), `memory`
+(`user`/`project`/`local`), `allowed_subagents`, `extensions`, `skills`,
+`persist_session`, `output_transcript`, `prompt_mode` (`append` = body
+extends the inherited parent prompt inside `<agent_instructions>`; `replace`
+= body is the system prompt, with only environment scaffolding added),
+`enabled` (`false` hides the type). Unknown or disabled types fall back to
+`fallbackSubagent` when configured.
+
+## Mentions
+
+A prompt that starts with `@name message` in the TUI dispatches straight to
+that agent type (or steers the running agent with that handle) without a
+model round-trip. `@main` is reserved. Disable with `"agentMentions": "off"`.
+
+## Verifying configuration
+
+`--print` mode does **not** run built-in slash commands: a
+`ompig-slim --print "/subagents status"` prompt goes to the model, which
+guesses an answer. To check the effective state, either run the TUI in a PTY
+and type `/subagents status`, or read the layering directly: defaults, then
+`~/.pi/agent/subagents.json`, then `.pi/subagents.json` in the project. For a
+machine-level check run the TUI from a scratch directory so no project file
+participates. Scripted PTY examples live in `scripts/smoke-test-*.py`.
+
 # Child result contract
 
 A parent reads a child's result through a short completion notification and

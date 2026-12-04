@@ -56,6 +56,10 @@ func (m *InteractiveMode) selectInteractiveLogoutProvider(ctx context.Context, s
 		finish()
 		return
 	}
+	if provider.AuthType == "profile" {
+		m.startInteractiveProfileLogout(ctx, provider, finish)
+		return
+	}
 	m.showStatus("Loading stored accounts for " + widthx.ReplaceControlCharacters(provider.Name) + "…")
 	m.backgroundTasks.Go(func() {
 		accounts, err := sc.LogoutAccounts(provider.ID)
@@ -141,6 +145,43 @@ func (m *InteractiveMode) startInteractiveOAuthLogout(ctx context.Context, provi
 			message := "Logged out of " + provider.Name
 			if provider.AuthType == "api_key" {
 				message = "Removed stored API key for " + provider.Name + ". Environment variables and models.json config are unchanged."
+			}
+			m.showStatus(message)
+		})
+	})
+}
+
+func (m *InteractiveMode) runProfileLogout(ctx context.Context, provider tui.OAuthProvider) (string, error) {
+	profile := ProfileLogin
+	if profile == nil || profile.Logout == nil || profile.ID != provider.ID {
+		return "", fmt.Errorf("%s does not support profile disconnect", provider.Name)
+	}
+	message, err := profile.Logout(ctx, m.opts.AgentDir)
+	if err != nil {
+		return "", err
+	}
+	if message == "" {
+		message = defaultProfileLogoutMessage(provider.Name)
+	}
+	return message, nil
+}
+
+func defaultProfileLogoutMessage(name string) string {
+	return "Disconnected " + widthx.ReplaceControlCharacters(name) + ". Restart " + AppName + " before the new credential-store discovery takes effect."
+}
+
+func (m *InteractiveMode) startInteractiveProfileLogout(ctx context.Context, provider tui.OAuthProvider, finish func()) {
+	m.showStatus("Disconnecting " + widthx.ReplaceControlCharacters(provider.Name) + "…")
+	m.backgroundTasks.Go(func() {
+		message, err := m.runProfileLogout(ctx, provider)
+		m.runOnMain(ctx, func() {
+			finish()
+			if ctx.Err() != nil {
+				return
+			}
+			if err != nil {
+				m.showError(fmt.Sprintf("Logout failed: %v", err))
+				return
 			}
 			m.showStatus(message)
 		})

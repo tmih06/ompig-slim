@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/tmih06/ompig-slim/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/tmih06/ompig-slim/actions/workflows/ci.yml/badge.svg?branch=main"></a>
-  <a href="https://github.com/tmih06/ompig-slim/releases"><img alt="Version" src="https://img.shields.io/badge/version-0.2.6-blue?style=flat-square"></a>
+  <a href="https://github.com/tmih06/ompig-slim/releases"><img alt="Version" src="https://img.shields.io/badge/version-0.2.8-blue?style=flat-square"></a>
   <a href="go.mod"><img alt="Go 1.27" src="https://img.shields.io/github/go-mod/go-version/tmih06/ompig-slim?style=flat-square&logo=go&logoColor=white"></a>
   <img alt="Platforms" src="https://img.shields.io/badge/platforms-linux%20%7C%20macOS%20%7C%20Windows-2ea44f?style=flat-square">
   <a href="https://github.com/MichaelKinsy/PiG"><img alt="PiG pin" src="https://img.shields.io/badge/PiG-v0.7.0-8A2BE2?style=flat-square"></a>
@@ -44,7 +44,7 @@ curl -fsSL https://raw.githubusercontent.com/tmih06/ompig-slim/main/scripts/inst
 ```
 
 Installs to `~/.local/bin/ompig-slim` (Linux and macOS, x64 or arm64), verifies the published SHA-256, and
-needs no Go or `sudo`. Pass `--version v0.2.6` to pin a release or `--dir` to install elsewhere.
+needs no Go or `sudo`. Pass `--version v0.2.8` to pin a release or `--dir` to install elsewhere.
 
 On native Windows x64 or ARM64, use PowerShell without WSL:
 
@@ -71,10 +71,16 @@ ompig-slim --help                # every flag
 
 Slash commands include `/login` `/model` `/settings` `/usage` `/goal` `/subagents` `/compact` `/tree`
 `/fork` `/resume` and `/quit`. See the [usage reference](docs/usage.md) for all commands, shortcuts,
-[`/goal`](docs/goal.md), [durable headless mode](docs/durable.md), and the agent-state file other tools can watch.
+[`/goal`](docs/goal.md), [durable headless mode](docs/durable.md), and the agent-state file other tools can watch,
+and [harness setup](docs/harness-setup.md) for MCP servers, skills, prompt templates, extensions, and Pi-compatible config layout.
+
+Install the separate [durable worker extension](docs/nightshift-worker.md) to
+report progress or connect a worker to Nightshift. Plain `ompig-slim` does not
+load the worker tools.
 
 ## Features
 
+- **Prompts:** Attach local images with `@path` in the interactive prompt. Quote paths with spaces.
 - **Tools:** `read`, `bash`, `edit`, `write`, `grep`, `find`, `web_search`, `codemode`, `todo`
 - **Models:** ~5,900 IDs across 90 providers, OAuth, API keys, [custom endpoints](docs/custom-models.md), and
   [roles with fallback chains](docs/model-roles.md)

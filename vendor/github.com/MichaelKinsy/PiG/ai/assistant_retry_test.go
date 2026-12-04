@@ -20,6 +20,7 @@ func TestProviderRetryHintDelayParsesStatedWaits(t *testing.T) {
 		{"Try again in 2s when the quota resets.", 2 * time.Second},
 		{"retry in 30 seconds", 30 * time.Second},
 		{"retry in 1 hour", time.Hour},
+		{"resource_exhausted: Reached free model rate limit. Please switch to a different model. Your limit will reset in 22 minutes (at 14:36 UTC).", 22 * time.Minute},
 		{"usage limit reached; wait", 0},
 		{"", 0},
 	} {

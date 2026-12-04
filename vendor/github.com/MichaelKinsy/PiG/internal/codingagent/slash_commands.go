@@ -391,6 +391,8 @@ type SlashContext struct {
 	// Logout removes extension-owned credentials when the core store has no accounts.
 	// May be nil in headless/test contexts; handlers must guard.
 	Logout func(provider string) error
+	// LogoutProfile disconnects a profile-storage backend (AuthType == "profile").
+	LogoutProfile func(provider tui.OAuthProvider) (string, error)
 
 	// ExtRunner is the extension runner for emitting events from slash commands.
 	// May be nil in headless/test contexts; handlers must guard.
