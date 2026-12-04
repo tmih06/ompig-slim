@@ -209,7 +209,7 @@ func (s *OAuthSelectorComponent) updateList() {
 	for i := startIndex; i < endIndex; i++ {
 		p := s.filtered[i]
 		authTypeLabel := ""
-		if s.showAuthTypeLabels {
+		if s.showAuthTypeLabels || p.AuthType == "profile" {
 			authTypeLabel = t.Fg("muted", " ["+FormatAuthSelectorProviderType(p.AuthType, subscriptionArg(p.Subscription)...)+"]")
 		}
 		var line string
@@ -315,8 +315,10 @@ func (s *OAuthSelectorComponent) NativeNode() (frontend.Node, bool) {
 	}
 	for i, p := range s.filtered {
 		id, detail := p.ID, plainText(FormatAuthSelectorProviderStatus(p))
-		if s.showAuthTypeLabels {
-			id += ":" + p.AuthType
+		if s.showAuthTypeLabels || p.AuthType == "profile" {
+			if s.showAuthTypeLabels {
+				id += ":" + p.AuthType
+			}
 			detail = " [" + FormatAuthSelectorProviderType(p.AuthType, subscriptionArg(p.Subscription)...) + "]" + detail
 		}
 		node.Items[i] = frontend.SelectorItem{ID: id, Label: p.Name, Detail: strings.TrimSpace(detail)}

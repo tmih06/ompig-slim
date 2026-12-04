@@ -6,13 +6,18 @@ import (
 	"github.com/MichaelKinsy/PiG/ai"
 )
 
-// ProfileLoginOption adds a storage-backend setup flow to /login, without
-// registering a model provider or saving its secret in synchronized credentials.
-// Login runs on the joined dialog worker and must honor prompt cancellation.
+// ProfileLoginOption adds a storage-backend setup and disconnect flow to /login
+// and /logout, without registering a model provider or saving its secret in
+// synchronized credentials. Login runs on the joined dialog worker and must
+// honor prompt cancellation. HasSavedConnection reports whether a device-local
+// saved connection exists, and Logout disconnects it without contacting the
+// remote store or deleting synchronized preferences or local credentials.
 type ProfileLoginOption struct {
-	ID    string
-	Name  string
-	Login func(context.Context, string, ai.AuthInteraction) error
+	ID                 string
+	Name               string
+	Login              func(context.Context, string, ai.AuthInteraction) error
+	HasSavedConnection func(string) (bool, error)
+	Logout             func(context.Context, string) (string, error)
 }
 
 // ProfileLogin is installed by the embedding CLI before interactive startup.
