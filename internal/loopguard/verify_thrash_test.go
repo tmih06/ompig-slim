@@ -27,14 +27,19 @@ func TestVerifyTrackerTracksCodeEditsAndClearsOnBash(t *testing.T) {
 		BoundaryState: extension.BoundaryState{Outcome: extension.AgentActivityCompleted},
 	}
 
-	// Doc-only edit does not trigger a verification nudge.
+	// Quick 1-2 turn writes with no prior shell command do not nudge.
 	v.observe(completedTurn("write", map[string]any{"path": "README.md"}, false))
 	if _, ok := v.beforeSettle(settle); ok {
 		t.Fatal("doc-only edit should not trigger unverified-edits nudge")
 	}
-
-	// Code edit triggers one nudge, then allows settlement if model stops again.
 	v.observe(completedTurn("write", map[string]any{"path": "app.py"}, false))
+	if _, ok := v.beforeSettle(settle); ok {
+		t.Fatal("2-turn write without shell history should not trigger nudge")
+	}
+
+	// Once the run reaches multi-step work (3+ tool turns), unverified code
+	// edits trigger one nudge, then allow settlement if the model stops again.
+	v.observe(completedTurn("edit", map[string]any{"path": "app.py"}, false))
 	res, ok := v.beforeSettle(settle)
 	if !ok || res.Continue == nil || !*res.Continue || res.Entries == nil || len(*res.Entries) != 1 {
 		t.Fatalf("expected continue nudge, got ok=%v res=%#v", ok, res)
@@ -58,6 +63,19 @@ func TestVerifyTrackerTracksCodeEditsAndClearsOnBash(t *testing.T) {
 	v.observe(completedTurn("bash", map[string]any{"command": "pytest"}, false))
 	if _, ok := v.beforeSettle(settle); ok {
 		t.Fatal("successful bash should clear unverified edits")
+	}
+}
+
+func TestVerifyTrackerNudgesAfterFailingShellEvenOnTwoTurns(t *testing.T) {
+	var v verifyTracker
+	settle := &extension.AgentBeforeSettleEvent{
+		Type:          "agent_before_settle",
+		BoundaryState: extension.BoundaryState{Outcome: extension.AgentActivityCompleted},
+	}
+	v.observe(completedTurn("bash", map[string]any{"command": "pytest"}, true))
+	v.observe(completedTurn("edit", map[string]any{"path": "fix.py"}, false))
+	if _, ok := v.beforeSettle(settle); !ok {
+		t.Fatal("edit after prior shell run should nudge even with < 3 tool turns")
 	}
 }
 
@@ -132,14 +150,17 @@ func TestSessionNudgesBeforeSettlingWithUnverifiedCodeEdit(t *testing.T) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		switch n {
 		case 1:
-			// Turn 1: write a Python file.
-			emitToolTurn(w, "call_1", "write", `{"path":"app.py","content":"x = 1\n"}`)
+			// Turn 1: initial shell check fails (reproducing a bug).
+			emitToolTurn(w, "call_1", "bash", `{"command":"python3 -c 'import app'"}`)
 		case 2:
-			// Turn 2: try to stop without running bash -> should be nudged!
-			emitStopTurn(w, "Implemented app.py.")
+			// Turn 2: write app.py to fix it.
+			emitToolTurn(w, "call_2", "write", `{"path":"app.py","content":"x = 1\n"}`)
 		case 3:
-			// Turn 3: after nudge, run bash verification.
-			emitToolTurn(w, "call_3", "bash", `{"command":"python3 -c 'import app'"}`)
+			// Turn 3: try to stop without re-running bash -> should be nudged!
+			emitStopTurn(w, "Implemented app.py.")
+		case 4:
+			// Turn 4: after nudge, run bash verification.
+			emitToolTurn(w, "call_4", "bash", `{"command":"python3 -c 'import app'"}`)
 		default:
 			emitStopTurn(w, "Verified app.py.")
 		}
@@ -194,11 +215,11 @@ func TestSessionNudgesBeforeSettlingWithUnverifiedCodeEdit(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	if len(requests) != 4 {
-		t.Fatalf("requests = %d, want 4 (write -> premature stop -> nudged bash -> final stop)", len(requests))
+	if len(requests) != 5 {
+		t.Fatalf("requests = %d, want 5 (failing bash -> write -> premature stop -> nudged bash -> final stop)", len(requests))
 	}
-	if !strings.Contains(requests[2], `reason=\"unverified_edits\"`) || !strings.Contains(requests[2], "app.py") {
-		t.Fatalf("request 3 missing unverified_edits reminder: %s", requests[2])
+	if !strings.Contains(requests[3], `reason=\"unverified_edits\"`) || !strings.Contains(requests[3], "app.py") {
+		t.Fatalf("request 4 missing unverified_edits reminder: %s", requests[3])
 	}
 }
 
