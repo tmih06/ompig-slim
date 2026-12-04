@@ -41,7 +41,10 @@ const (
 var errLinkRefused = errors.New("the controller refused the link token (401)")
 
 type linkRequest struct {
-	After  int64             `json:"after"`
+	After int64 `json:"after"`
+	// From is where the first of Events starts in the file, so the controller
+	// can tell a batch that follows what it holds from one that skips ahead.
+	From   int64             `json:"from"`
 	Events []json.RawMessage `json:"events"`
 	Status map[string]any    `json:"status"`
 }
@@ -57,8 +60,8 @@ type linkResponse struct {
 }
 
 type linker struct {
-	statePath, eventsPath, controlPath string
-	url, tokenPath                     string
+	statePath, eventsFlag, eventsPath, controlPath string
+	url, tokenPath                                 string
 
 	client                 *http.Client
 	diagnostics            io.Writer
@@ -74,16 +77,13 @@ type linker struct {
 }
 
 func newLinker(opts runOptions, diagnostics io.Writer) *linker {
-	events := opts.eventsPath
-	if events == "" {
-		events = filepath.Join(opts.statePath, defaultEventsFile)
-	}
 	control := opts.controlPath
 	if control == "" {
 		control = filepath.Join(opts.statePath, defaultControlFile)
 	}
 	return &linker{
-		statePath: opts.statePath, eventsPath: events, controlPath: control,
+		statePath: opts.statePath, controlPath: control,
+		eventsFlag: opts.eventsPath, eventsPath: resolveEventsPath(opts.statePath, opts.eventsPath, assignment{}),
 		url: opts.linkURL, tokenPath: opts.tokenPath,
 		// The URL is the link's only peer, so a redirect is not followed.
 		client: &http.Client{
@@ -160,6 +160,7 @@ func (l *linker) exchange(ctx context.Context) (stop bool, err error) {
 	// Each request rereads, so a change no file shows waits one hold at most.
 	l.seen = ""
 	l.refresh(ctx)
+	source := l.eventsPath
 	events, err := l.readEvents()
 	if err != nil {
 		return false, err
@@ -176,7 +177,7 @@ func (l *linker) exchange(ctx context.Context) (stop bool, err error) {
 		err      error
 	}
 	done := make(chan answer, 1)
-	request := linkRequest{After: l.after, Events: events, Status: l.status}
+	request := linkRequest{After: l.after, From: l.acked, Events: events, Status: l.status}
 	go func() {
 		response, err := l.post(requestCtx, request)
 		done <- answer{response, err}
@@ -191,6 +192,11 @@ func (l *linker) exchange(ctx context.Context) (stop bool, err error) {
 				return false, got.err
 			}
 			l.sent = status
+			// The offset counts bytes of the file this request read. A look
+			// during the request may have switched to another.
+			if l.eventsPath != source {
+				got.response.AckedOffset = 0
+			}
 			return got.response.Stop, l.apply(got.response)
 		case <-ticker.C:
 			if len(events) == 0 && l.changed(ctx, status) {
@@ -264,6 +270,11 @@ func (l *linker) readStatus(ctx context.Context) (map[string]any, error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	// The assignment may land after the link starts and name another file. Its
+	// offsets start over; the controller drops what it already has.
+	if path := resolveEventsPath(l.statePath, l.eventsFlag, job); path != l.eventsPath {
+		l.eventsPath, l.acked = path, 0
 	}
 	result, err := status(ctx, l.statePath, l.eventsPath, job)
 	if err != nil {
@@ -351,6 +362,9 @@ func encodeLinkEvent(line []byte, offset int64) (json.RawMessage, bool) {
 	}
 	event["offset"] = offset
 	if len(line) > linkMaxEvent {
+		// The events file keeps the whole event; the receiver must know that
+		// this copy does not.
+		event["truncated"] = true
 		delete(event, "input")
 		for _, key := range []string{"content", "output"} {
 			if text, ok := event[key].(string); ok {
@@ -510,7 +524,7 @@ func (l *linker) flush(ctx context.Context) {
 		if err != nil || (len(events) == 0 && bytes.Equal(status, l.sent)) {
 			return
 		}
-		response, err := l.post(ctx, linkRequest{After: l.after, Events: events, Status: l.status})
+		response, err := l.post(ctx, linkRequest{After: l.after, From: l.acked, Events: events, Status: l.status})
 		if err != nil {
 			// A request with only a status is held; the controller has recorded
 			// it before the deadline cuts it off.

@@ -137,32 +137,33 @@ func eventsFileOffset(statePath, flagPath string, job assignment) int64 {
 	return info.Size()
 }
 
-func seedSeenEvents(path string) (map[string]struct{}, error) {
-	seen := make(map[string]struct{})
+// seedSeenEvents reads the IDs on the events file's whole lines, and how many
+// bytes those lines take. An unfinished last line counts for neither.
+func seedSeenEvents(path string) (seen map[string]struct{}, whole int64, err error) {
+	seen = make(map[string]struct{})
 	file, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return seen, nil
+		return seen, 0, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer file.Close()
 	reader := bufio.NewReader(file)
 	for {
 		line, readErr := reader.ReadBytes('\n')
-		if len(line) > 0 {
-			var entry struct {
-				ID string `json:"id"`
-			}
-			if json.Unmarshal(line, &entry) == nil && entry.ID != "" {
-				seen[entry.ID] = struct{}{}
-			}
-		}
 		if errors.Is(readErr, io.EOF) {
-			return seen, nil
+			return seen, whole, nil
 		}
 		if readErr != nil {
-			return nil, fmt.Errorf("read events file %s: %w", path, readErr)
+			return nil, 0, fmt.Errorf("read events file %s: %w", path, readErr)
+		}
+		whole += int64(len(line))
+		var entry struct {
+			ID string `json:"id"`
+		}
+		if json.Unmarshal(line, &entry) == nil && entry.ID != "" {
+			seen[entry.ID] = struct{}{}
 		}
 	}
 }
@@ -358,10 +359,11 @@ func (w *controlWatcher) admit(ctx context.Context, msg controlMessage) (bool, e
 		requestID = w.baseRequestID + "/offset-" + strconv.FormatInt(msg.offset, 10)
 	}
 	draft := durable.SubmissionDraft{
-		Type:      durable.SubmissionTypeInput,
-		Content:   ai.UserText(msg.Content),
-		RequestId: &requestID,
-		WhenBusy:  durable.WhenBusySteer,
+		Type:       durable.SubmissionTypeInput,
+		Content:    ai.UserText(msg.Content),
+		RequestId:  &requestID,
+		WhenBusy:   durable.WhenBusySteer,
+		InputEntry: inputEntry(requestID),
 	}
 	if _, err := w.conversation.Submit(ctx, draft); err != nil {
 		return false, fmt.Errorf("submit control message %s: %w", requestID, err)
@@ -398,8 +400,10 @@ func buildTurnResult(
 	eventsPath string,
 	job assignment,
 ) (Result, error) {
-	if eventWriter != nil && summary.latest != nil && summary.latest.Answer != nil {
-		eventWriter.flushEntry(ctx, storage, *summary.latest.Answer)
+	// The receipt's events_offset covers the turn it reports, so a turn the
+	// file does not hold yet gets no receipt; a resume writes it and reports it.
+	if err := eventWriter.sync(ctx); err != nil {
+		return Result{}, err
 	}
 	offset := eventsFileOffset(statePath, eventsPath, job)
 	result, err := receiptFromSummary(ctx, storage, summary, job, offset)
@@ -509,9 +513,10 @@ func (r residentRunner) start(
 	if !summary.hasInitial {
 		reqID := r.job.RequestID
 		if _, err := r.root.Submit(ctx, durable.SubmissionDraft{
-			Type:      durable.SubmissionTypeInput,
-			Content:   ai.UserText(r.job.Prompt),
-			RequestId: &reqID,
+			Type:       durable.SubmissionTypeInput,
+			Content:    ai.UserText(r.job.Prompt),
+			RequestId:  &reqID,
+			InputEntry: inputEntry(reqID),
 		}); err != nil {
 			return phaseStopping, 0, err
 		}

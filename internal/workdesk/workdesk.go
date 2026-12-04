@@ -37,8 +37,11 @@ const (
 	cmdLink    = "link"
 	statusDone = "done"
 
+	eventInput          = "input"
 	eventToolCall       = "tool_call"
 	eventToolResult     = "tool_result"
+	inputEntryKind      = "ompig.input"
+	eventScanPageSize   = 256
 	modelRefreshTimeout = 15 * time.Second
 )
 
@@ -84,8 +87,8 @@ type Result struct {
 }
 
 // WorkerEvent is a provider-neutral transcript event suitable for a daemon
-// adapter. Payload fields are intentionally bounded to the event vocabulary
-// Multica already persists: text, tool calls, and tool results.
+// adapter: an admitted input, assistant text, a tool call or result, or the
+// usage of one model response.
 type WorkerEvent struct {
 	ID      string         `json:"id,omitempty"`
 	Type    string         `json:"type"`
@@ -95,6 +98,15 @@ type WorkerEvent struct {
 	Input   map[string]any `json:"input,omitempty"`
 	Output  string         `json:"output,omitempty"`
 	Usage   *UsageReport   `json:"usage,omitempty"`
+	// RequestID is the submission's deduplication key on input events, so a
+	// reader can match the message to the inbox seq that carried it. It is
+	// empty on inputs PiG writes itself, such as a continuation.
+	RequestID string `json:"request_id,omitempty"`
+	// StopReason is why the model response ended, on usage events. "stop" and
+	// "length" end a turn; "toolUse" continues it.
+	StopReason string `json:"stop_reason,omitempty"`
+	// At is the committed message's time in Unix milliseconds.
+	At int64 `json:"at,omitempty"`
 }
 
 // UsageReport is the provider usage attached to one durable worker receipt.
@@ -321,29 +333,23 @@ func executeWorkdesk(ctx context.Context, opts runOptions, job assignment, out i
 	if err != nil {
 		return err
 	}
-	eventsPath := opts.eventsPath
-	if eventsPath == "" {
-		eventsPath = job.EventsFile
+	// Every assignment keeps its transcript, so the events file alone can
+	// rebuild the conversation; a resident worker also reads tool state from it.
+	eventsPath := resolveEventsPath(opts.statePath, opts.eventsPath, job)
+	eventWriter, err := newWorkerEventWriter(eventsPath, storage, root.Id())
+	if err != nil {
+		return err
 	}
-	// The events are also how a resident worker knows a tool is running.
-	if eventsPath == "" && job.Resident {
-		eventsPath = filepath.Join(opts.statePath, defaultEventsFile)
+	defer func() { runErr = errors.Join(runErr, eventWriter.Close(cleanupCtx)) }()
+	// A crash may have left entries committed but not yet written.
+	if err = eventWriter.sync(ctx); err != nil {
+		return err
 	}
-	var eventWriter *workerEventWriter
-	if eventsPath != "" {
-		var writerErr error
-		eventWriter, writerErr = newWorkerEventWriter(eventsPath)
-		if writerErr != nil {
-			return writerErr
-		}
-		defer func() { runErr = errors.Join(runErr, eventWriter.Close()) }()
-		observation, observeErr := h.ObserveConversation(ctx, root.Id(), eventWriter, nil)
-		if observeErr != nil {
-			return observeErr
-		}
-		defer observation.Detach()
-		eventWriter.writeEntries(observation.Value().Entries)
+	observation, err := h.ObserveConversation(ctx, root.Id(), eventWriter, nil)
+	if err != nil {
+		return err
 	}
+	defer observation.Detach()
 	if job.Resident {
 		controlPath := opts.controlPath
 		if controlPath == "" {
@@ -352,7 +358,7 @@ func executeWorkdesk(ctx context.Context, opts runOptions, job assignment, out i
 		stopCtx, stop := context.WithCancelCause(ctx)
 		defer stop(nil)
 		stopper := &residentStopper{
-			busy: func() bool { return eventWriter != nil && eventWriter.toolRunning() },
+			busy: eventWriter.toolRunning,
 			stop: func() { stop(errStopRequested) },
 		}
 		return residentExit(stopCtx, runResident(stopCtx, h, root, storage, eventWriter, opts.statePath, eventsPath, controlPath, job, out, stopper))
@@ -386,7 +392,7 @@ func runOneShot(
 		summary := summarizeSubmissions(records, job)
 		startControlWatcher(loopCtx, &wg, root, controlPath, job.RequestID, summary.admittedSeq, nil, nil)
 	}
-	submission, err := root.Submit(ctx, durable.SubmissionDraft{Type: durable.SubmissionTypeInput, Content: ai.UserText(job.Prompt), RequestId: &job.RequestID})
+	submission, err := root.Submit(ctx, durable.SubmissionDraft{Type: durable.SubmissionTypeInput, Content: ai.UserText(job.Prompt), RequestId: &job.RequestID, InputEntry: inputEntry(job.RequestID)})
 	if err != nil {
 		return err
 	}
@@ -397,8 +403,9 @@ func runOneShot(
 	if err = root.WaitForIdle(ctx); err != nil {
 		return err
 	}
-	if eventWriter != nil && settled.Answer != nil {
-		eventWriter.flushEntry(ctx, storage, *settled.Answer)
+	// As in a resident turn: no receipt before the file holds the turn.
+	if err = eventWriter.sync(ctx); err != nil {
+		return err
 	}
 	records, err := scanAllSubmissions(ctx, storage)
 	if err != nil {
@@ -571,16 +578,34 @@ func status(ctx context.Context, state, eventsPath string, job assignment) (resu
 	return receiptFromSummary(ctx, storage, summary, job, offset)
 }
 
-type workerEventWriter struct {
-	mu         sync.Mutex
-	file       *os.File
-	seen       map[durable.EntryId]struct{}
-	seenEvents map[string]struct{}
-	running    map[string]struct{} // tool calls without a result yet
-	lastErr    error
+// eventFile is the events file as its writer uses it, open for appending.
+type eventFile interface {
+	io.WriteCloser
+	Sync() error
 }
 
-func newWorkerEventWriter(path string) (*workerEventWriter, error) {
+// workerEventWriter appends the root conversation's committed entries to the
+// events file. It reads them from storage, not from the view's window, so a
+// resume or a slow observer never skips one.
+type workerEventWriter struct {
+	mu   sync.Mutex
+	path string
+	file eventFile
+	// size is the bytes of whole events in the file.
+	size     int64
+	unsynced bool
+	// broken holds why a partial event could not be removed; appending after it
+	// would corrupt the next one, so nothing more is written.
+	broken       error
+	storage      durable.Storage
+	conversation durable.ConversationId
+	// next is the oldest entry that may still have events to write.
+	next       durable.EntryId
+	seenEvents map[string]struct{}
+	running    map[string]struct{} // tool calls without a result yet
+}
+
+func newWorkerEventWriter(path string, storage durable.Storage, conversation durable.ConversationId) (*workerEventWriter, error) {
 	dir := filepath.Dir(path)
 	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
 		if err := privatefs.EnsurePrivateDir(dir); err != nil {
@@ -589,9 +614,16 @@ func newWorkerEventWriter(path string) (*workerEventWriter, error) {
 	} else if err != nil {
 		return nil, err
 	}
-	seenEvents, err := seedSeenEvents(path)
+	seenEvents, whole, err := seedSeenEvents(path)
 	if err != nil {
 		return nil, err
+	}
+	// A crash mid-write leaves a line without its newline. Appending after it
+	// would corrupt the next event, so it is cut; storage still has its entry.
+	if info, statErr := os.Stat(path); statErr == nil && info.Size() > whole {
+		if err := os.Truncate(path, whole); err != nil {
+			return nil, fmt.Errorf("drop the unfinished event: %w", err)
+		}
 	}
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
@@ -601,68 +633,106 @@ func newWorkerEventWriter(path string) (*workerEventWriter, error) {
 		return nil, errors.Join(err, file.Close())
 	}
 	return &workerEventWriter{
-		file:       file,
-		seen:       make(map[durable.EntryId]struct{}),
-		seenEvents: seenEvents,
-		running:    make(map[string]struct{}),
+		path:         path,
+		file:         file,
+		size:         whole,
+		storage:      storage,
+		conversation: conversation,
+		seenEvents:   seenEvents,
+		running:      make(map[string]struct{}),
 	}, nil
 }
 
-func (w *workerEventWriter) Advance(_ context.Context, call durable.WatchCall[harness.ConversationView]) {
+func (w *workerEventWriter) Advance(ctx context.Context, call durable.WatchCall[harness.ConversationView]) {
 	if call.Kind != durable.WatchCallValue {
 		return
 	}
-	w.writeEntries(call.Value.Entries)
-}
-
-func (w *workerEventWriter) writeEntries(entries []durable.EntryRecord) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	wrote := false
-	for _, entry := range entries {
-		if _, ok := w.seen[entry.Id]; ok {
-			continue
-		}
-		w.seen[entry.Id] = struct{}{}
-		for messageIndex, message := range entry.Model {
-			for eventIndex, event := range workerEventsFromMessage(message) {
-				event.ID = fmt.Sprintf("%d:%d:%d", entry.Id, messageIndex, eventIndex)
-				switch event.Type {
-				case eventToolCall:
-					w.running[event.CallID] = struct{}{}
-				case eventToolResult:
-					delete(w.running, event.CallID)
-				}
-				if _, dup := w.seenEvents[event.ID]; dup {
-					continue
-				}
-				w.seenEvents[event.ID] = struct{}{}
-				raw, err := json.Marshal(event)
-				if err != nil {
-					w.lastErr = errors.Join(w.lastErr, err)
-					continue
-				}
-				if _, err := w.file.Write(append(raw, '\n')); err != nil {
-					w.lastErr = errors.Join(w.lastErr, err)
-					continue
-				}
-				wrote = true
-			}
-		}
-	}
-	if wrote {
-		if err := w.file.Sync(); err != nil {
-			w.lastErr = errors.Join(w.lastErr, err)
-		}
-	}
-}
-
-func (w *workerEventWriter) flushEntry(ctx context.Context, storage durable.Storage, id durable.EntryId) {
-	entry, err := storage.Entry(ctx, id)
-	if err != nil || entry == nil {
+	// Nobody waits on a notification, so a failure is not kept: the next sync
+	// retries, and Close syncs once more and returns what still fails.
+	if err := w.sync(ctx); err != nil {
 		return
 	}
-	w.writeEntries([]durable.EntryRecord{entry.Entry})
+}
+
+// sync appends every committed entry the file does not have yet, oldest first,
+// and flushes them. A failure leaves the file ending at a whole event and next
+// in place, so the following sync retries.
+func (w *workerEventWriter) sync(ctx context.Context) (err error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.broken != nil {
+		return w.broken
+	}
+	defer func() { err = errors.Join(err, w.flush()) }()
+	ascending := durable.ScanAscending
+	query := durable.EntryQuery{ConversationId: w.conversation, Order: &ascending}
+	if from := w.next; from > 0 {
+		query.MinEntryId = &from
+	}
+	var cursor durable.Cursor
+	for {
+		page, err := w.storage.ScanEntries(ctx, query, eventScanPageSize, cursor)
+		if err != nil {
+			return fmt.Errorf("read entries for the events file: %w", err)
+		}
+		for _, entry := range page.Items {
+			if err := w.appendEntry(entry); err != nil {
+				return err
+			}
+			w.next = entry.Id + 1
+		}
+		if page.Next == nil {
+			return nil
+		}
+		cursor = *page.Next
+	}
+}
+
+func (w *workerEventWriter) flush() error {
+	if !w.unsynced {
+		return nil
+	}
+	if err := w.file.Sync(); err != nil {
+		return fmt.Errorf("sync the events file: %w", err)
+	}
+	w.unsynced = false
+	return nil
+}
+
+// appendEntry writes the events of one entry that the file does not have.
+func (w *workerEventWriter) appendEntry(entry durable.EntryRecord) error {
+	for _, event := range workerEventsFromEntry(entry) {
+		switch event.Type {
+		case eventToolCall:
+			w.running[event.CallID] = struct{}{}
+		case eventToolResult:
+			delete(w.running, event.CallID)
+		}
+		if _, dup := w.seenEvents[event.ID]; dup {
+			continue
+		}
+		raw, err := json.Marshal(event)
+		if err != nil {
+			return fmt.Errorf("encode event %s: %w", event.ID, err)
+		}
+		raw = append(raw, '\n')
+		if _, err := w.file.Write(raw); err != nil {
+			return errors.Join(fmt.Errorf("write event %s: %w", event.ID, err), w.dropPartial())
+		}
+		w.size += int64(len(raw))
+		w.unsynced = true
+		w.seenEvents[event.ID] = struct{}{}
+	}
+	return nil
+}
+
+// dropPartial cuts what a failed write left behind. It truncates by path:
+// Windows refuses to truncate through a handle open for appending.
+func (w *workerEventWriter) dropPartial() error {
+	if err := os.Truncate(w.path, w.size); err != nil {
+		w.broken = fmt.Errorf("drop the partial event: %w", err)
+	}
+	return w.broken
 }
 
 func (w *workerEventWriter) toolRunning() bool {
@@ -673,26 +743,75 @@ func (w *workerEventWriter) toolRunning() bool {
 
 func (w *workerEventWriter) End(durable.WatchEnd) {}
 
-func (w *workerEventWriter) Close() error {
+// Close writes what is committed and not yet in the file, then closes it.
+func (w *workerEventWriter) Close(ctx context.Context) error {
+	err := w.sync(ctx)
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return errors.Join(w.lastErr, w.file.Close())
+	return errors.Join(err, w.file.Close())
+}
+
+// inputEntry places an admitted input as an application entry whose data
+// names the submission request ID, so the events file can attribute the
+// message to the inbox seq that carried it.
+func inputEntry(requestID string) *durable.InputEntry {
+	return &durable.InputEntry{
+		Kind: inputEntryKind,
+		Data: map[string]any{"request_id": requestID},
+	}
+}
+
+// inputRequestID is the request ID an input entry carries, or "".
+func inputRequestID(entry durable.EntryRecord) string {
+	if entry.Kind != inputEntryKind {
+		return ""
+	}
+	data, err := durable.FromJsonValue[struct {
+		RequestID string `json:"request_id"`
+	}](entry.Data)
+	if err != nil {
+		return ""
+	}
+	return data.RequestID
+}
+
+// workerEventsFromEntry is one entry's events. A user message is an input only
+// on an input entry: compaction summaries and reset handoffs are also stored as
+// user messages, and no lead sent them.
+func workerEventsFromEntry(entry durable.EntryRecord) []WorkerEvent {
+	isInput := entry.Kind == inputEntryKind || entry.Kind == durable.UserEntry.Kind
+	var events []WorkerEvent
+	for messageIndex, message := range entry.Model {
+		for eventIndex, event := range workerEventsFromMessage(message) {
+			if event.Type == eventInput {
+				if !isInput {
+					continue
+				}
+				event.RequestID = inputRequestID(entry)
+			}
+			event.ID = fmt.Sprintf("%d:%d:%d", entry.Id, messageIndex, eventIndex)
+			events = append(events, event)
+		}
+	}
+	return events
 }
 
 func workerEventsFromMessage(message ai.Message) []WorkerEvent {
 	switch value := message.(type) {
+	case ai.UserMessage:
+		return []WorkerEvent{{Type: eventInput, Content: userContentText(value.Content), At: value.Timestamp}}
 	case ai.AssistantMessage:
 		events := make([]WorkerEvent, 0, len(value.Content))
 		for _, block := range value.Content {
 			switch block := block.(type) {
 			case ai.TextContent:
-				events = append(events, WorkerEvent{Type: "text", Content: block.Text})
+				events = append(events, WorkerEvent{Type: "text", Content: block.Text, At: value.Timestamp})
 			case ai.ToolCall:
-				events = append(events, WorkerEvent{Type: eventToolCall, CallID: block.ID, Tool: block.Name, Input: block.Arguments})
+				events = append(events, WorkerEvent{Type: eventToolCall, CallID: block.ID, Tool: block.Name, Input: block.Arguments, At: value.Timestamp})
 			}
 		}
 		if value.Provider != "" || value.Model != "" || value.Usage.TotalTokens > 0 {
-			events = append(events, WorkerEvent{Type: "usage", Usage: &UsageReport{
+			events = append(events, WorkerEvent{Type: "usage", StopReason: string(value.StopReason), At: value.Timestamp, Usage: &UsageReport{
 				Provider: value.Provider, Model: value.Model,
 				InputTokens: value.Usage.Input, OutputTokens: value.Usage.Output,
 				CacheReadTokens: value.Usage.CacheRead, CacheWriteTokens: value.Usage.CacheWrite,
@@ -701,10 +820,31 @@ func workerEventsFromMessage(message ai.Message) []WorkerEvent {
 		}
 		return events
 	case ai.ToolResultMessage:
-		payload, _ := json.Marshal(value.Content)
-		return []WorkerEvent{{Type: eventToolResult, CallID: value.ToolCallID, Tool: value.ToolName, Output: string(payload)}}
+		payload, err := json.Marshal(value.Content)
+		if err != nil {
+			payload = []byte("[]") // the call still needs its result recorded
+		}
+		return []WorkerEvent{{Type: eventToolResult, CallID: value.ToolCallID, Tool: value.ToolName, Output: string(payload), At: value.Timestamp}}
 	default:
 		return nil
+	}
+}
+
+// userContentText is the text a user message carries, for the events file.
+func userContentText(content ai.UserContent) string {
+	switch value := content.(type) {
+	case ai.UserText:
+		return string(value)
+	case ai.UserContentBlocks:
+		var text strings.Builder
+		for _, block := range value {
+			if t, ok := block.(ai.TextContent); ok {
+				text.WriteString(t.Text)
+			}
+		}
+		return text.String()
+	default:
+		return ""
 	}
 }
 

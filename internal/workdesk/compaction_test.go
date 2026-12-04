@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -142,6 +143,11 @@ func TestCompactionReportsNewestCommittedProgress(t *testing.T) {
 	}
 	if !strings.Contains(text, "filler") {
 		t.Error("recent tool output was not kept")
+	}
+	// Compaction summaries are stored as user messages, but nobody sent them.
+	events := fileEvents(t, filepath.Join(state, "events.jsonl"))
+	if got := inputs(events); !slices.Equal(got, []string{"compact-1 Finish the fixture"}) {
+		t.Errorf("inputs after compaction = %q", got)
 	}
 	var result workdesk.Result
 	if err := json.Unmarshal(out.Bytes(), &result); err != nil {

@@ -409,6 +409,7 @@ def resident(binary):
 
             # Verify events.jsonl has no duplicate event IDs across turns and SIGKILL resume.
             seen_ids = set()
+            inputs = []
             for raw_line in events_file.read_text(encoding="utf-8").splitlines():
                 if not raw_line.strip():
                     continue
@@ -416,7 +417,15 @@ def resident(binary):
                 ev_id = ev.get("id")
                 assert ev_id and ev_id not in seen_ids, f"duplicate or missing event id: {ev}"
                 seen_ids.add(ev_id)
+                if ev["type"] == "input":
+                    inputs.append((ev.get("request_id"), ev["content"]))
             assert len(seen_ids) > 0, "no events written"
+            # The file alone says what was sent, in order, once each.
+            sent = ["initial-context-BETA", "follow-up-1", "follow-up-2", "follow-up-3",
+                    "crash-mid-turn", "post-resume-turn"]
+            wanted = [("resident-smoke-1" + (f"/{seq}" if seq else ""), text)
+                      for seq, text in enumerate(sent)]
+            assert inputs == wanted, f"input events = {inputs}"
             print("durable CLI: resident multi-turn, dedupe, SIGKILL resume and status passed")
     finally:
         crash_release.set()

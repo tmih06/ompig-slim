@@ -426,6 +426,9 @@ func TestLinkCutsAHugeEventShort(t *testing.T) {
 	if _, kept := event["input"]; kept || event["id"] != "1" || event["offset"] != float64(7) {
 		t.Errorf("event = id %v, offset %v, input kept %v", event["id"], event["offset"], kept)
 	}
+	if cut, ok := event["truncated"].(bool); !ok || !cut {
+		t.Errorf("a cut event is not marked: %v", event["truncated"])
+	}
 }
 
 func TestStopExitsCleanlyOnlyForItsOwnCancellation(t *testing.T) {
@@ -447,5 +450,76 @@ func TestStopExitsCleanlyOnlyForItsOwnCancellation(t *testing.T) {
 		if got := residentExit(test.ctx, test.err); !errors.Is(got, test.want) {
 			t.Errorf("%s: %v, want %v", name, got, test.want)
 		}
+	}
+}
+
+// Each batch says where it starts, so a controller can tell the next batch
+// from one that skips events it never received.
+func TestLinkSaysWhereEachBatchStarts(t *testing.T) {
+	controller, url := startController(t)
+	state := t.TempDir()
+	events := filepath.Join(state, defaultEventsFile)
+	first, second := `{"id":"1","type":"text"}`+"\n", `{"id":"2","type":"text"}`+"\n"
+	writeFile(t, events, first)
+	stop, _ := runLink(t, testLinker(t, state, url))
+	defer stop()
+	eventually(t, "the first event", func() bool { return len(controller.storedCounts()) == 1 })
+	writeFile(t, events, second)
+	eventually(t, "the second event", func() bool { return len(controller.storedCounts()) == 2 })
+
+	var starts []int64
+	for _, request := range controller.seen() {
+		if len(request.Events) > 0 {
+			starts = append(starts, request.From)
+		}
+	}
+	if want := []int64{0, int64(len(first))}; !slices.Equal(starts, want) {
+		t.Errorf("batches start at %v, want %v", starts, want)
+	}
+}
+
+// A link started before run records its events file must still find it: run,
+// resume, and status all resolve --events-file, then job.json's path, then the
+// state directory's default.
+func TestLinkReadsTheEventsFileJobRecorded(t *testing.T) {
+	controller, url := startController(t)
+	state := t.TempDir()
+	events := filepath.Join(state, "custom-events.jsonl")
+
+	stop, _ := runLink(t, testLinker(t, state, url))
+	defer stop()
+	eventually(t, "the first request", func() bool { return len(controller.seen()) == 1 })
+
+	// The assignment lands after the link started, naming a non-default file.
+	if err := saveAssignment(state, assignment{Version: 1, RequestID: "job-events", CWD: state, EventsFile: events}); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, events, `{"id":"1","type":"text"}`+"\n"+`{"id":"2","type":"text"}`+"\n")
+	eventually(t, "the events", func() bool { return len(controller.storedCounts()) == 2 })
+}
+
+func TestLinkPrefersTheEventsFileFlag(t *testing.T) {
+	controller, url := startController(t)
+	state := t.TempDir()
+	flagged := filepath.Join(state, "flagged.jsonl")
+	if err := saveAssignment(state, assignment{Version: 1, RequestID: "job-events", CWD: state, EventsFile: filepath.Join(state, "job.jsonl")}); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(state, "job.jsonl"), `{"id":"job","type":"text"}`+"\n")
+	writeFile(t, flagged, `{"id":"flag","type":"text"}`+"\n")
+
+	l := testLinker(t, state, url)
+	l.eventsFlag = flagged
+	stop, _ := runLink(t, l)
+	defer stop()
+	eventually(t, "the flagged event", func() bool { return len(controller.storedCounts()) == 1 })
+	var got strings.Builder
+	for _, request := range controller.seen() {
+		for _, raw := range request.Events {
+			got.Write(raw)
+		}
+	}
+	if !strings.Contains(got.String(), `"id":"flag"`) || strings.Contains(got.String(), `"id":"job"`) {
+		t.Errorf("the flag's file was not the one read: %s", got.String())
 	}
 }
