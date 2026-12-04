@@ -1,4 +1,4 @@
-package workdesk
+package nightshiftworker
 
 import (
 	"encoding/json"
@@ -31,7 +31,7 @@ func TestAnAnswerForAnotherEventsFileMovesNoOffset(t *testing.T) {
 		}
 		// While the request is held, the assignment lands naming another file,
 		// and the status cannot be read yet.
-		if err := saveAssignment(state, assignment{Version: 1, EventsFile: other}); err != nil {
+		if err := saveLinkTestJob(state, testJob{Version: 1, EventsFile: other}); err != nil {
 			t.Error(err)
 		}
 		if err := os.WriteFile(filepath.Join(state, "session.sqlite"), []byte("not a database, not yet"), 0o600); err != nil {

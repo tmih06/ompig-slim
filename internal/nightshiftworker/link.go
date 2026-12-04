@@ -1,4 +1,4 @@
-package workdesk
+package nightshiftworker
 
 import (
 	"bufio"
@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"net/http"
 	"ompig-slim/internal/privatefs"
+	"ompig-slim/internal/workdesk"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -59,6 +60,15 @@ type linkResponse struct {
 	Stop bool `json:"stop"`
 }
 
+// controlMessage is what the link encodes into the control file: one admitted
+// inbox message, or a stop. The worker owns decoding it.
+type controlMessage struct {
+	Seq     int64  `json:"seq,omitempty"`
+	ID      string `json:"id,omitempty"`
+	Content string `json:"content"`
+	Stop    bool   `json:"stop,omitempty"` // end a resident worker
+}
+
 type linker struct {
 	statePath, eventsFlag, eventsPath, controlPath string
 	url, tokenPath                                 string
@@ -76,15 +86,23 @@ type linker struct {
 	lastFailure string
 }
 
-func newLinker(opts runOptions, diagnostics io.Writer) *linker {
+type linkOptions struct {
+	statePath   string
+	eventsPath  string
+	controlPath string
+	url         string
+	tokenPath   string
+}
+
+func newLinker(opts linkOptions, diagnostics io.Writer) *linker {
 	control := opts.controlPath
 	if control == "" {
 		control = filepath.Join(opts.statePath, defaultControlFile)
 	}
 	return &linker{
 		statePath: opts.statePath, controlPath: control,
-		eventsFlag: opts.eventsPath, eventsPath: resolveEventsPath(opts.statePath, opts.eventsPath, assignment{}),
-		url: opts.linkURL, tokenPath: opts.tokenPath,
+		eventsFlag: opts.eventsPath, eventsPath: defaultEventsPath(opts.statePath, opts.eventsPath),
+		url: opts.url, tokenPath: opts.tokenPath,
 		// The URL is the link's only peer, so a redirect is not followed.
 		client: &http.Client{
 			Timeout:       linkHTTPTimeout,
@@ -98,10 +116,19 @@ func newLinker(opts runOptions, diagnostics io.Writer) *linker {
 	}
 }
 
+// defaultEventsPath is where events go until an inspection says otherwise:
+// the flag's file, else the state directory's default.
+func defaultEventsPath(statePath, flagPath string) string {
+	if flagPath != "" {
+		return flagPath
+	}
+	return filepath.Join(statePath, defaultEventsFile)
+}
+
 // run links until ctx ends, the controller says stop, or it refuses the token.
 // When ctx ends, what the worker committed is uploaded before returning.
 func (l *linker) run(ctx context.Context) error {
-	after, err := highestControlSeq(l.controlPath)
+	after, err := workdesk.HighestControlSeq(l.controlPath)
 	if err != nil {
 		return err
 	}
@@ -139,7 +166,8 @@ func sleep(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-// report writes one JSON diagnostic per distinct failure.
+// report writes one JSON diagnostic per distinct failure. The error text
+// carries the endpoint and the failure, never the token.
 func (l *linker) report(failure error) {
 	if failure.Error() == l.lastFailure {
 		return
@@ -261,28 +289,22 @@ func (l *linker) refresh(ctx context.Context) bool {
 	return true
 }
 
-// readStatus is `durable status` plus the clone's branch and diff summary,
-// bounded to what a controller keeps.
+// readStatus is the host's inspection plus the clone's branch and diff
+// summary, bounded to what a controller keeps.
 func (l *linker) readStatus(ctx context.Context) (map[string]any, error) {
-	job, err := loadAssignment(l.statePath)
+	inspection, err := workdesk.Inspect(ctx, l.statePath, l.eventsFlag, Extension())
 	if errors.Is(err, fs.ErrNotExist) {
 		return map[string]any{}, nil
+	}
+	// Switch files even if its status is not yet readable. The old file's
+	// acknowledged byte offset cannot apply to the new file.
+	if inspection.EventsPath != "" && inspection.EventsPath != l.eventsPath {
+		l.eventsPath, l.acked = inspection.EventsPath, 0
 	}
 	if err != nil {
 		return nil, err
 	}
-	// The assignment may land after the link starts and name another file. Its
-	// offsets start over; the controller drops what it already has.
-	if path := resolveEventsPath(l.statePath, l.eventsFlag, job); path != l.eventsPath {
-		l.eventsPath, l.acked = path, 0
-	}
-	result, err := status(ctx, l.statePath, l.eventsPath, job)
-	if err != nil {
-		return nil, fmt.Errorf("read status: %w", err)
-	}
-	result.Events, result.Usage = nil, nil
-	result.Answer = truncateText(result.Answer, linkMaxText)
-	raw, err := json.Marshal(result)
+	raw, err := json.Marshal(inspection.Result)
 	if err != nil {
 		return nil, fmt.Errorf("encode status: %w", err)
 	}
@@ -290,13 +312,21 @@ func (l *linker) readStatus(ctx context.Context) (map[string]any, error) {
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return nil, fmt.Errorf("decode status: %w", err)
 	}
-	addClone(ctx, job.CWD, out)
+	delete(out, "events")
+	delete(out, "usage")
+	if answer, ok := out["answer"].(string); ok {
+		out["answer"] = truncateText(answer, linkMaxText)
+	}
+	addClone(ctx, inspection.CWD, out)
 	return out, nil
 }
 
 // addClone adds the branch and diff summary of the clone in dir, which a
 // controller otherwise has to exec for. A directory that is not one adds none.
 func addClone(ctx context.Context, dir string, out map[string]any) {
+	if dir == "" {
+		return
+	}
 	ctx, cancel := context.WithTimeout(ctx, linkGitTimeout)
 	defer cancel()
 	for key, command := range map[string]*exec.Cmd{
@@ -376,6 +406,8 @@ func encodeLinkEvent(line []byte, offset int64) (json.RawMessage, bool) {
 	return raw, err == nil
 }
 
+// post sends one request. The token never enters an error or a diagnostic:
+// it is read into the Authorization header and nothing else.
 func (l *linker) post(ctx context.Context, body linkRequest) (linkResponse, error) {
 	var response linkResponse
 	token, err := os.ReadFile(l.tokenPath)
@@ -468,22 +500,6 @@ func appendControl(path string, lines []byte) (err error) {
 		return fmt.Errorf("write the control file: %w", err)
 	}
 	return file.Sync()
-}
-
-func highestControlSeq(path string) (int64, error) {
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return 0, nil
-	}
-	if err != nil {
-		return 0, fmt.Errorf("read the control file: %w", err)
-	}
-	messages, _ := decodeControlMessages(data, 0)
-	var highest int64
-	for _, message := range messages {
-		highest = max(highest, message.Seq)
-	}
-	return highest, nil
 }
 
 // stopWorker waits for the worker to act on the stop line and let go of its

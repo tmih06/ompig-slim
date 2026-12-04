@@ -16,8 +16,6 @@ ompig-slim durable run \
 
 ompig-slim durable resume --state /data/workdesk
 ompig-slim durable status --state /data/workdesk
-ompig-slim durable link --state /data/workdesk \
-  --url https://controller.example/v1/link/worker-1 --token-file /data/token
 ompig-slim durable run --state /data/workdesk --cwd /work/repo \
   --model provider/model --request-id ticket-123 --events-file /data/events.jsonl \
   'Implement the ticket'
@@ -39,7 +37,9 @@ and interactive confirmations are **not automatically loaded** in this mode.
 The initial instruction tells the agent to inspect repository instructions,
 implement the objective, verify it, inspect its diff, and report blockers.
 Its native Durable tools are `read`, `write`, `edit`, and `bash`; they can perform
-multiple tool rounds without another human prompt. The sandbox supplies any
+multiple tool rounds without another human prompt. For progress reporting or
+Nightshift workers, install the separate [worker extension](nightshift-worker.md).
+The plain executable does not load its tools or connect to a controller. The sandbox supplies any
 language runtimes, Git identity, dependencies, and network permissions needed.
 
 A state directory belongs to **one immutable assignment**: request ID, prompt,
@@ -122,24 +122,21 @@ answer. `resume --resident` is refused for a workdesk created without
 starting a scheduler or resolving model credentials. It may briefly wait for a
 SQLite transaction; it is not a live stream. Before admission it reports
 `pending`; an admitted input may be `placed` or `queued`. Terminal statuses are
-`done` and `unanswered`, with `reason` for a failure; a non-resident run whose
-last turn ended in `ask_lead` ends `question` instead of `done`. Receipts and
-`status` include:
+`done` and `unanswered`, with `reason` for a failure. Receipts and `status` include:
 
 - `turn`: count of committed `input` submissions (1 for the initial prompt, 2+
   for follow-up turns).
 - `waiting`: `true` when the assignment is resident, at least one submission is
   `done`, no submission is `queued` or `placed`, and the latest submission is
   `done`.
-- `question`: the pending `ask_lead` question, or `""` when none is waiting.
+- `question`: `""` on a plain workdesk. An extension can project a committed question.
 - `last_seq`: highest positive `seq` admitted under `<request-id>/<seq>` (0 if
   none).
 - `events_offset`: current byte size of the events file (`--events-file` flag,
   persisted `job.json` path, or `<state>/events.jsonl` if present; 0 otherwise).
 
-An execution command exits nonzero on an error or `unanswered`; a run ending
-`question` exits zero. `status` returns zero when inspection succeeds,
-including when inspecting failed work.
+An execution command exits nonzero on an error or `unanswered`. `status` returns
+zero when inspection succeeds, including when inspecting failed work.
 Diagnostics go to stderr in the executable. SIGINT/SIGTERM stop the current host
 and leave pending work recoverable rather than aborting the assignment.
 
@@ -148,64 +145,6 @@ correct, tests passed, a PR exists, or review is approved.** The answer may repo
 a blocker. Verification and factory acceptance policy are caller-owned. This is
 not a ticket queue, GitHub workflow controller, approval service, or a daemon
 that restarts itself.
-
-## Asking the lead
-
-The model can call `ask_lead` with one blocking question. The tool commits the
-question in the Durable store and ends the turn. A resident worker then reports
-`waiting: true` with `question` set. The next control-file user message is the
-answer to that question, not a new instruction: admitting it places an input
-entry after the question in the transcript, which clears the pending question
-when the answer turn starts. Queued input follows the same transcript order.
-
-A batch run without `--resident` cannot wait for an answer. When it ends with a
-question it reports `status: "question"` and exits zero, because asking the
-lead is the designed end of that run. `durable status` reports the same state.
-
-Use `ask_lead` only for a decision or input the lead must supply. It is not for
-routine confirmations, progress reports, or questions the repository and tools
-can answer. Questions are limited to 2,000 characters. The question checkpoint
-survives restart and resume because it is committed in the same canonical
-SQLite store as the rest of the conversation.
-
-## The link
-
-`durable link` runs beside a resident worker and connects it to a controller
-over one outbound HTTP long poll, so the controller never has to enter the
-worker's machine. Its only network peer is `--url`; it loads no profile and no
-credentials, honors `HTTPS_PROXY`, and follows no redirect. `--events-file` and
-`--control-file` default to `events.jsonl` and `control.jsonl` in the state
-directory; without the flag the link resolves the events file the way `run`,
-`resume`, and `status` do, through the path `job.json` recorded.
-
-Each request is a `POST` with `Authorization: Bearer <token file contents>`:
-
-```json
-{"after": 2, "from": 400, "events": [{"offset": 512, "id": "3:0:0", "type": "text"}], "status": {}}
-{"ackedOffset": 512, "messages": [{"seq": 3, "id": "m-3", "text": "..."}], "stop": false}
-```
-
-- `after` is the highest inbox `seq` written to the control file. The answer
-  carries only higher ones, which the link appends and syncs before `after`
-  moves. A restarted link reads `after` back from the control file.
-- `from` is the byte where the first of `events` starts.
-- `events` are the next whole lines of the events file above `ackedOffset`, at
-  most 256 or 768 KiB. `offset` is where the line ends in the file. A line over
-  256 KiB is sent without `input`, with `content` and `output` cut short, and
-  with `"truncated": true`; the file keeps it whole.
-- `status` is the `durable status` receipt without `events` and `usage`, plus
-  the clone's `branch` and `diffStat`.
-- The controller may hold a request that has nothing new. When the worker has
-  news meanwhile, the link abandons it and sends another. While idle it only
-  stats the events file and the workdesk twice a second.
-- A `401` ends the link with an error. Any other failure is retried after 1 s,
-  doubling up to 30 s.
-- `"stop": true` appends `{"stop":true}` to the control file. A resident worker
-  reads it, lets the running tool call finish, and exits with status 0; the turn
-  stays recoverable in SQLite. The link waits for the worker to release the
-  workdesk, uploads the rest, and exits. A controller repeats `stop` in every
-  answer until then, since the link may abandon an answer or fail to write it.
-- On `SIGINT` or `SIGTERM` the link uploads what is left, for at most 3 s.
 
 ## Recovery contract
 
@@ -240,9 +179,9 @@ Each request is a `POST` with `Authorization: Bearer <token file contents>`:
   only Unix also flushes the directory. SQLite WAL uses `synchronous=FULL` for
   task persistence. Durability depends on the filesystem and storage honoring flushes.
   Deferred streaming progress is not an acknowledged task checkpoint.
-- Host assignment format version 1 is checked before resume. PiG also checks and
-  migrates its storage schema. Pin images and back up before upgrades: an older
-  image may not understand a store written by a newer one.
+- The host checks the assignment format and required extension pin before resume.
+  PiG also checks and migrates its storage schema. Pin images and back up before
+  upgrades. An older image may not understand a store written by a newer one.
 
 A SIGKILL does not roll back file edits, Git actions, API calls, or external
 jobs. It also does not necessarily terminate shell descendants if only the
@@ -252,64 +191,10 @@ An unsafe-tool error informs the agent but cannot prevent it from choosing to
 issue an equivalent command again. Use external idempotency keys and reconciliation
 for push/PR/CI/deploy effects. This mode does not claim distributed fencing.
 
-`status` does not execute tasks, but opening the SQLite adapter performs schema
-checks/migrations. Do not use a different binary version as a live viewer during
-an upgrade. Model/provider configuration must be restored for execution/resume;
-status needs only the state directory.
-
-## Progress checkpoint
-
-Durable coding runs expose a bounded `ompig.progress` conversation document. The
-model can replace it through the `update_progress` tool with criteria, completed
-work, current step, constraints, decisions, blockers, and the next action. Each
-committed revision is tied to the immutable assignment request ID. Completed work
-is an agent claim and does not mean that tests passed or that factory acceptance
-is complete.
-
-The status receipt includes `progress.present` and the latest committed
-checkpoint. A missing document is reported as `present: false`, including for
-state created by an older binary. Status only opens the canonical SQLite store.
-The checkpoint is committed in the same Durable transaction as the tool result,
-so a crash before that commit leaves the previous revision visible. Resumed model
-context includes only committed progress, never transient streamed prose. The
-checkpoint uses latest-document semantics and caps each list at 16 items, each
-text value at 500 characters, and revisions at 1,000,000.
-
-## Progress precedence
-
-The immutable assignment remains binding. The latest committed checkpoint
-governs reported progress over conflicting summaries and older updates.
-After compaction, PiG rebuilds the prompt sections from current committed state
-and omits retained older `pi.system` entries. The next prepared request carries
-the current `ompig_progress` section beside the summary. The section states
-these rules to the model:
-
-- **The assignment is immutable.** Its request ID binds the checkpoint, and a
-  host refuses a checkpoint written by another assignment.
-- **The newest committed revision governs reported state.** It replaces the
-  revision before it.
-- **A generated summary describes history.** It cannot drop a criterion,
-  constraint, blocker, or next action the checkpoint commits, and cannot reopen
-  work the checkpoint supersedes. The summarizer reads the transcript without
-  system messages, so it may never have seen the checkpoint.
-- **Only `update_progress` changes the checkpoint.** Prose in an answer, a
-  summary, or an older message changes nothing.
-
-A completed-work entry stays an agent claim, and `done` still means the agent
-answered. Between compactions, recent context can contain older section updates
-and tool arguments. They remain history, not competing checkpoints. Compaction
-folds that history and rebuilds one current baseline instead of pinning all
-revisions. PiG's recent-context and token-reserve behavior is unchanged.
-
-These are instructions to the model, not a semantic validator for summaries or
-progress updates. The 16-item and 500-character caps bound the checkpoint. An
-unmet criterion omitted from a later explicit progress update is no longer in
-that document. The immutable assignment does not change.
-
-Summary generation and publication still use PiG's compaction task. Its pinned
-range and retry state survive a crash. Summary placement and task completion
-share one Durable transaction, so a response lost before that commit can be
-regenerated without creating another authoritative checkpoint.
+`status` opens SQLite read-only. It checks the schema and does not migrate it.
+Use the writer's binary version to inspect the workdesk during an upgrade.
+Restore model and provider configuration to execute or resume. Plain status
+only needs the state directory.
 
 ## Agent Sandbox deployment
 
@@ -331,19 +216,17 @@ This change does not ship a Kubernetes controller or cluster manifest.
 
 ## Maintenance and verification
 
-The additional vendored packages are unmodified production Go source from PiG
-v0.7.0, commit `beb56447c476da70d05d8e1e1ca9e993b367cb8b`, selected from the
-transitive closure of `durable/harness`, `durable/tools`,
-`durable/storage/sqlite/node`, and `durable/env/node`. Existing vendored packages
-and personal patches were not replaced. No module version was changed. The
-separate core driver, extra storage backends, upstream oracle fixtures, and
-Durable Code Mode were not added: they are not used by this host.
+The host uses the vendored PiG v0.7.0 Durable harness, tools, SQLite storage,
+and native execution environment. The SQLite adapter has a local read-only
+open path for inspection. Execution and recovery still use PiG's normal
+writable journal.
 
 ```sh
 make check
 make race
 make build
 python3 scripts/smoke-test-durable.py ./bin/ompig-slim
+make smoke-durable-extension
 go test -mod=vendor ./internal/workdesk -coverprofile=/tmp/workdesk.cover
 ```
 

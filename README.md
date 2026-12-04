@@ -74,6 +74,10 @@ Slash commands include `/login` `/model` `/settings` `/usage` `/goal` `/subagent
 [`/goal`](docs/goal.md), [durable headless mode](docs/durable.md), and the agent-state file other tools can watch,
 and [harness setup](docs/harness-setup.md) for MCP servers, skills, prompt templates, extensions, and Pi-compatible config layout.
 
+Install the separate [durable worker extension](docs/nightshift-worker.md) to
+report progress or connect a worker to Nightshift. Plain `ompig-slim` does not
+load the worker tools.
+
 ## Features
 
 - **Prompts:** Attach local images with `@path` in the interactive prompt. Quote paths with spaces.

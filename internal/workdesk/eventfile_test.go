@@ -183,7 +183,7 @@ func TestAnUnremovablePartialEventStopsTheWriter(t *testing.T) {
 
 func TestNoReceiptUntilTheEventsFileHoldsTheTurn(t *testing.T) {
 	writer, path := testEventWriter(t, oneEntry{err: errDisk})
-	result, err := buildTurnResult(t.Context(), nil, nil, writer, submissionSummary{}, filepath.Dir(path), path, assignment{})
+	result, err := buildTurnResult(t.Context(), nil, nil, writer, submissionSummary{}, filepath.Dir(path), path, assignment{}, Extension{})
 	if !errors.Is(err, errDisk) {
 		t.Errorf("receipt = %+v, error %v; want the sync's failure", result, err)
 	}

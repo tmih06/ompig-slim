@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -13,8 +14,29 @@ import (
 	"testing"
 	"time"
 
+	"ompig-slim/internal/nightshiftworker"
 	"ompig-slim/internal/workdesk"
 )
+
+func runWorker(ctx context.Context, args []string, out io.Writer) error {
+	if args[0] == "run" {
+		args = append([]string{"run", "--extension", nightshiftworker.ExtensionID}, args[1:]...)
+	}
+	return workdesk.RunWithExtension(ctx, args, out, nightshiftworker.Extension())
+}
+
+func readWorkerStatus(t *testing.T, state string) workdesk.Result {
+	t.Helper()
+	var out bytes.Buffer
+	if err := runWorker(t.Context(), []string{"status", "--state", state}, &out); err != nil {
+		t.Fatal(err)
+	}
+	var result workdesk.Result
+	if err := json.Unmarshal(out.Bytes(), &result); err != nil {
+		t.Fatalf("status %q: %v", out.String(), err)
+	}
+	return result
+}
 
 // answerWithToolCall emits an assistant message that carries report text beside
 // the tool call, as a model does when it reports and asks in one message.
@@ -52,7 +74,7 @@ func TestAskLeadEndsTheTurnAndWaitsForAnAnswer(t *testing.T) {
 	rec := newLineRecorder()
 	done := make(chan error, 1)
 	go func() {
-		done <- workdesk.Run(ctx, []string{
+		done <- runWorker(ctx, []string{
 			"run", "--resident",
 			"--state", state, "--cwd", cwd,
 			"--model", "desk-fixture/fixture",
@@ -71,7 +93,7 @@ func TestAskLeadEndsTheTurnAndWaitsForAnAnswer(t *testing.T) {
 	if got := calls.Load(); got != 1 {
 		t.Fatalf("ask_lead did not end the turn: %d model rounds", got)
 	}
-	st := readStatus(t, state)
+	st := readWorkerStatus(t, state)
 	if st.Status != "done" || !st.Waiting || st.Question != r1.Question || st.Turn != 1 {
 		t.Fatalf("question status = %+v", st)
 	}
@@ -81,7 +103,7 @@ func TestAskLeadEndsTheTurnAndWaitsForAnAnswer(t *testing.T) {
 	if r2.Status != "done" || !r2.Waiting || r2.Question != "" || r2.Turn != 2 || r2.LastSeq != 1 {
 		t.Fatalf("answer receipt = %+v", r2)
 	}
-	st2 := readStatus(t, state)
+	st2 := readWorkerStatus(t, state)
 	if st2.Question != "" || st2.Turn != 2 || !st2.Waiting {
 		t.Fatalf("answered status = %+v", st2)
 	}
@@ -115,7 +137,7 @@ func TestAskLeadOneShotEndsWithStatusQuestion(t *testing.T) {
 	})
 	var out bytes.Buffer
 	run := []string{"run", "--state", state, "--cwd", cwd, "--model", "desk-fixture/fixture", "--request-id", "ask-batch", "deploy the service"}
-	if err := workdesk.Run(context.Background(), run, &out); err != nil {
+	if err := runWorker(context.Background(), run, &out); err != nil {
 		t.Fatalf("a question is the designed end of a batch run, not a failure: %v", err)
 	}
 	var result workdesk.Result
@@ -131,7 +153,7 @@ func TestAskLeadOneShotEndsWithStatusQuestion(t *testing.T) {
 	if got := calls.Load(); got != 1 {
 		t.Fatalf("ask_lead did not end the turn: %d model rounds", got)
 	}
-	st := readStatus(t, state)
+	st := readWorkerStatus(t, state)
 	if st.Status != "question" || st.Question != "Deploy to staging or production?" {
 		t.Fatalf("batch status = %+v", st)
 	}
@@ -178,7 +200,7 @@ func TestAskLeadQueuedMessageAnswersTheQuestion(t *testing.T) {
 	rec := newLineRecorder()
 	done := make(chan error, 1)
 	go func() {
-		done <- workdesk.Run(ctx, []string{
+		done <- runWorker(ctx, []string{
 			"run", "--resident",
 			"--state", state, "--cwd", cwd,
 			"--model", "desk-fixture/fixture",
@@ -200,9 +222,13 @@ func TestAskLeadQueuedMessageAnswersTheQuestion(t *testing.T) {
 	if res.Status != "done" {
 		t.Fatalf("receipt = %+v", res)
 	}
-	final := waitForStatus(t, state, 15*time.Second, func(s workdesk.Result) bool {
-		return s.Turn == 2 && s.Waiting
-	})
+	final := res
+	if final.Turn == 1 {
+		final = rec.nextResult(t)
+	}
+	if final.Turn != 2 || !final.Waiting {
+		t.Fatalf("answer receipt = %+v", final)
+	}
 	if final.Question != "" {
 		t.Fatalf("the queued answer left the question pending: %+v", final)
 	}
@@ -239,7 +265,7 @@ func TestAskLeadQuestionSurvivesReopen(t *testing.T) {
 		t.Cleanup(cancel)
 		rec := newLineRecorder()
 		done := make(chan error, 1)
-		go func() { done <- workdesk.Run(ctx, args, rec) }()
+		go func() { done <- runWorker(ctx, args, rec) }()
 		return rec, func() {
 			cancel()
 			if err := <-done; err != nil {
@@ -287,13 +313,13 @@ func TestAskLeadValidatesItsQuestion(t *testing.T) {
 		}
 	})
 	var out bytes.Buffer
-	if err := workdesk.Run(context.Background(), []string{
+	if err := runWorker(context.Background(), []string{
 		"run", "--state", state, "--cwd", cwd, "--model", "desk-fixture/fixture",
 		"--request-id", "ask-invalid", "ask invalid questions",
 	}, &out); err != nil {
 		t.Fatal(err)
 	}
-	st := readStatus(t, state)
+	st := readWorkerStatus(t, state)
 	if st.Question != "" {
 		t.Fatalf("an invalid question was committed: %+v", st)
 	}
@@ -316,7 +342,7 @@ func TestAskLeadIsOfferedAndExplained(t *testing.T) {
 		answer(w, "done")
 	})
 	var out bytes.Buffer
-	if err := workdesk.Run(context.Background(), []string{
+	if err := runWorker(context.Background(), []string{
 		"run", "--state", state, "--cwd", cwd, "--model", "desk-fixture/fixture",
 		"--request-id", "ask-offered", "look at the tools",
 	}, &out); err != nil {

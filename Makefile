@@ -4,7 +4,7 @@ GOEXE := $(shell $(GO) env GOEXE)
 PREFIX ?= $(HOME)/.local
 BINDIR ?= $(PREFIX)/bin
 
-.PHONY: deps hooks build build-broker build-broker-image build-workspace-image run install check test race vet gate gate-quick smoke smoke-built release release-publish benchmark test-install test-self-update test-broker-container test-broker-cluster test-broker-codex-usage test-extensions
+.PHONY: deps hooks build build-nightshift-worker build-broker build-broker-image build-workspace-image run install check test race vet gate gate-quick smoke smoke-built smoke-durable-extension release release-publish benchmark test-install test-self-update test-broker-container test-broker-cluster test-broker-codex-usage test-extensions
 
 build:
 	$(GO) build -mod=vendor -trimpath -ldflags="-s -w" -o bin/ompig-slim$(GOEXE) ./cmd/ompig-slim
@@ -27,7 +27,10 @@ else
 	fi
 endif
 
-build build-broker run install check test race vet: | deps hooks
+build build-nightshift-worker build-broker run install check test race vet: | deps hooks
+
+build-nightshift-worker:
+	$(GO) build -mod=vendor -trimpath -ldflags="-s -w" -o bin/ompig-nightshift-worker$(GOEXE) ./cmd/ompig-nightshift-worker
 
 build-broker:
 	$(GO) build -mod=vendor -trimpath -ldflags="-s -w" -o bin/ompig-slim-broker$(GOEXE) ./cmd/ompig-slim-broker
@@ -77,6 +80,12 @@ endif
 
 smoke: build
 	$(MAKE) smoke-built
+ifneq ($(OS),Windows_NT)
+	$(MAKE) smoke-durable-extension
+endif
+
+smoke-durable-extension: build build-nightshift-worker
+	python3 scripts/smoke-test-durable.py ./bin/ompig-slim --worker ./bin/ompig-nightshift-worker
 
 # CI extracts a verified release binary before calling this build-free target.
 smoke-built:

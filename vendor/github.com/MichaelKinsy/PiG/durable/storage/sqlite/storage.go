@@ -283,6 +283,8 @@ var _ durable.Storage = (*SqliteStorage)(nil)
 
 // SqliteStorageOptions configures a SqliteStorage (Pi's SqliteStorageOptions, which has Prefix only; WorkingSetBytes is additive, D104).
 type SqliteStorageOptions struct {
+	// ReadOnly checks the schema without migrating it. The database must be opened read-only.
+	ReadOnly bool
 	// Prefix namespaces every table and index of the durable schema, for a database shared with other tables. It must
 	// be a SQLite identifier and must not use SQLite's reserved `sqlite_` prefix. Existing data is not migrated when it
 	// changes. Nil leaves the names unprefixed; a present empty prefix is invalid.
@@ -295,30 +297,42 @@ type SqliteStorageOptions struct {
 
 // Open initializes storage over an owned SQLite database facade. A failure closes the database.
 func Open(db SqliteDatabase, options ...SqliteStorageOptions) (*SqliteStorage, error) {
-	var prefix *string
+	var config SqliteStorageOptions
 	if len(options) > 0 {
-		prefix = options[0].Prefix
+		config = options[0]
 	}
-	storage, err := open(db, prefix)
+	storage, err := open(db, config)
 	if err != nil {
 		// Preserve the initialization failure.
 		_ = db.Close()
 		return nil, err
 	}
 	budget := int64(DefaultWorkingSetBytes)
-	if len(options) > 0 && options[0].WorkingSetBytes != 0 {
-		budget = max(options[0].WorkingSetBytes, 0)
+	if config.WorkingSetBytes != 0 {
+		budget = max(config.WorkingSetBytes, 0)
 	}
 	storage.retained = newWorkingSet(budget, storage.schema)
 	return storage, nil
 }
 
-func open(db SqliteDatabase, prefix *string) (*SqliteStorage, error) {
-	schema, err := CreateSqliteSchema(prefix)
+func open(db SqliteDatabase, options SqliteStorageOptions) (*SqliteStorage, error) {
+	schema, err := CreateSqliteSchema(options.Prefix)
 	if err != nil {
 		return nil, err
 	}
-	if err := ApplySqliteMigrationsForSchema(db, schema, nil); err != nil {
+	if options.ReadOnly {
+		row, err := db.Get("SELECT version FROM " + schema.Tables.DurableSchema + " WHERE singleton = 1")
+		if err != nil {
+			return nil, fmt.Errorf("read Durable SQLite schema version: %w", err)
+		}
+		version, err := rowInt(row, "version")
+		if err != nil {
+			return nil, err
+		}
+		if version != int64(CurrentSqliteSchemaVersion) {
+			return nil, fmt.Errorf("cannot inspect Durable SQLite schema version %d with version %d", version, CurrentSqliteSchemaVersion)
+		}
+	} else if err := ApplySqliteMigrationsForSchema(db, schema, nil); err != nil {
 		return nil, err
 	}
 	metadata, err := db.Get("SELECT next_id, next_seq FROM " + schema.Tables.DurableMetadata + " WHERE singleton = 1")
