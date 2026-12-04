@@ -122,22 +122,24 @@ answer. `resume --resident` is refused for a workdesk created without
 starting a scheduler or resolving model credentials. It may briefly wait for a
 SQLite transaction; it is not a live stream. Before admission it reports
 `pending`; an admitted input may be `placed` or `queued`. Terminal statuses are
-`done` and `unanswered`, with `reason` for a failure. Receipts and `status`
-include:
+`done` and `unanswered`, with `reason` for a failure; a non-resident run whose
+last turn ended in `ask_lead` ends `question` instead of `done`. Receipts and
+`status` include:
 
 - `turn`: count of committed `input` submissions (1 for the initial prompt, 2+
   for follow-up turns).
 - `waiting`: `true` when the assignment is resident, at least one submission is
   `done`, no submission is `queued` or `placed`, and the latest submission is
   `done`.
-- `question`: reserved question prompt string (currently `""`).
+- `question`: the pending `ask_lead` question, or `""` when none is waiting.
 - `last_seq`: highest positive `seq` admitted under `<request-id>/<seq>` (0 if
   none).
 - `events_offset`: current byte size of the events file (`--events-file` flag,
   persisted `job.json` path, or `<state>/events.jsonl` if present; 0 otherwise).
 
-An execution command exits nonzero on an error or `unanswered`; `status` returns
-zero when inspection succeeds, including when inspecting failed work.
+An execution command exits nonzero on an error or `unanswered`; a run ending
+`question` exits zero. `status` returns zero when inspection succeeds,
+including when inspecting failed work.
 Diagnostics go to stderr in the executable. SIGINT/SIGTERM stop the current host
 and leave pending work recoverable rather than aborting the assignment.
 
@@ -146,6 +148,25 @@ correct, tests passed, a PR exists, or review is approved.** The answer may repo
 a blocker. Verification and factory acceptance policy are caller-owned. This is
 not a ticket queue, GitHub workflow controller, approval service, or a daemon
 that restarts itself.
+
+## Asking the lead
+
+The model can call `ask_lead` with one blocking question. The tool commits the
+question in the Durable store and ends the turn. A resident worker then reports
+`waiting: true` with `question` set. The next control-file user message is the
+answer to that question, not a new instruction: admitting it places an input
+entry after the question in the transcript, which clears the pending question
+when the answer turn starts. Queued input follows the same transcript order.
+
+A batch run without `--resident` cannot wait for an answer. When it ends with a
+question it reports `status: "question"` and exits zero, because asking the
+lead is the designed end of that run. `durable status` reports the same state.
+
+Use `ask_lead` only for a decision or input the lead must supply. It is not for
+routine confirmations, progress reports, or questions the repository and tools
+can answer. Questions are limited to 2,000 characters. The question checkpoint
+survives restart and resume because it is committed in the same canonical
+SQLite store as the rest of the conversation.
 
 ## The link
 
