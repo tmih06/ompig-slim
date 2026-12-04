@@ -99,19 +99,56 @@ func TestDevinThinkingLoopStopsRetryably(t *testing.T) {
 	if failure := ProviderFailureForMessage(message); failure.Code != "thinking_loop" {
 		t.Fatalf("diagnostic %#v", failure)
 	}
-	// The model's own repetition stays visible, cut off near the limit.
-	if live != kept || len(kept) < devinThinkingStallBytes || len(kept) > devinThinkingStallBytes+2*len(paragraph) {
-		t.Fatalf("live %d bytes, kept %d bytes, limit %d", len(live), len(kept), devinThinkingStallBytes)
+	// Exact-cycle detection stops a verbatim back-to-back loop promptly (~2 KiB).
+	if live != kept || len(kept) < devinThinkingExactLongMinRun || len(kept) > devinThinkingWindowBytes {
+		t.Fatalf("live %d bytes, kept %d bytes, want in [%d, %d]", len(live), len(kept), devinThinkingExactLongMinRun, devinThinkingWindowBytes)
+	}
+}
+
+func TestDevinThinkingWindowLoopPreservesPreLoopProgress(t *testing.T) {
+	// Distinct analysis followed by non-contiguous repetition of earlier paragraphs
+	// (no back-to-back exact suffix cycle, so the 24 KiB sliding window catches it).
+	var th devinThinking
+	preLoop := "Step 1: parse the five cron fields and validate numeric ranges.\nStep 2: resolve DST gaps by firing once at the transition instant.\n"
+	th.accept(preLoop)
+	if err := th.stalled(); err != nil {
+		t.Fatalf("unexpected early stall: %v", err)
+	}
+	variants := []string{
+		"Wait, I need to re-verify how skipped times map to UTC during spring forward.\n",
+		"However, the transition itself is at T minus offset so the boundary looks subtle.\n",
+		"Let me double-check the ambiguous overlap rule for fall-back local timestamps.\n",
+	}
+	// Alternate variants in a non-periodic order until the 24 KiB duplicate window trips.
+	var tripped error
+	for i := 0; i < 600 && tripped == nil; i++ {
+		idx := (i + (i/3)%2) % len(variants)
+		th.accept(variants[idx])
+		tripped = th.stalled()
+	}
+	if tripped == nil {
+		t.Fatal("sliding-window duplicate loop was not detected")
+	}
+	progress := th.progress()
+	if !strings.Contains(progress, "Step 1: parse the five cron fields") {
+		t.Fatalf("progress lost pre-loop analysis: %q", progress)
+	}
+	if len(progress) >= devinThinkingWindowBytes {
+		t.Fatalf("progress unexpectedly large: %d bytes", len(progress))
 	}
 }
 
 func TestDevinThinkingThatKeepsProgressingIsNotStopped(t *testing.T) {
-	// Heavy repetition with an occasional new sentence, as in loops that end by
-	// themselves, well past the stall limit in total.
-	repeated := strings.Repeat("Let me verify the schedule once more.\n", 1000)
+	// Long genuine reasoning with occasional repeated check lines stays well
+	// below the 85% duplicate ratio and is never cut off.
 	var fragments []string
-	for i := range 3 * devinThinkingStallBytes / len(repeated) {
-		fragments = append(fragments, repeated, fmt.Sprintf("Case %d works out differently.\n", i))
+	for i := range 900 {
+		fragments = append(fragments,
+			fmt.Sprintf("Analyzing case %d: verify boundary condition and state transition for item %d.\n", i, i),
+		)
+		if i%10 == 0 {
+			fragments = append(fragments, "Let me verify the schedule once more.\n")
+		}
 	}
 	result, _, kept := devinTestThinking(t, fragments...)
 	if result.streamErr != nil {

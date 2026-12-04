@@ -15,9 +15,11 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 )
 
@@ -551,8 +553,105 @@ func (p *devinAgentProvider) runTurn(ctx context.Context, client *http.Client, o
 	}
 
 	parallelToolCalls, _ := devinCompat[bool](model, "supportsParallelToolCalls")
-	requestBytes := devinGetChatMessageRequest(apiKey, systemPrompt, chatModelUID, cascadeID, randomUUIDString(), prompts, toolDefs, !parallelToolCalls, assignmentJWT, config)
+	attemptPrompts := devinWithTailCache(prompts)
+	toolChoice := ""
+	if len(toolDefs) > 0 {
+		toolChoice = "auto"
+	}
+	requestBytes := devinGetChatMessageRequest(apiKey, systemPrompt, chatModelUID, cascadeID, randomUUIDString(), attemptPrompts, toolDefs, !parallelToolCalls, toolChoice, assignmentJWT, config)
 
+	resp, err := p.doChatRequest(ctx, client, opts, model, apiKey, baseURL, requestBytes)
+	if err != nil {
+		fail(err)
+		return
+	}
+
+	_, builder.managed = resp.Body.(*observedResponseBody)
+	builder.start()
+	state := &devinTurnState{builder: builder, toolCallIndex: map[string]int{}}
+	consumeErr := builder.responseTurn(func() error {
+		return p.consumeFrames(ctx, resp.Body, state)
+	})
+	_ = resp.Body.Close()
+
+	if consumeErr != nil && ctx.Err() == nil && devinIsThinkingLoopError(consumeErr) &&
+		len(toolDefs) > 0 && len(state.toolCallIndex) == 0 && !state.hasText {
+		contPrompts := devinContinuationPrompts(prompts, cascadeID, state.thinking.progress())
+		contBytes := devinGetChatMessageRequest(apiKey, systemPrompt, chatModelUID, cascadeID, randomUUIDString(), contPrompts, toolDefs, !parallelToolCalls, "required", assignmentJWT, config)
+		if capture, contErr := p.runThinkingContinuation(ctx, client, opts, model, apiKey, baseURL, contBytes); contErr == nil && len(capture.toolCalls) > 0 {
+			capture.replayInto(builder)
+			usage := capture.usage
+			usage.TotalTokens = usage.Input + usage.Output + usage.CacheRead + usage.CacheWrite
+			builder.calculateCost(&usage)
+			builder.done(StopReasonToolUse, &usage, "")
+			return
+		}
+	}
+	if consumeErr != nil {
+		fail(consumeErr)
+		return
+	}
+	if ctx.Err() != nil {
+		fail(context.Cause(ctx))
+		return
+	}
+
+	// Terminal: any tool call -> toolUse; MAX_TOKENS(3) -> length; else stop.
+	reason := StopReasonStop
+	if len(state.toolCallIndex) > 0 {
+		reason = StopReasonToolUse
+	} else if state.latestStop == 3 {
+		reason = StopReasonLength
+	}
+	usage := state.usage
+	usage.TotalTokens = usage.Input + usage.Output + usage.CacheRead + usage.CacheWrite
+	builder.calculateCost(&usage)
+	builder.done(reason, &usage, "")
+}
+
+const devinThinkingContinuationNotice = `<system-interrupt reason="thinking_loop_detected">
+Your reasoning began repeating itself and was paused here. Everything you analyzed above before the repetition is preserved.
+
+Do not restart or re-verify that analysis. Act on your best current design now with one concrete tool call (for example, create a concise todo list or write/edit code), and keep further reasoning brief.
+</system-interrupt>`
+
+func devinIsThinkingLoopError(err error) bool {
+	var pf *providerFailureError
+	return errors.As(err, &pf) && pf.failure.Code == "thinking_loop"
+}
+
+func devinWithTailCache(prompts []devinChatMessagePrompt) []devinChatMessagePrompt {
+	if len(prompts) == 0 {
+		return prompts
+	}
+	out := slices.Clone(prompts)
+	out[len(out)-1].cacheEphemeral = true
+	return out
+}
+
+func devinContinuationPrompts(prompts []devinChatMessagePrompt, cascadeID, progress string) []devinChatMessagePrompt {
+	out := make([]devinChatMessagePrompt, len(prompts), len(prompts)+2)
+	copy(out, prompts)
+	for i := range out {
+		out[i].cacheEphemeral = false
+	}
+	if progress != "" {
+		out = append(out, devinChatMessagePrompt{
+			messageID: devinDeterministicUUID(fmt.Sprintf("%s\x00%d\x00assistant\x00loop-progress", cascadeID, len(out))),
+			source:    2, // CHAT_MESSAGE_SOURCE_SYSTEM
+			prompt:    progress,
+		})
+	}
+	out = append(out, devinChatMessagePrompt{
+		messageID:      devinDeterministicUUID(fmt.Sprintf("%s\x00%d\x00user\x00loop-continue", cascadeID, len(out))),
+		source:         1, // CHAT_MESSAGE_SOURCE_USER
+		prompt:         devinThinkingContinuationNotice,
+		cacheEphemeral: true,
+	})
+	return out
+}
+
+func (p *devinAgentProvider) doChatRequest(ctx context.Context, client *http.Client, opts StreamOptions, model *Model, apiKey, baseURL string, requestBytes []byte) (*http.Response, error) {
 	compress := len(requestBytes) >= devinMinCompressedBody
 	body := requestBytes
 	flags := 0
@@ -560,12 +659,10 @@ func (p *devinAgentProvider) runTurn(ctx context.Context, client *http.Client, o
 		var compressed bytes.Buffer
 		writer := gzip.NewWriter(&compressed)
 		if _, err := writer.Write(requestBytes); err != nil {
-			fail(err)
-			return
+			return nil, err
 		}
 		if err := writer.Close(); err != nil {
-			fail(err)
-			return
+			return nil, err
 		}
 		body = compressed.Bytes()
 		flags = devinConnectCompressedFlag
@@ -574,8 +671,7 @@ func (p *devinAgentProvider) runTurn(ctx context.Context, client *http.Client, o
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+devinChatMessagePath, bytes.NewReader(frame))
 	if err != nil {
-		fail(err)
-		return
+		return nil, err
 	}
 	req.Header.Set("content-type", "application/connect+proto")
 	req.Header.Set("connect-protocol-version", "1")
@@ -599,51 +695,162 @@ func (p *devinAgentProvider) runTurn(ctx context.Context, client *http.Client, o
 
 	resp, err := client.Do(req)
 	if err != nil {
-		fail(err)
-		return
+		return nil, err
 	}
-	defer func() { _ = resp.Body.Close() }()
-
 	if err := observeProviderResponse(ctx, opts, resp, model); err != nil {
-		fail(err)
-		return
+		_ = resp.Body.Close()
+		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		payload, _ := io.ReadAll(io.LimitReader(resp.Body, devinMaxConnectFrameBytes+1))
-		fail(devinHTTPError("API", resp.StatusCode, resp.Status, resp.Header.Get("Content-Type"), payload, resp.Header))
-		return
+		_ = resp.Body.Close()
+		return nil, devinHTTPError("API", resp.StatusCode, resp.Status, resp.Header.Get("Content-Type"), payload, resp.Header)
 	}
 	if resp.Body == nil {
-		fail(fmt.Errorf("Devin API error: response body is empty"))
-		return
+		return nil, fmt.Errorf("Devin API error: response body is empty")
 	}
+	return resp, nil
+}
 
-	_, builder.managed = resp.Body.(*observedResponseBody)
-	builder.start()
-	state := &devinTurnState{builder: builder, toolCallIndex: map[string]int{}}
-	consumeErr := builder.responseTurn(func() error {
-		return p.consumeFrames(ctx, resp.Body, state)
-	})
-	if consumeErr != nil {
-		fail(consumeErr)
-		return
+type devinCapturedToolCall struct {
+	id   string
+	name string
+	args string
+}
+
+type devinContinuationCapture struct {
+	messageID      string
+	actualModelUID string
+	text           strings.Builder
+	toolCalls      []devinCapturedToolCall
+	toolCallIndex  map[string]int
+	activeToolID   string
+	usage          Usage
+	thinking       devinThinking
+}
+
+func (c *devinContinuationCapture) applyMessage(message *devinChatMessage) {
+	if message.messageID != "" && c.messageID == "" {
+		c.messageID = message.messageID
+	}
+	if message.actualModelUID != "" {
+		c.actualModelUID = message.actualModelUID
+	}
+	if message.deltaThinking != "" {
+		c.thinking.accept(message.deltaThinking)
+	}
+	if message.deltaText != "" {
+		c.text.WriteString(message.deltaText)
+	}
+	for _, call := range message.toolCallDeltas {
+		id := call.id
+		if id == "" {
+			id = c.activeToolID
+		}
+		if id == "" {
+			continue
+		}
+		idx, exists := c.toolCallIndex[id]
+		if !exists {
+			idx = len(c.toolCalls)
+			c.toolCallIndex[id] = idx
+			c.toolCalls = append(c.toolCalls, devinCapturedToolCall{id: id, name: call.name})
+		} else if call.name != "" {
+			c.toolCalls[idx].name = call.name
+		}
+		c.activeToolID = id
+		if call.argumentsJSON != "" {
+			prev := c.toolCalls[idx].args
+			if strings.HasPrefix(call.argumentsJSON, prev) {
+				c.toolCalls[idx].args = call.argumentsJSON
+			} else {
+				c.toolCalls[idx].args = prev + call.argumentsJSON
+			}
+		}
+	}
+	if message.usage != nil {
+		c.usage.Input = int(message.usage.inputTokens)
+		c.usage.Output = int(message.usage.outputTokens)
+		c.usage.CacheWrite = int(message.usage.cacheWriteTokens)
+		c.usage.CacheRead = int(message.usage.cacheReadTokens)
+	}
+}
+
+func (c *devinContinuationCapture) replayInto(builder *assistantStreamBuilder) {
+	if c.messageID != "" && builder.partial.ResponseID == "" {
+		builder.partial.ResponseID = c.messageID
+	}
+	if c.actualModelUID != "" {
+		builder.partial.ResponseModel = c.actualModelUID
+	}
+	if text := c.text.String(); text != "" {
+		builder.textDelta(text)
+	}
+	for i, call := range c.toolCalls {
+		builder.toolCallStart(streamToolCallDelta{index: i, id: call.id, name: call.name})
+		if call.args != "" {
+			builder.toolCallDelta(streamToolCallDelta{index: i, argumentsDelta: call.args, recordOnly: true})
+		}
+	}
+}
+
+func (p *devinAgentProvider) runThinkingContinuation(ctx context.Context, client *http.Client, opts StreamOptions, model *Model, apiKey, baseURL string, requestBytes []byte) (*devinContinuationCapture, error) {
+	resp, err := p.doChatRequest(ctx, client, opts, model, apiKey, baseURL, requestBytes)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	capture := &devinContinuationCapture{toolCallIndex: map[string]int{}}
+	if err := p.consumeContinuationFrames(ctx, resp.Body, capture); err != nil {
+		return nil, err
 	}
 	if ctx.Err() != nil {
-		fail(context.Cause(ctx))
-		return
+		return nil, context.Cause(ctx)
 	}
+	return capture, nil
+}
 
-	// Terminal: any tool call -> toolUse; MAX_TOKENS(3) -> length; else stop.
-	reason := StopReasonStop
-	if len(state.toolCallIndex) > 0 {
-		reason = StopReasonToolUse
-	} else if state.latestStop == 3 {
-		reason = StopReasonLength
+func (p *devinAgentProvider) consumeContinuationFrames(ctx context.Context, body io.ReadCloser, capture *devinContinuationCapture) error {
+	decoder := newDevinConnectFrameDecoder()
+	buffer := make([]byte, 32*1024)
+	for {
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
+		n, err := body.Read(buffer)
+		if n > 0 {
+			frames, decodeErr := decoder.decode(buffer[:n])
+			if decodeErr != nil {
+				return decodeErr
+			}
+			for _, frame := range frames {
+				payload := frame.payload
+				if frame.flags&devinConnectCompressedFlag != 0 {
+					decompressed, gunzipErr := devinGunzip(payload)
+					if gunzipErr != nil {
+						return gunzipErr
+					}
+					payload = decompressed
+				}
+				if frame.flags&devinConnectEndStreamFlag != 0 {
+					if trailer := readDevinConnectTrailerError(string(payload)); trailer != nil {
+						return trailer
+					}
+				} else if message := decodeDevinChatMessage(payload); message != nil {
+					capture.applyMessage(message)
+					if loopErr := capture.thinking.stalled(); loopErr != nil {
+						return loopErr
+					}
+				}
+			}
+		}
+		if err != nil {
+			if err == io.EOF {
+				return nil
+			}
+			return err
+		}
 	}
-	usage := state.usage
-	usage.TotalTokens = usage.Input + usage.Output + usage.CacheRead + usage.CacheWrite
-	builder.calculateCost(&usage)
-	builder.done(reason, &usage, "")
 }
 
 // devinTurnState accumulates one streamed response's mutable state.
@@ -651,6 +858,7 @@ type devinTurnState struct {
 	builder       *assistantStreamBuilder
 	toolCallIndex map[string]int
 	activeToolID  string
+	hasText       bool
 	latestStop    int
 	usage         Usage
 	thinking      devinThinking
@@ -722,6 +930,7 @@ func (s *devinTurnState) applyMessage(message *devinChatMessage) {
 		builder.thinkingSignature(message.deltaSignature)
 	}
 	if message.deltaText != "" {
+		s.hasText = true
 		builder.textDelta(message.deltaText)
 	}
 	for _, call := range message.toolCallDeltas {

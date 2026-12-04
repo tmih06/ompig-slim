@@ -81,38 +81,18 @@ carried only new fragments: no cumulative snapshots and no resent text, even
 when most sentences of a 690,000-character response were repeats. Because it is
 real output, it is shown and saved as received, never filtered.
 
-When 128 KiB of reasoning arrives without one new sentence, the transport stops
-the response with a retryable error:
+The transport detects three loop shapes while streaming:
 
-```text
-Devin thinking loop: the last 128 KiB of reasoning added no new sentence; response stopped
-```
+1. **Exact suffix cycles:** a repeated unit of 30–1,024 bytes repeated back-to-back covering at least 2 KiB (or a single-line cycle ≤ 60 bytes repeated ≥ 4× covering ≥ 180 bytes).
+2. **Sliding-window repeated sentences:** at least 85% of the last 4 KiB of completed sentences (≥ 25 bytes) repeating sentences already emitted in the same response.
+3. **Fallback stall bound:** 16 KiB of reasoning with no new sentence.
 
-The normal [retry settings](provider-recovery.md) then apply. The failed attempt
-stays in the saved session, with a `provider_failure` diagnostic whose code is
-`thinking_loop`, and is left out of the retried request. Token usage is not
-reported for a stopped response, because Devin sends it at the end.
+When a loop trips on a tool-bearing turn before any visible text or tool call has been emitted, the transport first attempts one **in-turn continuation** on the same `cascade_id`: it preserves the clean pre-loop reasoning (capped to the trailing 64 KiB) as assistant context, appends a short redirect notice, and sets `tool_choice` to `required`. If that continuation emits at least one tool call, the turn finishes cleanly without spending a session retry (and works in child subagents too).
 
-Leaving the attempt out would make the retry identical to the request that just
-looped. The `internal/loopguard` extension therefore adds a hidden
-`thinking-loop-redirect` message when it sees the `thinking_loop` code. The
-message tells the model its reasoning repeated, to stop that analysis, and to
-take one small step with a tool call. It is saved in the session and reaches the
-retried request. Every stopped response adds one, so retries that loop again
-carry more than one. It adds no retries of its own: when they run out, the
-message stays in context for the next prompt. Child agents do not have the loop
-guard, so they retry without it.
+If the continuation emits no tool calls, loops again, or fails, the transport stops the turn with a retryable `thinking_loop` error. The normal [retry settings](provider-recovery.md) then apply: the failed attempt stays in the saved session with a `provider_failure` diagnostic (`code: "thinking_loop"`) and is omitted from the retried request.
 
-A line ends at a newline or after `.`, `!` or `?` and a space. Any line not seen
-earlier in the response restarts the 128 KiB count, so repetitive reasoning that
-still makes progress is left alone. In recorded benchmark runs, loops that ended
-by themselves went at most 87 KiB without a new line, while loops that never
-ended went over 400 KiB. A looping response is therefore still long before it
-stops.
+Leaving the attempt out would make the session retry identical to the request that just looped. The `internal/loopguard` extension therefore adds a hidden `thinking-loop-redirect` message when it sees the `thinking_loop` code. The message tells the model its reasoning repeated, to stop that analysis, and to take one small step with a tool call. It is saved in the session and reaches the retried request. It adds no retries of its own: when they run out, the message stays in context for the next prompt.
 
-Separately, a thinking fragment that repeats all earlier reasoning and adds to
-it is treated as a cumulative snapshot, and only the addition is shown and
-saved. This matches how tool-call arguments are handled.
+Separately, a thinking fragment that repeats all earlier reasoning and adds to it is treated as a cumulative snapshot, and only the addition is shown and saved. This matches how tool-call arguments are handled.
 
-`internal/devinstream` checks the stop, the steered retry and the snapshot
-handling through a real Session against a loopback provider. The vendored `ai` package tests cover fragment shapes.
+`internal/devinstream` checks the fast stop, the progress-preserving in-turn continuation, the fallback steered retry, and the snapshot handling through a real Session against a loopback provider. The vendored `ai` package tests cover fragment shapes and loop detectors.
