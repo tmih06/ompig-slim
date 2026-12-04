@@ -12,15 +12,18 @@ import (
 )
 
 const (
-	verifyCustomType = "unverified-edits-reminder"
-	maxVerifyNudges  = 2
-	maxVerifyPaths   = 5
+	verifyCustomType   = "unverified-edits-reminder"
+	maxVerifyNudges    = 2
+	maxVerifyPaths     = 5
+	minVerifyToolTurns = 3
 )
 
 // verifyTracker remembers modified non-doc files that have not yet been
 // followed by a successful shell verification command in the current run.
 type verifyTracker struct {
 	unverified        map[string]struct{}
+	toolTurns         int
+	sawShell          bool
 	nudges            int
 	nudgedBatch       bool
 	lastAssistantText string
@@ -36,6 +39,7 @@ func (v *verifyTracker) observe(event extension.TurnEndEvent) {
 	if len(calls) == 0 {
 		return
 	}
+	v.toolTurns++
 	byID := make(map[string]agent.ToolResultMessage, len(event.ToolResults))
 	for _, result := range event.ToolResults {
 		byID[result.ToolCallID] = result
@@ -50,12 +54,18 @@ func (v *verifyTracker) observe(event extension.TurnEndEvent) {
 				continue
 			}
 			for _, nested := range result.NestedCalls.Calls {
+				if isShellTool(nested.Name) {
+					v.sawShell = true
+				}
 				if nested.Status != ai.NestedToolCallOK {
 					continue
 				}
 				v.applyAction(nested.Name, nested.Arguments)
 			}
 			continue
+		}
+		if isShellTool(call.Name) {
+			v.sawShell = true
 		}
 		if result.IsError {
 			continue
@@ -65,13 +75,13 @@ func (v *verifyTracker) observe(event extension.TurnEndEvent) {
 }
 
 func (v *verifyTracker) applyAction(tool string, args map[string]any) {
-	switch tool {
-	case "bash", "powershell":
+	switch {
+	case isShellTool(tool):
 		if len(v.unverified) > 0 {
 			clear(v.unverified)
 			v.nudgedBatch = false
 		}
-	case toolEdit, toolWrite:
+	case tool == toolEdit || tool == toolWrite:
 		path, ok := cleanPathArg(args)
 		if !ok || isDocOnlyPath(path) {
 			return
@@ -84,11 +94,18 @@ func (v *verifyTracker) applyAction(tool string, args map[string]any) {
 	}
 }
 
+func isShellTool(name string) bool {
+	return name == "bash" || name == "powershell"
+}
+
 func (v *verifyTracker) beforeSettle(event *extension.AgentBeforeSettleEvent) (extension.AgentBeforeSettleEventResult, bool) {
 	if event == nil || event.Outcome != extension.AgentActivityCompleted || event.Continue {
 		return extension.AgentBeforeSettleEventResult{}, false
 	}
 	if len(v.unverified) == 0 || v.nudgedBatch || v.nudges >= maxVerifyNudges {
+		return extension.AgentBeforeSettleEventResult{}, false
+	}
+	if !v.sawShell && v.toolTurns < minVerifyToolTurns {
 		return extension.AgentBeforeSettleEventResult{}, false
 	}
 	if endsWithQuestion(v.lastAssistantText) {
