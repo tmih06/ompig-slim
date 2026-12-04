@@ -85,6 +85,7 @@ class ContainerAgent:
                 "thinkingLevelMap": {level: (self.model if level == self.thinking else None)
                                      for level in ("off", "minimal", "low", "medium", "high", "xhigh", "max")},
                 "input": ["text"], "contextWindow": 262144, "maxTokens": 131072 if flash else 65536,
+                "compat": {"supportsParallelToolCalls": True},
                 "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}}]}}},
             "settings.json": {
                 "quietStartup": True, "enableInstallTelemetry": False, "extensionsAutoUpgrade": False,
