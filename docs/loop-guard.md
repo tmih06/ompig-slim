@@ -1,9 +1,29 @@
 # Loop guard
 
-The primary agent's loop guard adds a hidden corrective message at the finished
-turn boundary. The message reaches the next provider request and the saved
+The primary agent's loop guard adds hidden corrective messages at turn and
+settlement boundaries. Messages reach the next provider request and the saved
 session together, including with extensions disabled. It does not block tools,
-retry calls, force writes, terminate the run, or override continuation decisions.
+retry calls, force writes, or terminate the run.
+
+## Same-file edit thrashing
+
+Six edit or write turns targeting the same file path in one run (including
+nested `codemode` edits, even when interleaved with shell commands) trigger an
+advisory `edit-thrash-redirect` message asking the model to pause patching
+symptoms, re-read the specification and recent failures, and verify core
+assumptions. The per-file counter resets after steering so it does not repeat
+on every subsequent edit.
+
+## Unverified-edit pre-completion check
+
+When the model modifies non-documentation files (`edit`/`write`, excluding
+`.md`, `.markdown`, `.txt`, `.rst`, `.adoc`) and attempts to finish without a
+successful shell verification command (`bash`/`powershell`) afterward, the
+settlement hook injects one hidden `unverified-edits-reminder` message and
+continues the run so the model can run checks before finishing. It skips runs
+that end with a question to the user, skips when another handler already
+continues the run, and nudges at most once per unverified edit batch (capped at
+two nudges per run) so it never loops.
 
 ## Identical calls
 
