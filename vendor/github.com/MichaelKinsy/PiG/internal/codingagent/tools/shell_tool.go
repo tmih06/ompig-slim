@@ -18,9 +18,15 @@ import (
 	"github.com/MichaelKinsy/PiG/internal/jsnumber"
 )
 
+// defaultShellTimeoutSeconds bounds shell commands that omit an explicit
+// timeout so a hanging test or infinite loop cannot stall an entire run.
+// Matches Claude Code, OpenCode v2, and DeepSeek Harness; callers can override
+// it with an explicit larger timeout for slow builds or tests.
+const defaultShellTimeoutSeconds = 120.0
+
 // shellParams is the shell tool input (upstream bashSchema): a command and an
 // optional timeout in seconds. Timeout is a pointer because upstream rejects
-// an explicit zero or negative timeout while an omitted one means none.
+// an explicit zero or negative timeout while an omitted one uses the default.
 type shellParams struct {
 	Command string   `json:"command"`
 	Timeout *float64 `json:"timeout"`
@@ -78,7 +84,7 @@ func shellToolSchema(name, shellName string, exposeSessionEnvironment bool) ai.T
 		ConstrainedSampling: strictToolSampling(),
 	}, `{"type":"object","required":["command"],"properties":{
 		"command":{"type":"string","description":"Shell command to execute"},
-		"timeout":{"type":"number","description":"Timeout in seconds (optional, no default timeout)"}
+		"timeout":{"type":"number","description":"Timeout in seconds (optional, defaults to 120 seconds; pass a larger value for long-running builds or tests)"}
 	}}`)
 }
 
@@ -189,6 +195,12 @@ func executeShellTool(ctx context.Context, cwd string, cfg shellToolConfig, rawP
 		return snapshot
 	}
 
+	timeout := p.Timeout
+	if timeout == nil {
+		defaultTimeout := defaultShellTimeoutSeconds
+		timeout = &defaultTimeout
+	}
+
 	startedAt := time.Now()
 	result, err := cfg.operations.Exec(ctx, command, cwd, BashOperationsExecOptions{
 		OnData: func(data []byte) {
@@ -202,7 +214,7 @@ func executeShellTool(ctx context.Context, cwd string, cfg shellToolConfig, rawP
 				updates.schedule()
 			}
 		},
-		Timeout: p.Timeout,
+		Timeout: timeout,
 		Env:     env,
 	})
 	if err != nil {
@@ -212,7 +224,8 @@ func executeShellTool(ctx context.Context, cwd string, cfg shellToolConfig, rawP
 		case msg == "aborted":
 			return shellToolError(appendShellStatus(text, "Command aborted")), nil
 		case strings.HasPrefix(msg, "timeout:"):
-			return shellToolError(appendShellStatus(text, "Command timed out after "+strings.TrimPrefix(msg, "timeout:")+" seconds")), nil
+			secs := strings.TrimPrefix(msg, "timeout:")
+			return shellToolError(appendShellStatus(text, "Command timed out after "+secs+" seconds (process group killed). If your code hit an infinite loop or exponential path, fix it; if the command legitimately needs longer, re-run with a larger timeout parameter.")), nil
 		default:
 			return shellToolError(msg), nil
 		}
