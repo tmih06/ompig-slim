@@ -112,23 +112,42 @@ func TestVerifyTrackerSkipsQuestionAndAlreadyContinuing(t *testing.T) {
 	}
 }
 
-func TestEditThrashFiresAtThresholdAcrossInterleavedBash(t *testing.T) {
+func TestEditThrashFiresAtThresholdAcrossFailingBash(t *testing.T) {
 	var thrash editThrash
 	for i := 1; i < editThrashThreshold; i++ {
 		if d := thrash.record(completedTurn("edit", map[string]any{"path": "./cron.py"}, false)); d != nil {
 			t.Fatalf("unexpected thrash steer at edit %d", i)
 		}
-		if d := thrash.record(completedTurn("bash", map[string]any{"command": "python3 test.py"}, false)); d != nil {
-			t.Fatalf("unexpected thrash steer on bash turn %d", i)
+		if d := thrash.record(completedTurn("bash", map[string]any{"command": "python3 test.py"}, true)); d != nil {
+			t.Fatalf("unexpected thrash steer on failing bash turn %d", i)
 		}
 	}
 	d := thrash.record(completedTurn("edit", map[string]any{"path": "cron.py"}, false))
-	if d == nil || d.Count != editThrashThreshold || d.TargetSummary != "cron.py" {
-		t.Fatalf("got %#v, want count=%d target=cron.py", d, editThrashThreshold)
+	if d == nil || d.Count != editThrashThreshold || d.FailedShells != editThrashThreshold-1 || d.TargetSummary != "cron.py" {
+		t.Fatalf("got %#v, want count=%d failed=%d target=cron.py", d, editThrashThreshold, editThrashThreshold-1)
 	}
 	// Counter resets after steering so the next edit does not spam.
 	if d := thrash.record(completedTurn("edit", map[string]any{"path": "cron.py"}, false)); d != nil {
 		t.Fatalf("expected counter reset after thrash steer, got %#v", d)
+	}
+}
+
+func TestEditThrashSkipsIncrementalBuildingAndResetsOnPassingBash(t *testing.T) {
+	var thrash editThrash
+	// Pure incremental edits with zero failing shell runs must not fire.
+	for i := 0; i < editThrashThreshold+2; i++ {
+		if d := thrash.record(completedTurn("edit", map[string]any{"path": "mica.py"}, false)); d != nil {
+			t.Fatalf("incremental edit %d without failing shell should not fire thrash steer: %#v", i, d)
+		}
+	}
+	// Passing bash checks between edits clear the counter even after prior failures.
+	thrash.reset()
+	for i := 0; i < editThrashThreshold+2; i++ {
+		if d := thrash.record(completedTurn("edit", map[string]any{"path": "cron.py"}, false)); d != nil {
+			t.Fatalf("edit %d after passing bash should not fire thrash steer: %#v", i, d)
+		}
+		_ = thrash.record(completedTurn("bash", map[string]any{"command": "pytest"}, true))
+		_ = thrash.record(completedTurn("bash", map[string]any{"command": "pytest"}, false))
 	}
 }
 
