@@ -201,39 +201,28 @@ func (p *pruner) markPass(
 	return totalTokens
 }
 
-type callPathInfo struct {
-	tool string
-	path string
+type readSliceKey struct {
+	path      string
+	offset    int
+	limit     int
+	hasOffset bool
+	hasLimit  bool
 }
 
 // findSupersededReads maps tool-call IDs of earlier `read` calls to their
-// cleaned file path whenever a later message in the transcript edited, wrote,
-// or re-read the same path.
+// cleaned file path whenever a later message edited or wrote the same path,
+// re-read the whole file, or re-read the exact same offset/limit slice.
+// Paged reads of disjoint slices of an unmodified file are not treated as
+// superseding one another.
 func findSupersededReads(messages []extension.AgentMessage) map[string]string {
-	callPaths := make(map[string]callPathInfo)
-	latestTouch := make(map[string]int)
+	reads := make(map[string]readSliceKey)
+	latestMutation := make(map[string]int)
+	latestFullRead := make(map[string]int)
+	latestSliceRead := make(map[readSliceKey]int)
 	for i, msg := range messages {
-		if msg.Assistant == nil {
-			continue
-		}
-		for _, block := range msg.Assistant.Content {
-			call, ok := block.(ai.ToolCall)
-			if !ok || call.ID == "" {
-				continue
-			}
-			if call.Name != "read" && call.Name != "edit" && call.Name != "write" {
-				continue
-			}
-			rawPath, ok := call.Arguments["path"].(string)
-			if !ok || strings.TrimSpace(rawPath) == "" {
-				continue
-			}
-			clean := filepath.Clean(rawPath)
-			callPaths[call.ID] = callPathInfo{tool: call.Name, path: clean}
-			latestTouch[clean] = i
-		}
+		recordFileTouches(i, msg, reads, latestMutation, latestFullRead, latestSliceRead)
 	}
-	if len(callPaths) == 0 {
+	if len(reads) == 0 {
 		return nil
 	}
 	superseded := make(map[string]string)
@@ -246,16 +235,86 @@ func findSupersededReads(messages []extension.AgentMessage) map[string]string {
 			if !ok || call.Name != "read" {
 				continue
 			}
-			info, exists := callPaths[call.ID]
+			key, exists := reads[call.ID]
 			if !exists {
 				continue
 			}
-			if latestTouch[info.path] > i {
-				superseded[call.ID] = info.path
+			if laterIndex(latestMutation, key.path, i) ||
+				laterIndex(latestFullRead, key.path, i) ||
+				laterSliceIndex(latestSliceRead, key, i) {
+				superseded[call.ID] = key.path
 			}
 		}
 	}
 	return superseded
+}
+
+func recordFileTouches(
+	idx int,
+	msg extension.AgentMessage,
+	reads map[string]readSliceKey,
+	latestMutation map[string]int,
+	latestFullRead map[string]int,
+	latestSliceRead map[readSliceKey]int,
+) {
+	if msg.Assistant == nil {
+		return
+	}
+	for _, block := range msg.Assistant.Content {
+		call, ok := block.(ai.ToolCall)
+		if !ok || call.ID == "" {
+			continue
+		}
+		rawPath, ok := call.Arguments["path"].(string)
+		if !ok || strings.TrimSpace(rawPath) == "" {
+			continue
+		}
+		clean := filepath.Clean(rawPath)
+		switch call.Name {
+		case "edit", "write":
+			latestMutation[clean] = idx
+		case "read":
+			offset, hasOffset := argInt(call.Arguments, "offset")
+			limit, hasLimit := argInt(call.Arguments, "limit")
+			key := readSliceKey{
+				path:      clean,
+				offset:    offset,
+				limit:     limit,
+				hasOffset: hasOffset,
+				hasLimit:  hasLimit,
+			}
+			reads[call.ID] = key
+			if !hasOffset && !hasLimit {
+				latestFullRead[clean] = idx
+			}
+			latestSliceRead[key] = idx
+		}
+	}
+}
+
+func argInt(args map[string]any, key string) (int, bool) {
+	raw, exists := args[key]
+	if !exists || raw == nil {
+		return 0, false
+	}
+	switch v := raw.(type) {
+	case int:
+		return v, true
+	case float64:
+		return int(v), true
+	default:
+		return 0, false
+	}
+}
+
+func laterIndex(m map[string]int, key string, idx int) bool {
+	last, ok := m[key]
+	return ok && last > idx
+}
+
+func laterSliceIndex(m map[readSliceKey]int, key readSliceKey, idx int) bool {
+	last, ok := m[key]
+	return ok && last > idx
 }
 
 func (p *pruner) materialize(messages []extension.AgentMessage) ([]extension.AgentMessage, bool) {

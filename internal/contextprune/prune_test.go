@@ -240,3 +240,55 @@ func TestPrunerPrioritizesSupersededReadsOverUniqueOutputs(t *testing.T) {
 		t.Fatalf("expected superseded read placeholder, got %q", got)
 	}
 }
+
+func assistantReadSliceMsg(id, path string, offset, limit int) extension.AgentMessage {
+	return extension.AgentMessage{
+		Assistant: &agent.AssistantMessage{
+			Role: "assistant",
+			Content: []ai.AssistantContentBlock{
+				ai.ToolCall{
+					ID:   id,
+					Name: "read",
+					Arguments: map[string]any{
+						"path":   path,
+						"offset": float64(offset),
+						"limit":  float64(limit),
+					},
+				},
+			},
+		},
+	}
+}
+
+func TestRangedReadsOfDifferentSlicesAreNotSuperseded(t *testing.T) {
+	msgs := []extension.AgentMessage{
+		assistantReadSliceMsg("tc_slice_1", "big.py", 1, 50),
+		toolMsg("tc_slice_1", "read", "lines 1-50"),
+		assistantReadSliceMsg("tc_slice_2", "big.py", 51, 50),
+		toolMsg("tc_slice_2", "read", "lines 51-100"),
+	}
+	superseded := findSupersededReads(msgs)
+	if len(superseded) != 0 {
+		t.Fatalf("disjoint ranged reads should not supersede each other, got %#v", superseded)
+	}
+
+	// Re-reading the exact same slice supersedes the earlier one.
+	msgsSameSlice := append(append([]extension.AgentMessage(nil), msgs...),
+		assistantReadSliceMsg("tc_slice_1_again", "big.py", 1, 50),
+		toolMsg("tc_slice_1_again", "read", "lines 1-50 again"),
+	)
+	superseded = findSupersededReads(msgsSameSlice)
+	if superseded["tc_slice_1"] != "big.py" || superseded["tc_slice_2"] != "" {
+		t.Fatalf("expected only tc_slice_1 superseded by same-slice re-read, got %#v", superseded)
+	}
+
+	// Editing the file supersedes all earlier ranged reads of that file.
+	msgsEdited := append(append([]extension.AgentMessage(nil), msgs...),
+		assistantCallMsg("tc_edit", "edit", "big.py"),
+		toolMsg("tc_edit", "edit", "ok"),
+	)
+	superseded = findSupersededReads(msgsEdited)
+	if superseded["tc_slice_1"] != "big.py" || superseded["tc_slice_2"] != "big.py" {
+		t.Fatalf("expected both ranged reads superseded after edit, got %#v", superseded)
+	}
+}
