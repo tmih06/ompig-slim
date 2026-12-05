@@ -126,13 +126,19 @@ Terminal-Bench middleware, Factory compression).
 
 ---
 
-## Phase 4 — Stacked PR plan (in progress)
+## Phase 4 — Stacked PRs (Wave 2 improvements)
 
-Stacked directly on top of `feat/harness-bench` (PR #148):
+Stacked sequentially on top of `feat/harness-bench` (PR #148):
 
-1. **PR Stack 1 (`feat/harness-loopguard-verify`, base: `feat/harness-bench`):**
-   - Unverified-edit pre-completion nudge (if files were written/edited since the last successful `bash` command and the model stops without tool calls, inject one hidden verification reminder).
-   - Same-file edit-thrash detector (advisory step-back steer after repeated edit turns targeting the same file without breaking the cycle).
+### Stack PR 1 — `feat/harness-loopguard-verify` (base: `feat/harness-bench`)
+- **Goal:** Prevent premature stops with untested edits and break symptom-patching cycles on a single file (motivated by LangChain Terminal-Bench `PreCompletionChecklistMiddleware`, DeepSeek Harness stop-verification, and `cron-dst-schedule` / `crash-safe-kv` traces where the agent repeatedly edited one file without stepping back).
+- **Changes (`internal/loopguard/` + `docs/loop-guard.md`):**
+  - `verify.go`: `verifyTracker` tracks non-doc `edit`/`write` paths (skipping `.md`, `.markdown`, `.txt`, `.rst`, `.adoc`) since the last successful `bash`/`powershell` command (including nested `codemode` actions). On `OnAgentBeforeSettle`, if unverified edits remain, injects one hidden `unverified-edits-reminder` with `Continue: true` (once per edited batch, capped at `2` per run; skipped when already continuing or when the assistant ended by asking the user a question `?`).
+  - `thrash.go`: `editThrash` counts successful `edit`/`write` turns per hashed file path across a run (including interleaved shell runs and nested `codemode` edits). At `6` turns on the same file, appends one hidden `edit-thrash-redirect` advisory steer and resets that file's counter.
+  - `guard.go` + `guard_test.go` + `verify_thrash_test.go`: wired both trackers into `loopguard.Extension` with reset on `OnAgentStart`, added unit tests and real-`coding.Session` integration tests (`go test -race ./internal/loopguard`, `golangci-lint`, `semgrep`).
+- **Pending live measurement:** Will be evaluated together with the full Wave-2 stack (`ompig-v3`) once `v2-frontier-rest` completes.
+
+### Upcoming PRs in the stack
 2. **PR Stack 2 (`feat/harness-bash-headtail`, base: `feat/harness-loopguard-verify`):**
    - 50/50 head+tail output truncation for `bash` (preserves first failure/traceback header alongside final summary while still spilling full output to a temp file).
 3. **PR Stack 3 (`feat/harness-context-pruning`, base: `feat/harness-bash-headtail`):**
