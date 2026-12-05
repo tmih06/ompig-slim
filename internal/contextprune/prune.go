@@ -425,7 +425,7 @@ func estimateMessageTokens(msg extension.AgentMessage) int {
 			case ai.ThinkingContent:
 				total += len(part.Thinking)
 			case ai.ToolCall:
-				total += len(part.Name) + 64
+				total += len(part.Name) + 32 + estimateArgBytes(part.Arguments, 0)
 			}
 		}
 	case msg.ToolResult != nil:
@@ -440,6 +440,36 @@ func estimateMessageTokens(msg extension.AgentMessage) int {
 		}
 	}
 	return estimateBytesTokens(total)
+}
+
+func estimateArgBytes(v any, depth int) int {
+	if v == nil || depth > 4 {
+		return 0
+	}
+	switch x := v.(type) {
+	case string:
+		return len(x) + 2
+	case ai.JsonObject:
+		return estimateArgMapBytes(x, depth)
+	case map[string]any:
+		return estimateArgMapBytes(x, depth)
+	case []any:
+		n := 2
+		for _, elem := range x {
+			n += 2 + estimateArgBytes(elem, depth+1)
+		}
+		return n
+	default:
+		return 8
+	}
+}
+
+func estimateArgMapBytes(m map[string]any, depth int) int {
+	n := 2
+	for k, val := range m {
+		n += len(k) + 4 + estimateArgBytes(val, depth+1)
+	}
+	return n
 }
 
 func estimateBytesTokens(n int) int {

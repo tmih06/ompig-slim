@@ -292,3 +292,26 @@ func TestRangedReadsOfDifferentSlicesAreNotSuperseded(t *testing.T) {
 		t.Fatalf("expected both ranged reads superseded after edit, got %#v", superseded)
 	}
 }
+
+func TestEstimateMessageTokensCountsToolCallArguments(t *testing.T) {
+	payload := strings.Repeat("code line\n", 400) // 4000 bytes -> ~1000 tokens
+	msg := extension.AgentMessage{
+		Assistant: &agent.AssistantMessage{
+			Role: "assistant",
+			Content: []ai.AssistantContentBlock{
+				ai.ToolCall{
+					ID:   "tc_write",
+					Name: "write",
+					Arguments: map[string]any{
+						"path":    "big.py",
+						"content": payload,
+					},
+				},
+			},
+		},
+	}
+	got := estimateMessageTokens(msg)
+	if got < 1000 {
+		t.Fatalf("estimateMessageTokens(write 4KB) = %d, want >= 1000", got)
+	}
+}
