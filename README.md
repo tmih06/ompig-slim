@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/ompig-banner.svg" alt="OMPi in GO-slim startup logo" width="800">
+  <img src="assets/ompig-banner.svg" alt="OMPi in GO-slim: a native Go coding agent in one binary" width="800">
 </p>
 
 <p align="center">
