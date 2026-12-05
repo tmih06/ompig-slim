@@ -13,6 +13,7 @@ package contextprune
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -149,6 +150,22 @@ func (p *pruner) estimateAll(messages []extension.AgentMessage) ([]int, int) {
 
 func (p *pruner) markOldResults(messages []extension.AgentMessage, msgTokens []int, totalTokens, targetTokens int) {
 	protectedStart := p.protectedTailStart(messages, msgTokens)
+	superseded := findSupersededReads(messages)
+	// First reclaim superseded file reads (files later edited, written, or
+	// re-read) so outdated snapshots leave context before unique results.
+	totalTokens = p.markPass(messages, msgTokens, protectedStart, totalTokens, targetTokens, superseded, true)
+	if totalTokens > targetTokens {
+		p.markPass(messages, msgTokens, protectedStart, totalTokens, targetTokens, superseded, false)
+	}
+}
+
+func (p *pruner) markPass(
+	messages []extension.AgentMessage,
+	msgTokens []int,
+	protectedStart, totalTokens, targetTokens int,
+	superseded map[string]string,
+	supersededOnly bool,
+) int {
 	for i := 0; i < protectedStart && totalTokens > targetTokens; i++ {
 		tr := messages[i].ToolResult
 		if tr == nil || tr.ToolCallID == "" {
@@ -157,11 +174,20 @@ func (p *pruner) markOldResults(messages []extension.AgentMessage, msgTokens []i
 		if _, already := p.pruned[tr.ToolCallID]; already {
 			continue
 		}
+		supersededPath, isSuperseded := superseded[tr.ToolCallID]
+		if supersededOnly && !isSuperseded {
+			continue
+		}
 		textBytes, lineCount, ok := prunableTextStats(tr, p.cfg.minPruneBytes)
 		if !ok {
 			continue
 		}
-		placeholder := formatPlaceholder(tr.ToolName, textBytes, lineCount)
+		var placeholder string
+		if isSuperseded {
+			placeholder = formatSupersededPlaceholder(supersededPath, textBytes, lineCount)
+		} else {
+			placeholder = formatPlaceholder(tr.ToolName, textBytes, lineCount)
+		}
 		savedTokens := msgTokens[i] - estimateBytesTokens(len(placeholder))
 		if savedTokens <= 0 {
 			continue
@@ -172,6 +198,123 @@ func (p *pruner) markOldResults(messages []extension.AgentMessage, msgTokens []i
 		p.pruned[tr.ToolCallID] = placeholder
 		totalTokens -= savedTokens
 	}
+	return totalTokens
+}
+
+type readSliceKey struct {
+	path      string
+	offset    int
+	limit     int
+	hasOffset bool
+	hasLimit  bool
+}
+
+// findSupersededReads maps tool-call IDs of earlier `read` calls to their
+// cleaned file path whenever a later message edited or wrote the same path,
+// re-read the whole file, or re-read the exact same offset/limit slice.
+// Paged reads of disjoint slices of an unmodified file are not treated as
+// superseding one another.
+func findSupersededReads(messages []extension.AgentMessage) map[string]string {
+	reads := make(map[string]readSliceKey)
+	latestMutation := make(map[string]int)
+	latestFullRead := make(map[string]int)
+	latestSliceRead := make(map[readSliceKey]int)
+	for i, msg := range messages {
+		recordFileTouches(i, msg, reads, latestMutation, latestFullRead, latestSliceRead)
+	}
+	if len(reads) == 0 {
+		return nil
+	}
+	superseded := make(map[string]string)
+	for i, msg := range messages {
+		if msg.Assistant == nil {
+			continue
+		}
+		for _, block := range msg.Assistant.Content {
+			call, ok := block.(ai.ToolCall)
+			if !ok || call.Name != "read" {
+				continue
+			}
+			key, exists := reads[call.ID]
+			if !exists {
+				continue
+			}
+			if laterIndex(latestMutation, key.path, i) ||
+				laterIndex(latestFullRead, key.path, i) ||
+				laterSliceIndex(latestSliceRead, key, i) {
+				superseded[call.ID] = key.path
+			}
+		}
+	}
+	return superseded
+}
+
+func recordFileTouches(
+	idx int,
+	msg extension.AgentMessage,
+	reads map[string]readSliceKey,
+	latestMutation map[string]int,
+	latestFullRead map[string]int,
+	latestSliceRead map[readSliceKey]int,
+) {
+	if msg.Assistant == nil {
+		return
+	}
+	for _, block := range msg.Assistant.Content {
+		call, ok := block.(ai.ToolCall)
+		if !ok || call.ID == "" {
+			continue
+		}
+		rawPath, ok := call.Arguments["path"].(string)
+		if !ok || strings.TrimSpace(rawPath) == "" {
+			continue
+		}
+		clean := filepath.Clean(rawPath)
+		switch call.Name {
+		case "edit", "write":
+			latestMutation[clean] = idx
+		case "read":
+			offset, hasOffset := argInt(call.Arguments, "offset")
+			limit, hasLimit := argInt(call.Arguments, "limit")
+			key := readSliceKey{
+				path:      clean,
+				offset:    offset,
+				limit:     limit,
+				hasOffset: hasOffset,
+				hasLimit:  hasLimit,
+			}
+			reads[call.ID] = key
+			if !hasOffset && !hasLimit {
+				latestFullRead[clean] = idx
+			}
+			latestSliceRead[key] = idx
+		}
+	}
+}
+
+func argInt(args map[string]any, key string) (int, bool) {
+	raw, exists := args[key]
+	if !exists || raw == nil {
+		return 0, false
+	}
+	switch v := raw.(type) {
+	case int:
+		return v, true
+	case float64:
+		return int(v), true
+	default:
+		return 0, false
+	}
+}
+
+func laterIndex(m map[string]int, key string, idx int) bool {
+	last, ok := m[key]
+	return ok && last > idx
+}
+
+func laterSliceIndex(m map[readSliceKey]int, key readSliceKey, idx int) bool {
+	last, ok := m[key]
+	return ok && last > idx
 }
 
 func (p *pruner) materialize(messages []extension.AgentMessage) ([]extension.AgentMessage, bool) {
@@ -242,6 +385,13 @@ func formatPlaceholder(toolName string, textBytes, lines int) string {
 	)
 }
 
+func formatSupersededPlaceholder(path string, textBytes, lines int) string {
+	return fmt.Sprintf(
+		"[Superseded read pruned to save context: %s (~%s, %d lines) was later edited or re-read. Re-read if needed.]",
+		path, formatApproxSize(textBytes), lines,
+	)
+}
+
 func formatApproxSize(n int) string {
 	switch {
 	case n < 1024:
@@ -275,7 +425,7 @@ func estimateMessageTokens(msg extension.AgentMessage) int {
 			case ai.ThinkingContent:
 				total += len(part.Thinking)
 			case ai.ToolCall:
-				total += len(part.Name) + 64
+				total += len(part.Name) + 32 + estimateArgBytes(part.Arguments, 0)
 			}
 		}
 	case msg.ToolResult != nil:
@@ -290,6 +440,36 @@ func estimateMessageTokens(msg extension.AgentMessage) int {
 		}
 	}
 	return estimateBytesTokens(total)
+}
+
+func estimateArgBytes(v any, depth int) int {
+	if v == nil || depth > 4 {
+		return 0
+	}
+	switch x := v.(type) {
+	case string:
+		return len(x) + 2
+	case ai.JsonObject:
+		return estimateArgMapBytes(x, depth)
+	case map[string]any:
+		return estimateArgMapBytes(x, depth)
+	case []any:
+		n := 2
+		for _, elem := range x {
+			n += 2 + estimateArgBytes(elem, depth+1)
+		}
+		return n
+	default:
+		return 8
+	}
+}
+
+func estimateArgMapBytes(m map[string]any, depth int) int {
+	n := 2
+	for k, val := range m {
+		n += len(k) + 4 + estimateArgBytes(val, depth+1)
+	}
+	return n
 }
 
 func estimateBytesTokens(n int) int {
