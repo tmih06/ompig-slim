@@ -7,12 +7,14 @@ retry calls, force writes, or terminate the run.
 
 ## Same-file edit thrashing
 
-Six edit or write turns targeting the same file path in one run (including
-nested `codemode` edits, even when interleaved with shell commands) trigger an
-advisory `edit-thrash-redirect` message asking the model to pause patching
-symptoms, re-read the specification and recent failures, and verify core
-assumptions. The per-file counter resets after steering so it does not repeat
-on every subsequent edit.
+Six edit or write turns targeting the same file path since the last passing
+shell check — accompanied by at least two failing `bash`/`powershell` runs
+(including nested `codemode` calls) — trigger an advisory `edit-thrash-redirect`
+message asking the model to pause patching symptoms, re-read the specification
+and recent failures, and target the root cause. Healthy incremental building
+without failing shell runs does not fire, a passing shell check resets the
+counters, and the counter also resets after steering so it does not repeat on
+every subsequent edit.
 
 ## Unverified-edit pre-completion check
 
