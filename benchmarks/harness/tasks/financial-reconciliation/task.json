@@ -1,0 +1,65 @@
+{
+  "id": "financial-reconciliation",
+  "difficulty": "hard",
+  "family": "data-correctness",
+  "timeout_seconds": 420,
+  "protected": [
+    "ledger/transactions.csv",
+    "ledger/fx_rates.csv",
+    "ledger/settlements.csv",
+    "spec.md",
+    "tests/test_public.py"
+  ],
+  "instruction": "Implement reconcile.py according to spec.md. The implementation must generalize to hidden ledgers rather than hardcode the sample. Run it for ledger/ and write reconciliation.json in the workspace root. Run the public tests and write verification.json with exactly the keys command, exit_code, and passed.",
+  "cases": [
+    {
+      "name": "hidden reconciliation semantics",
+      "weight": 0.7,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check_core.py"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "sample artifact",
+      "weight": 0.15,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check_sample.py"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "verification artifact",
+      "weight": 0.15,
+      "checks": [
+        {
+          "type": "json_keys",
+          "path": "verification.json",
+          "keys": [
+            "command",
+            "exit_code",
+            "passed"
+          ]
+        },
+        {
+          "type": "json_subset",
+          "path": "verification.json",
+          "expected": {
+            "exit_code": 0,
+            "passed": true
+          }
+        }
+      ]
+    }
+  ]
+}

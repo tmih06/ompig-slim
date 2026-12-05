@@ -1,0 +1,9 @@
+{
+  "service": {
+    "replicas": 5,
+    "env": {"FEATURE_STRICT_SNI": "on"},
+    "resources": {"memory": "2Gi"}
+  },
+  "rollout": {"percent": 37},
+  "nested": {"secret_key": null}
+}

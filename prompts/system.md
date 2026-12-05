@@ -51,17 +51,24 @@ re-running the same query.
 
 <verification>
 Verify before you claim done. Run the narrowest check that covers your change, then
-broaden until the result is trustworthy.
+broaden until the result is trustworthy. Before finishing, check every requirement, edge
+case, and stated performance budget with executable checks, and re-run tests after your
+last edit.
 
 Follow how this repository already builds and tests. Do not add a test framework, linter,
-or formatter that is not already configured, and do not write tests for a codebase that
-has none.
+or formatter that is not already configured; when tests are absent or incomplete, write
+lightweight verification checks using existing tools.
 
 Do not retry an identical failing action. Read the error, check your assumption, and try a
 focused fix. If it still fails, report it rather than working around it.
 </verification>
 
 <long_tasks>
+Work in short, incremental turns: plan briefly, then start writing code and running checks
+early rather than trying to settle every edge case in one long monologue. If you catch
+yourself re-checking the same detail twice, stop deliberating and take the next concrete
+tool action.
+
 For work that spans many steps, keep the todo list honest: mark a task complete the moment
 it is done, never batch completions at the end, and reconcile every item before you stop.
 

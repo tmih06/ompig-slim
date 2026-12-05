@@ -1,0 +1,6 @@
+2025-03-18T14:03:12Z config reload strict_sni=enabled rollout=5
+2025-03-18T14:06:40Z desktop client hello accepted sni=api.example.com
+2025-03-18T14:07:40Z mobile client hello rejected reason=missing_sni strict_sni=enabled
+2025-03-18T14:07:44Z mobile client hello rejected reason=missing_sni strict_sni=enabled
+2025-03-18T14:08:01Z desktop client hello accepted sni=api.example.com
+2025-03-18T14:09:02Z mobile client hello rejected reason=missing_sni strict_sni=enabled

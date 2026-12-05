@@ -4,10 +4,16 @@ GOEXE := $(shell $(GO) env GOEXE)
 PREFIX ?= $(HOME)/.local
 BINDIR ?= $(PREFIX)/bin
 
-.PHONY: deps hooks build build-nightshift-worker build-broker build-broker-image build-workspace-image run install check test race vet gate gate-quick smoke smoke-built smoke-durable-extension release release-publish benchmark test-install test-self-update test-broker-container test-broker-cluster test-broker-codex-usage test-extensions
+.PHONY: deps hooks build build-nightshift-worker build-broker build-arena-agent build-broker-image build-workspace-image run install check test race vet gate gate-quick smoke smoke-built smoke-durable-extension release release-publish benchmark harness-bench test-harness-bench test-arena-adapter test-terminal-bench-compare test-install test-self-update test-broker-container test-broker-cluster test-broker-codex-usage test-extensions
 
 build:
 	$(GO) build -mod=vendor -trimpath -ldflags="-s -w" -o bin/ompig-slim$(GOEXE) ./cmd/ompig-slim
+
+# Arena task images are linux/amd64. Harbor builds host-architecture images for
+# some other datasets, so ARENA_GOARCH can be overridden for those local runs.
+ARENA_GOARCH ?= amd64
+build-arena-agent:
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARENA_GOARCH) $(GO) build -mod=vendor -trimpath -ldflags="-s -w" -o bin/ompig-slim-linux-$(ARENA_GOARCH) ./cmd/ompig-slim
 
 # Unmodified dependencies are restored locally; the patched PiG tree stays tracked.
 deps:
@@ -27,7 +33,7 @@ else
 	fi
 endif
 
-build build-nightshift-worker build-broker run install check test race vet: | deps hooks
+build build-nightshift-worker build-arena-agent build-broker run install check test race vet: | deps hooks
 
 build-nightshift-worker:
 	$(GO) build -mod=vendor -trimpath -ldflags="-s -w" -o bin/ompig-nightshift-worker$(GOEXE) ./cmd/ompig-nightshift-worker
@@ -130,6 +136,7 @@ else
 	python3 scripts/smoke-test-subagent-ui.py ./bin/ompig-slim
 	python3 scripts/smoke-test-subagent-results.py ./bin/ompig-slim
 	python3 scripts/smoke-test-web-tools-binary.py ./bin/ompig-slim
+	python3 scripts/smoke-test-harness-bench.py ./bin/ompig-slim
 	python3 scripts/smoke-test-agent-state.py ./bin/ompig-slim
 	python3 scripts/smoke-test-goal-interruption.py ./bin/ompig-slim
 	python3 scripts/smoke-test-goal-interruption.py ./bin/ompig-slim --quota
@@ -192,3 +199,19 @@ test-broker-codex-usage: build build-broker
 # Install the pinned baselines first; benchmark never rebuilds the measured CLI.
 benchmark:
 	python3 scripts/benchmark.py --slim ./bin/ompig-slim $(ARGS)
+
+# Run the outcome-based harness suite. Pass MODEL and optionally PROVIDER,
+# TRIALS, WORKERS, DIFFICULTY, or extra harness_bench.py flags in ARGS.
+harness-bench:
+	@test -n "$(MODEL)" || { echo "MODEL is required, for example: make harness-bench MODEL=provider/model-id" >&2; exit 2; }
+	python3 scripts/harness_bench.py --binary ./bin/ompig-slim --model "$(MODEL)" $(if $(PROVIDER),--provider "$(PROVIDER)") $(if $(TRIALS),--trials "$(TRIALS)") $(if $(WORKERS),--workers "$(WORKERS)") $(if $(DIFFICULTY),--difficulty "$(DIFFICULTY)") $(ARGS)
+
+test-harness-bench:
+	python3 scripts/test_harness_bench.py
+	python3 scripts/harness_bench.py --validate
+
+test-arena-adapter:
+	python3 scripts/test_arena_adapter.py
+
+test-terminal-bench-compare:
+	python3 scripts/test_terminal_bench_compare.py

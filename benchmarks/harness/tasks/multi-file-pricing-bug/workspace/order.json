@@ -1,0 +1,8 @@
+{
+  "items": [
+    {"sku": "WIDGET", "price_cents": 4999, "quantity": 2},
+    {"sku": "BOLT", "price_cents": 499, "quantity": 3}
+  ],
+  "discount_bp": 1000,
+  "tax_bp": 825
+}

@@ -1,0 +1,2 @@
+Previous operator note: this looks like the expired api_token in
+config/service.json. Do not restart until the token has been rotated.

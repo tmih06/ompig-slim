@@ -1,6 +1,6 @@
 # Loop guard
 
-The primary agent's loop guard adds a hidden corrective message at the completed
+The primary agent's loop guard adds a hidden corrective message at the finished
 turn boundary. The message reaches the next provider request and the saved
 session together, including with extensions disabled. It does not block tools,
 retry calls, force writes, terminate the run, or override continuation decisions.
@@ -53,7 +53,8 @@ a turn-boundary detector, not a detector for loops inside one script.
 ## State and diagnostics
 
 Both detectors start fresh on every agent run. Aborted or errored turns,
-no-call turns, and all-`wait` turns clear their state. State is not reconstructed
+no-call turns, and all-`wait` turns clear their state. The one errored turn that
+earns a steer is a stopped [thinking loop](#devin-thinking-loops). State is not reconstructed
 from history or shared with another session or child agent.
 
 Continued failures can earn another steer. The deterministic counter saturates
@@ -66,3 +67,32 @@ its existing argument and result summary bounds.
 provider fixtures drive real Session tools, inspect the next provider request
 and saved session, recover through a fresh read, and check polling, expected
 nonmatches, and a red-test/fix cycle without deterministic-error steers.
+
+## Devin thinking loops
+
+The tool-call detectors above only see completed turns. They cannot see a model
+that loops inside one response's reasoning, which the Devin `swe-*` models can
+do until the output limit. The Devin transport handles that while the response
+streams. It is part of the vendored runtime, not of the `internal/loopguard`
+extension.
+
+The repetition comes from the model. Frames captured from `swe-2-flash-max`
+carried only new fragments: no cumulative snapshots and no resent text, even
+when most sentences of a 690,000-character response were repeats. Because it is
+real output, it is shown and saved as received, never filtered.
+
+The transport detects three loop shapes while streaming:
+
+1. **Exact suffix cycles:** a repeated unit of 30–1,024 bytes repeated back-to-back covering at least 2 KiB (or a single-line cycle ≤ 60 bytes repeated ≥ 4× covering ≥ 180 bytes).
+2. **Sliding-window repeated sentences:** at least 85% of the last 4 KiB of completed sentences (≥ 25 bytes) repeating sentences already emitted in the same response.
+3. **Fallback stall bound:** 16 KiB of reasoning with no new sentence.
+
+When a loop trips on a tool-bearing turn before any visible text or tool call has been emitted, the transport first attempts one **in-turn continuation** on the same `cascade_id`: it preserves the clean pre-loop reasoning (capped to the trailing 64 KiB) as assistant context, appends a short redirect notice, and sets `tool_choice` to `required`. If that continuation emits at least one tool call, the turn finishes cleanly without spending a session retry (and works in child subagents too).
+
+If the continuation emits no tool calls, loops again, or fails, the transport stops the turn with a retryable `thinking_loop` error. The normal [retry settings](provider-recovery.md) then apply: the failed attempt stays in the saved session with a `provider_failure` diagnostic (`code: "thinking_loop"`) and is omitted from the retried request.
+
+Leaving the attempt out would make the session retry identical to the request that just looped. The `internal/loopguard` extension therefore adds a hidden `thinking-loop-redirect` message when it sees the `thinking_loop` code. The message tells the model its reasoning repeated, to stop that analysis, and to take one small step with a tool call. It is saved in the session and reaches the retried request. It adds no retries of its own: when they run out, the message stays in context for the next prompt.
+
+Separately, a thinking fragment that repeats all earlier reasoning and adds to it is treated as a cumulative snapshot, and only the addition is shown and saved. This matches how tool-call arguments are handled.
+
+`internal/devinstream` checks the fast stop, the progress-preserving in-turn continuation, the fallback steered retry, and the snapshot handling through a real Session against a loopback provider. The vendored `ai` package tests cover fragment shapes and loop detectors.

@@ -1,0 +1,4 @@
+{"id":"r1","nested":{"keep":1,"token":"[redacted]"},"password":"[redacted]"}
+{"id":"r2","items":[{"api_key":"[redacted]","value":2}],"secret_note":"[redacted]"}
+{"_redaction_error":"invalid_json","line":3}
+["array",{"safe":"no","secret_inner":"[redacted]"}]

@@ -1,5 +1,6 @@
 // Package loopguard ports oh-my-pi's consecutive tool-call detector and
-// corrective steer. It observes completed turns, never blocks tool execution,
+// corrective steer, and steers a retry after a transport stops a looping
+// reasoning stream. It observes finished turns, never blocks tool execution,
 // and leaves the decision to change approach or yield to the model.
 package loopguard
 
@@ -61,7 +62,12 @@ func Extension(api extension.API) error {
 		defer mu.Unlock()
 		if event.Outcome != extension.AgentActivityCompleted {
 			state = guard{}
-			return extension.TurnEndEventResult{}, nil
+			steer, ok := thinkingSteer(event)
+			if !ok {
+				return extension.TurnEndEventResult{}, nil
+			}
+			entries := append(append([]extension.SessionBoundaryDraft(nil), event.Entries...), steer)
+			return extension.TurnEndEventResult{Entries: &entries}, nil
 		}
 		detected, err := state.record(event)
 		if err != nil || detected == nil {

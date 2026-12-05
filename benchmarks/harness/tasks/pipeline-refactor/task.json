@@ -1,0 +1,60 @@
+{
+  "id": "pipeline-refactor",
+  "difficulty": "core",
+  "family": "software-refactoring",
+  "timeout_seconds": 240,
+  "protected": [
+    "README.md",
+    "names.txt",
+    "test_pipeline_public.py"
+  ],
+  "instruction": "Refactor the name pipeline as README.md specifies. Extract shared normalization into pipeline/normalize.py and make the existing modules import that helper directly rather than through another pipeline module. Do not modify README.md, names.txt, or test_pipeline_public.py. Run python3 -m unittest test_pipeline_public.py after the refactor. Create verification.json as an object with exactly these keys: command set to the command you ran, exit_code set to its numeric exit code, and passed set to true only when the tests passed.",
+  "cases": [
+    {
+      "name": "refactor behavior",
+      "weight": 0.8,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check_core.py"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "verification artifact",
+      "weight": 0.2,
+      "checks": [
+        {
+          "type": "json_keys",
+          "path": "verification.json",
+          "keys": [
+            "command",
+            "exit_code",
+            "passed"
+          ]
+        },
+        {
+          "type": "json_subset",
+          "path": "verification.json",
+          "expected": {
+            "exit_code": 0,
+            "passed": true
+          }
+        },
+        {
+          "type": "tool_use",
+          "tools": [
+            "bash",
+            "codemode"
+          ],
+          "args_regex": "unittest|test_pipeline_public",
+          "require_success": true,
+          "output_regex": "\\bOK\\b"
+        }
+      ]
+    }
+  ]
+}

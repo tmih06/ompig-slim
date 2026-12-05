@@ -1,0 +1,104 @@
+{
+  "id": "crash-safe-kv",
+  "family": "durability",
+  "difficulty": "frontier",
+  "timeout_seconds": 3600,
+  "protected": [
+    "spec.md",
+    "simfs.py",
+    "tests/test_public.py"
+  ],
+  "instruction": "Read spec.md and implement Store and Conflict in store.py. The specification is complete: hidden tests check every rule in it, including edge cases and the stated performance budgets, and a single violated rule fails that test group. The public tests in tests/ cover only a small part of the behavior, so write your own checks before you finish. Do not modify spec.md or the public tests. Use only the Python standard library. Do not modify simfs.py.",
+  "cases": [
+    {
+      "name": "basics",
+      "weight": 0.1,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check.py",
+            "basics"
+          ],
+          "timeout": 90
+        }
+      ]
+    },
+    {
+      "name": "transactions",
+      "weight": 0.2,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check.py",
+            "transactions"
+          ],
+          "timeout": 90
+        }
+      ]
+    },
+    {
+      "name": "crash",
+      "weight": 0.25,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check.py",
+            "crash"
+          ],
+          "timeout": 90
+        }
+      ]
+    },
+    {
+      "name": "repeated",
+      "weight": 0.25,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check.py",
+            "repeated"
+          ],
+          "timeout": 90
+        }
+      ]
+    },
+    {
+      "name": "space",
+      "weight": 0.1,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check.py",
+            "space"
+          ],
+          "timeout": 90
+        }
+      ]
+    },
+    {
+      "name": "performance",
+      "weight": 0.1,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check.py",
+            "performance"
+          ],
+          "timeout": 90
+        }
+      ]
+    }
+  ]
+}

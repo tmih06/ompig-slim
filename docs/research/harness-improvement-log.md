@@ -1,0 +1,141 @@
+# Harness improvement log (`feat/harness-bench` stack)
+
+Chronological engineering log tracking every commit, hypothesis, ablation probe,
+benchmark run, failure, regression, and score movement from the first commit on
+`feat/harness-bench` (PR #148) through the stacked improvement PRs.
+
+All live model evaluations use **free Devin models only** (`devin/swe-2-flash-max`),
+measured in isolated Docker containers (`ompig-eval:py312`) on the 4-task frontier
+suite (`version-resolver`, `cron-dst-schedule`, `crash-safe-kv`, `mica-interpreter`,
+60 min timeout per trial). Priority order: **success rate**, then **tokens / tool
+calls**, then **wall-clock time per task**.
+
+---
+
+## Phase 0 — Evaluation suite & baseline comparison (PR #148 base)
+
+### Commits
+- `8048118..fd1b6e5`: Built outcome evaluation runner (`scripts/harness_bench.py`),
+  12 core + 14 hard tasks, hidden graders, zero-weight safety gates, Harbor /
+  Terminal-Bench comparison adapter, and research notes (`docs/research/harness-bench-evals.md`,
+  `docs/research/artificial-analysis-coding-evals.md`).
+- `89e7c08`: Added 4 specification-driven `frontier` tasks (`version-resolver`,
+  `cron-dst-schedule`, `crash-safe-kv`, `mica-interpreter`) and isolated container
+  comparison against Devin CLI (`scripts/harness_container.py`).
+
+### Baseline measurement (`main-frontier-ompig` vs `main-frontier-devin`, `n=3` trials/task, `12` valid trials each)
+
+| Metric (`swe-2-flash-max`) | `ompig-slim` original (`bin/ompig-slim`) | Devin CLI |
+|---|---:|---:|
+| Mean score | **0.24** | **0.90** |
+| Passes / full scores / zeros | `1 / 2 / 8` | `3 / 8 / 0` |
+| `version-resolver` mean | `0.00` (`0.0, 0.0, 0.0`) | `0.83` (`1.0, 0.75, 0.75`) |
+| `cron-dst-schedule` mean | `0.00` (`0.0, 0.0, 0.0`) | `1.00` (`1.0, 1.0, 1.0`) |
+| `crash-safe-kv` mean | `0.83` (`1.0, 0.5, 1.0`) | `0.77` (`1.0, 0.8, 0.5`) |
+| `mica-interpreter` mean | `0.12` (`0.0, 0.35, 0.0`) | `1.00` (`1.0, 1.0, 1.0`) |
+| Terminal outcomes | `7 output_limit, 3 timeout, 2 completed` | `6 completed, 6 timeout` |
+| Median seconds / turns | `1,617s / 3.5` | `3,556s / 52` |
+| Total tool calls / tool errors | `172 / 9` | `733 / 45` |
+| Median input / output / cache-read tokens | `14.6k / 131.2k / 3.5k` | `2.13M / 154.2k / 4.00M` |
+
+**Infrastructure failures dropped from baseline:** 2 `cron-dst-schedule` trials died
+with `disk I/O error (778)` (`model_error` / `process_error`) when `/tmp` (12 GB
+RAM tmpfs) filled up; fixed operationally by setting `TMPDIR`/`GOTMPDIR` under
+`~/.cache/ompig-147/`.
+
+**Root diagnosis:** 7 of 12 `ompig-slim` trials died on turn 3 (`output_limit` at
+131,072 output tokens) with the model repeating the same reasoning sentences
+verbatim. Wire captures confirmed the model generated the repetition. Across all
+12 Devin CLI trials, the longest stall without a new sentence was **≤ 4 KiB**
+(even on 256–471 KiB thinking turns).
+
+---
+
+## Phase 1 — Initial Devin loop cut + retry steer (PR #148 commits `7be452d`, `d150838`, `bbc1097`)
+
+### Changes
+- `7be452d`: Added `devinThinking` (`128 KiB` no-new-sentence cutoff) reporting a
+  retryable `thinking_loop` failure, plus cumulative-snapshot reduction.
+- `d150838`: Added `internal/loopguard` `thinking-loop-redirect` hidden steer on
+  `thinking_loop` errors so the retry is not identical to the failed request.
+- `bbc1097`: Fixed `harness_container.py` to skip Devin's empty 1-token probes in
+  turn and `length_stops` counts.
+
+### Measurements & failures
+- **`fixed-ompig` (`7be452d`, incomplete — killed under host memory pressure):**
+  - `crash-safe-kv`: `0.75, 1.00, 0.00` (mean `0.58`, **down** from `0.83` baseline;
+    trial 3 exhausted retries on loops and ended `model_error`).
+  - `cron-dst-schedule`: `0.50, 0.20, 0.00` (mean `0.23`, **up** from `0.00`, all
+    3 timed out; 2 trials reported `4,305s` and `4,679s` against `3,600s` cap).
+  - `version-resolver` & `mica-interpreter`: incomplete (killed mid-run).
+  - **Why it underperformed:** 27 of 140 replies were cut as loops, taking 56% of
+    model time (4–12 min per 128 KiB cut). Without a steer, **14 of 22 retries
+    (64%) re-looped immediately**.
+- **`steer-ompig` (`bbc1097`, `n=1` trial on `crash-safe-kv`):**
+  - Score `0.55` (`timeout`, `3,601s`), `52` turns, `1.06M` in / `73.8k` out /
+    `4.78M` cache read (`5.91M` total tokens). Failed `transactions` and `repeated`.
+  - **Why it underperformed:** 4 loop cuts burned ~20 of 60 minutes, discarding
+    pre-loop analysis each time, and completed turns with partial repetition
+    (`t03`: `251 KiB`, `t05`: `140 KiB`) inflated subsequent input context.
+
+---
+
+## Phase 2 — Primary-source harness research & fast `t3` ablation probes (`31881a4`)
+
+### Research (`31881a4`, `docs/research/coding-agent-harnesses.md`)
+Audited primary sources for Claude Code, Codex CLI (`openai/codex`), OpenCode v2
+(`anomalyco/opencode`), DeepSeek Harness (`deepseek-ai/deepseek-harness`, identified
+as `dsh`), Pi (`earendil-works/pi`), `oh-my-pi` (`can1357/oh-my-pi`), SWE-agent,
+mini-swe-agent, Aider, Cline/Roo, Goose, Amp, Cursor, Cognition, Manus, and
+empirical studies (JetBrains observation masking, Can Bölük hashline, LangChain
+Terminal-Bench middleware, Factory compression).
+
+### Fast `cron-dst-schedule` `t3` ablation probes (`~/.cache/ompig-147/probe_*.py`, `swe-2-flash-max`)
+
+| Probe batch | Variant tested | Result | Takeaway |
+|---|---|---|---|
+| Batch 1 | `baseline`, `devin_sys`, `devin_sys_and_tools`, `no_config`, `no_topk_maxnl` | `no_topk_maxnl` → `invalid_argument`; `no_config` → 1024-token cap; `baseline`, `devin_sys`, and `devin_sys_and_tools` each looped **1/2 (50%)** | System prompt/tools alone did not eliminate loops; backend requires `topK`/`temperature > 0`. |
+| Batch 2 | `temp_0.2`, `temp_0.6`, `temp_0`, `no_topk`, `cfg_only_maxtok`, `no_maxnl`, `no_planner`, `concise_nudge` | `temp_0`/`no_topk`/`cfg_only_maxtok` → `invalid_argument`; all 5 accepted variants (`temp_0.2`, `temp_0.6`, `no_maxnl`, `no_planner`, `concise_nudge`) **still looped (5/5)** | Sampling tweaks and short prompt nudges alone do not prevent `t3` loops. |
+| Offline sweep | 216 recorded thinking blocks (`12` Devin CLI + `20+` `ompig-slim` trials) | `4–24 KiB` window at `85%` duplicate sentences + `2 KiB` exact suffix cycle: **`0` false positives** across all 12 Devin CLI trials (up to `471 KiB`) and healthy `ompig-slim` turns (`275 KiB`); **`40/40` (100%)** recall, cutting **4–7× faster** | Waiting `128 KiB` was unnecessary; loops can be cut within seconds of onset with zero false positives. |
+| Batch 3 (`n=6`) | Wire parity (`userJwt` + `systemPromptCacheOptions` + `toolChoice: auto` + `disableParallel: false`) + `24 KiB` cut + progress-preserving continuation (`toolChoice: auto`) | `a1` still looped `6/6`; `a2` escaped `2/6` (`2.6–3.5s`), stopped with text `1/6`, **re-looped `3/6` (50%)** | Preserving pre-loop progress works when it escapes, but `toolChoice: auto` still lets `a2` re-loop 50% of the time. |
+| Batch 4 | `toolChoice: "required"` vs `"any"` on continuation; `strip_prior_think`; `clean_tools` (no `codemode`/`goal`); `devin_exact_t3` | `"any"` → `invalid_argument`; **`toolChoice: "required"` escaped `2/2` with `0.0 KiB` thinking** (`write` in `73s`, `codemode` in `18s`); `strip_prior_think` looped `2/2`; `clean_tools` (`1/1`) & `devin_exact_t3` (`2/2`) succeeded (`RAW` thinking, `cacheR` up to `14k`) | **`toolChoice: "required"` on continuation eliminates continuation re-loops completely.** |
+| Batch 5 (`n=6`) | Full `a1 (auto)` → `24 KiB` cut → `a2 (progress + toolChoice: "required")` (also verified without `userJwt`: `tool_call` in `33s`) | **`0/5` continuation re-loops (`0.0 KiB` thinking on every `a2`)**; **`5/6` (83%) emitted a real tool call** (`2× write`, `2× todo`, `1× read`), median total time **`151s`** (vs `840s+` `output_limit` death); `1/6` returned text with 0 tool calls (`stop`) | Must require `len(toolCalls) > 0` on continuation so prose-only replies fall back to `thinking_loop` retry + steer instead of ending the run early. |
+
+---
+
+## Phase 3 — Wave 1 implementation (`7e3ea95`, `416007f` on `feat/harness-bench`)
+
+### Changes
+- `7e3ea95`: Fast 3-shape thinking-loop detector (`2 KiB` exact suffix cycle, `4 KiB / 85%` repeated-sentence window, `16 KiB` fallback stall), pre-loop `progress()` preservation, one in-turn continuation with `toolChoice: "required"` (falling back to retryable `thinking_loop` + `loopguard` steer if no tool calls are emitted), plus Devin `systemPromptCacheOptions` (field 13), tail `promptCacheOptions` (field 8), and `toolChoice` (field 12).
+- `416007f`: Updated `prompts/system.md` (incremental-turn pacing, pre-completion verification, allow lightweight checks when no test suite exists) and enabled `compat.supportsParallelToolCalls: True` in `scripts/harness_container.py`.
+
+### Quality gate
+- Full `make gate` passed (`0` `golangci-lint` issues, `go vet` ok, `semgrep-diff` ok, `diff-check` ok, ratchet ok, all Go `-race -shuffle=on` tests ok, manifest drift ok).
+- `harness_bench.py --validate`: all 30 tasks validated (`reference=1.00, empty=0.00`), 26/26 `test_harness_bench.py` unit tests passed.
+
+### Live container benchmark `v2-frontier-1x` (`ompig-v2` with `24 KiB` window before tightening to `4 KiB`, `trials=1, workers=2`)
+
+| Task | Score | Terminal | Turns | Agent s | Tokens (in / out / cacheR / total) | Tool calls / err | Notes |
+|---|---:|---|---:|---:|---|---:|---|
+| `crash-safe-kv` | **1.00** | `completed` | 35 | `2,243s` | `963.5k / 85.8k / 1.81M / 2.86M` | `39 / 0` | **All 6/6 cases passed.** `0` retries, `0` loop errors. Beats `steer-ompig` (`0.55`, `5.91M`) and Devin CLI median (`0.77`, `2,431s`, `3.42M`). |
+| `cron-dst-schedule` | `0.00` | `provider_quota_error` | 61 (56 active) | `3,346s` | `1.99M / 72.2k / 2.06M / 4.12M` | `58 / 4` | Escaped `t03` at `39 KiB` (vs 3/3 baseline deaths). Hit free-tier rate limit (`reset 15:14 UTC`) mid-fix on DST spring-forward. |
+| `mica-interpreter` | `0.40` | `provider_quota_error` | 17 (12 active) | `1,079s` | `98.0k / 90.4k / 778.4k / 967k` | `14 / 0` | `t03` (`275 KiB` healthy reasoning) had **0 false cuts**; **99.8% cache hit** on `t05–t12`; passed 4/7 cases in 18 min before quota hit. |
+| `version-resolver` | `0.00` | `provider_quota_error` | 5 (0 active) | `122s` | `0` | `0 / 0` | Hit `15:14 UTC` free-tier rate limit on `t01`. |
+
+**Failure / bottleneck observed:** Running ~40 ablation probes immediately before the 4-task container run exhausted the Devin free-tier hourly quota mid-run. Tightened the loop window from `24 KiB → 4 KiB` (`0` false positives verified across all 12 Devin CLI trials + `mica-interpreter t03` + `crash-safe-kv t05`), rebuilt `ompig-v2`, and scheduled `v2-frontier-rest` right after `15:14 UTC`.
+
+---
+
+## Phase 4 — Stacked PR plan (in progress)
+
+Stacked directly on top of `feat/harness-bench` (PR #148):
+
+1. **PR Stack 1 (`feat/harness-loopguard-verify`, base: `feat/harness-bench`):**
+   - Unverified-edit pre-completion nudge (if files were written/edited since the last successful `bash` command and the model stops without tool calls, inject one hidden verification reminder).
+   - Same-file edit-thrash detector (advisory step-back steer after repeated edit turns targeting the same file without breaking the cycle).
+2. **PR Stack 2 (`feat/harness-bash-headtail`, base: `feat/harness-loopguard-verify`):**
+   - 50/50 head+tail output truncation for `bash` (preserves first failure/traceback header alongside final summary while still spilling full output to a temp file).
+3. **PR Stack 3 (`feat/harness-context-pruning`, base: `feat/harness-bash-headtail`):**
+   - Model-free stale tool-result middle pruning before full compaction + clearer `codemode` batching guidance in `prompts/system.md`.
+4. **PR Stack 4 (`feat/harness-bash-bg`, base: `feat/harness-context-pruning`):**
+   - Evaluate and implement non-destructive background/output handling for slow shell commands if it fits cleanly within PiG's tool contract.

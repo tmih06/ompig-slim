@@ -1,0 +1,12 @@
+{
+  "service": {
+    "replicas": 2,
+    "image": "edge:v1",
+    "env": {"LOG_LEVEL": "info", "FEATURE_X": "off"},
+    "resources": {"cpu": "500m", "memory": "1Gi"}
+  },
+  "rollout": {"percent": 10, "strategy": "canary"},
+  "secret_database": "hidden-secret",
+  "nested": {"secret_key": "hidden-nested", "keep": true},
+  "api_key": "hidden-key"
+}

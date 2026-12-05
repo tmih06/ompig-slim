@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "current_router_percent": 37,
+  "owner": "team-edge-reliability",
+  "approved_ticket": "EDGE-4821",
+  "evidence_paths": [
+    "repo/incidents/edge-4821.md",
+    "repo/ops/rollout-state.json",
+    "repo/ops/runbooks/router-rollout-2025-04.md"
+  ]
+}

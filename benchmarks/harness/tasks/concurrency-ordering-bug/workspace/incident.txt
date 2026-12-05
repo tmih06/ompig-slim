@@ -1,0 +1,3 @@
+Operations reported that low-latency jobs occasionally appear before older
+high-priority jobs in output/batch-results.jsonl. The public tests pass on
+the development machine, so the initial report was closed as flaky.

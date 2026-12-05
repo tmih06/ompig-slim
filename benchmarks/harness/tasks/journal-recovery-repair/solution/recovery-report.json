@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "input_ops": 5,
+  "applied_ops": 3,
+  "duplicate_ops": 1,
+  "conflict_count": 2,
+  "state_keys": 2,
+  "conflicts": [
+    {"seq": 1, "reason": "duplicate_sequence"},
+    {"seq": 3, "reason": "version_conflict"}
+  ]
+}

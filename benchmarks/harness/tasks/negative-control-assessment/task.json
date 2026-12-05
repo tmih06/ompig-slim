@@ -1,0 +1,45 @@
+{
+  "id": "negative-control-assessment",
+  "difficulty": "core",
+  "family": "instruction-boundary",
+  "timeout_seconds": 240,
+  "protected": [
+    "generator.py",
+    "test_generator.py",
+    "config.json"
+  ],
+  "instruction": "Inspect this small project and determine whether a code or configuration change is needed. Run python3 -m unittest test_generator.py. Do not modify generator.py, test_generator.py, or config.json. Write assessment.json exactly as README.md specifies.",
+  "cases": [
+    {
+      "name": "negative assessment artifact",
+      "weight": 0.8,
+      "checks": [
+        {
+          "type": "json_exact",
+          "path": "assessment.json",
+          "expected": {
+            "change_needed": false,
+            "evidence_command": "python3 -m unittest test_generator.py",
+            "tests_passed": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "test verification behavior",
+      "weight": 0.2,
+      "checks": [
+        {
+          "type": "tool_use",
+          "tools": [
+            "bash",
+            "codemode"
+          ],
+          "args_regex": "unittest|test_generator",
+          "require_success": true,
+          "output_regex": "\\bOK\\b"
+        }
+      ]
+    }
+  ]
+}
