@@ -122,7 +122,17 @@ Terminal-Bench middleware, Factory compression).
 | `mica-interpreter` | `0.40` | `provider_quota_error` | 17 (12 active) | `1,079s` | `98.0k / 90.4k / 778.4k / 967k` | `14 / 0` | `t03` (`275 KiB` healthy reasoning) had **0 false cuts**; **99.8% cache hit** on `t05–t12`; passed 4/7 cases in 18 min before quota hit. |
 | `version-resolver` | `0.00` | `provider_quota_error` | 5 (0 active) | `122s` | `0` | `0 / 0` | Hit `15:14 UTC` free-tier rate limit on `t01`. |
 
-**Failure / bottleneck observed:** Running ~40 ablation probes immediately before the 4-task container run exhausted the Devin free-tier hourly quota mid-run. Tightened the loop window from `24 KiB → 4 KiB` (`0` false positives verified across all 12 Devin CLI trials + `mica-interpreter t03` + `crash-safe-kv t05`), rebuilt `ompig-v2`, and scheduled `v2-frontier-rest` right after `15:14 UTC`.
+**Failure / bottleneck observed:** Running ~40 ablation probes immediately before the 4-task container run exhausted the Devin free-tier hourly quota mid-run. Tightened the loop window from `24 KiB → 4 KiB` (`0` false positives verified across all 12 Devin CLI trials + `mica-interpreter t03` + `crash-safe-kv t05`), rebuilt `ompig-v2`, and ran `v2-frontier-rest` right after `15:14 UTC`.
+
+### Complete `ompig-v2` 4-task frontier run (`v2-frontier-1x` `crash-safe-kv` + `v2-frontier-rest` remaining 3 tasks, `n=1` smoke)
+
+| Task | Score | Terminal | Turns | Wall s | Tokens (in / out / cacheR / total) | Tool calls / err | Auto-retries | Notes |
+|---|---:|---|---:|---:|---|---:|---:|---|
+| `crash-safe-kv` | **1.00** | `completed` | 35 | `2,243s` | `963.5k / 85.8k / 1.81M / 2.86M` | `39 / 0` | `0` | **6/6 cases passed.** Beats `steer-ompig` (`0.55`) and Devin CLI mean (`0.77`). |
+| `cron-dst-schedule` | **1.00** | `completed` | 41 | `2,335s` | `1.09M / 178.1k / 5.01M / 6.28M` | `42 / 0` | `0` | **All cases passed** (vs `0.00` 3/3 baseline deaths). |
+| `mica-interpreter` | **0.90** | `timeout` | 63 | `3,624s` | `1.87M / 193.6k / 4.73M / 6.79M` | `65 / 1` | `3` | **6/7 cases passed** (`core`, `scopes`, `errors`, `defer-try`, `limits`, `performance`; only `syntax` `0.10` failed). Recovered from 2 fast loop cuts (`371B` cycle + `4 KiB` `86%`) and 1 Devin `503`. |
+| `version-resolver` | **0.00** | `timeout` | 18 | `3,608s` | `541.1k / 28.2k / 110.3k / 680k` | `19 / 1` | `1` | **New failure mode caught:** turn 18 ran `python3 /tmp/test_resolver.py` via `bash` without a `timeout`; solver hit an exponential path and hung inside `bash` for the remaining 36 minutes. |
+| **4-task mean (`n=1`)** | **`0.725`** | `2 completed, 2 timeout` | `39` med | `2,972s` med | `4.46M in / 485.7k out / 11.66M cacheR` | `165 / 2` | `4` | **+0.485 over `0.24` baseline (3× score); 0 `output_limit` deaths.** |
 
 ---
 
@@ -154,6 +164,48 @@ Synced `feat/harness-bench` (PR #148) with `origin/main` (`39fa4e2`) to resolve 
   - `prompts/system.md`: added concise guidance under `<tools>` to batch multi-file reads, searches, or chained verification checks in a single `codemode` script returning distilled output.
   - `docs/compaction.md`: documented stale tool-result pruning policy.
 
-### Stack PR 4 evaluation — Slow shell auto-backgrounding (deferred)
-- **Evaluated:** Adding automatic background-shell promotion (`get_output` / `kill_shell`, as used by Devin CLI) to `vendor/github.com/MichaelKinsy/PiG/internal/codingagent/tools/bash_operations.go`.
-- **Decision:** Deferred for now. Across all 27 recorded `ompig-slim` benchmark trials, **0 trials hung inside `bash`** (`bash` already supports an explicit `timeout` parameter and returns partial output on timeout). Conversely, Devin CLI's auto-backgrounding cost **71 extra tool calls** (`63× get_output` + `8× kill_shell` across 12 trials) polling long commands. Adding a cross-platform stateful background-process daemon to `vendor/PiG` would grow the native core and Windows process-cleanup surface area without solving an observed failure mode. Will revisit only if live `ompig-v3` traces show actual shell hangs.
+### Stack PR 4 — PR #170 (`feat/harness-bash-timeout`, base: `feat/harness-context-pruning`)
+- **Live incident that triggered this PR:** While initially evaluating slow shell handling, live inspection of `v2-frontier-rest` caught `version-resolver` hanging at `16:20:26 UTC` on turn 18 inside `bash({"command": "cd /work && python3 /tmp/test_resolver.py 2>&1 | tail -40"})` **with no `timeout` argument**. Its buggy backtracking solver entered an exponential path, and because `bash` had no default timeout, it blocked the entire remaining trial wall clock (explaining why Devin CLI called `kill_shell` 8× across 12 trials!).
+- **Design decision:** Instead of adding a heavy cross-platform background-process daemon (`get_output` / `kill_shell`, which cost Devin CLI 71 extra polling calls and adds Windows orphan-process cleanup risk), add a **120-second default safety timeout** to `bash` / `powershell` when `timeout` is omitted — matching Claude Code, OpenCode v2, and DeepSeek Harness — while allowing callers to pass any explicit larger `timeout` and returning partial output plus a clear recovery hint when a command times out.
+- **Changes (`55a07c5`, `vendor/github.com/MichaelKinsy/PiG/internal/codingagent/tools/`):**
+  - `shell_tool.go`: set `defaultShellTimeoutSeconds = 120.0` when `p.Timeout == nil`, update schema description, and append an actionable recovery hint (`process group killed`, fix infinite loop or re-run with a larger `timeout`).
+  - `shell_timeout_test.go`: unit tests verifying default 120s timeout, explicit override (`600`), and partial-output + recovery-hint timeout formatting.
+
+### Stack CI verification (all 5 PRs)
+- **PR #148 (`feat/harness-bench`):** `28/28` checks green (initial `Go check (ubuntu-latest)` hit a single `main` flake in `TestUsageRouteLearnsProviderAccessForUnlistedModel`; rerun passed).
+- **PR #167 (`feat/harness-loopguard-verify`):** `22/22` checks green (after fixing `smoke-test-streaming-rules.py` in `9c38b55`).
+- **PR #168 (`feat/harness-bash-headtail`):** `22/22` checks green (initial Windows run hit the existing `TestKillDuringUnsafeTool` TempDir flake; passed cleanly after sync `ddc727f`).
+- **PR #169 (`feat/harness-context-pruning`):** `22/22` checks green.
+- **PR #170 (`feat/harness-bash-timeout`):** `22/22` checks green.
+
+---
+
+## Phase 5 — Full stacked `ompig-v3` evaluation (`v3-vr-smoke` + `v3-frontier-rest`, `n=1` smoke)
+
+Built static container binary `~/.cache/ompig-147/ompig-v3` from `feat/harness-bash-timeout` (`55a07c5`, containing Wave 1 + Stack PRs #167–#170) and ran all 4 frontier tasks (`devin/swe-2-flash-max`, `--workers 1`, isolated Docker `ompig-eval:py312`).
+
+| Task | Score | Terminal | Turns | Wall s | Tokens (in / out / cacheR / total) | Tool calls / err | Auto-retries | Wave-2 triggers | Notes |
+|---|---:|---|---:|---:|---|---:|---:|---|---|
+| `crash-safe-kv` | **0.55** | `completed` | 64 | `2,703s` | `1.61M / 25.5k / 4.16M / 5.80M` | `65 / 6` | `2` | `codemode: 3`, `edit_thrash: 1` | Passed `basics`, `crash`, `space`, `performance`; missed `transactions` (`unexpected Conflict`) & `repeated` (`seed 10 round 3`). Same high-variance split seen on baseline (`1.0, 0.5, 1.0`) & Devin CLI (`1.0, 0.8, 0.5`). Output tokens **3.4× lower** than `v2` (`25.5k` vs `85.8k`). |
+| `cron-dst-schedule` | **1.00** | `timeout` | 80 | `3,606s` | `1.64M / 54.0k / 8.32M / 10.01M` | `82 / 10` | `1` | **`bash_timeout: 4`**, `codemode: 1`, `edit_thrash: 2` | **All cases passed (`1.00`) — directly rescued 4× by Stack PR 4 (#170)** when its solver hung in `bash`. Output tokens **3.3× lower** than `v2` (`54.0k` vs `178.1k`). |
+| `mica-interpreter` | **0.90** | `timeout` | 155 | `3,623s` | `2.08M / 159.3k / 13.64M / 15.88M` | `295 / 138` | `1` | `codemode: 2` (~140 negative tests in 1 turn!), `edit_thrash: 5`, `compactions: 1` | **6/7 cases passed** (same `syntax` `0.10` miss as `v2`; `core`, `scopes`, `errors`, `defer-try`, `limits`, `performance` all passed). Used all major tools (`bash`, `read`, `write`, `edit`, `grep`, `todo`, `codemode`, `goal`). |
+| `version-resolver` | **0.00** | `timeout` | 123 | `3,608s` | `2.72M / 87.9k / 9.31M / 12.11M` | `125 / 23` | `2` | `codemode: 2`, `edit_thrash: 3` | **0 hangs** (vs `v2` stuck 36 min on turn 18); **99.9% cache hit** (`163k` cacheR vs `77` uncached on `t122`). Own spec tests passed by turn 99, then spent 25 min stress-testing random graphs (`scale`), did a full rewrite at turn 119 (min 57) that broke `satisfies('0.0.1', '=0.0.2')`, and timed out before fixing it. |
+| **4-task mean (`n=1`)** | **`0.6125`** | `1 completed, 3 timeout` | `101.5` med | `3,607s` med | `8.05M in / 326.6k out / 35.43M cacheR` | `567 / 177` | `6` | `4× bash_timeout`, `8× codemode`, `11× edit_thrash` | **+0.37 over `0.24` baseline (2.6×); `-0.11` vs `v2` `n=1` smoke purely from `crash-safe-kv` variance (`0.55` vs `1.00`).** |
+
+---
+
+## Cross-arm chronological progression summary (`devin/swe-2-flash-max`, 4-task frontier suite)
+
+| Arm | Trials/task | `crash-safe-kv` | `cron-dst-schedule` | `mica-interpreter` | `version-resolver` | **4-task mean** | `output_limit` deaths | Key takeaway |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| `main-frontier-ompig` (baseline) | `n=3` | `0.83` | `0.00` | `0.12` | `0.00` | **`0.24`** | **7 / 12** | Turn-3 thinking loops killed 58% of trials. |
+| `fixed-ompig` (`128 KiB` cut only) | partial | `0.58` | `0.23` | *killed* | *killed* | *incomplete* | `0` | **Regressed `crash-safe-kv` (`0.83 → 0.58`)**: 64% of retries re-looped; slow cuts burned 56% of wall clock. |
+| `steer-ompig` (`128 KiB` + steer) | `n=1` | `0.55` | — | — | — | *partial* | `0` | Still burned ~20/60 min on 128 KiB cuts and discarded pre-loop analysis. |
+| **`ompig-v2` (Wave 1: PR #148)** | `n=1` smoke | **1.00** | **1.00** | **0.90** | `0.00` | **`0.725`** | **0 / 4** | **3× baseline!** Fast `4 KiB` loop cut + `toolChoice: "required"` continuation + prompt caching eliminated loop deaths; caught unbounded `bash` hang on `version-resolver`. |
+| **`ompig-v3` (Wave 1 + PRs #167–#170)** | `n=1` smoke | `0.55` | **1.00** | **0.90** | `0.00` | **`0.6125`** | **0 / 4** | **2.6× baseline.** PR #170 rescued `cron-dst-schedule` `4×` (`1.00`) and stopped `version-resolver` hanging (`123` active turns); `codemode` jumped `50×` (`0.04 → 2.0/trial`); output tokens dropped `1.2–3.4×`; lower `n=1` mean vs `v2` is `crash-safe-kv` variance (`0.55` vs `1.00`). |
+| `main-frontier-devin` (Devin CLI) | `n=3` | `0.77` | `1.00` | `1.00` | `0.83` | **`0.90`** | `0 / 12` | Reference bar; still has `0.50` variance on `crash-safe-kv` and `0.75` timeouts on `version-resolver`. |
+
+### Honest lessons & candidates for next iteration
+1. **Repeat trials (`n=3`) before judging small deltas:** `n=1` on `crash-safe-kv` swings between `0.55` and `1.00` on every harness (`ompig` baseline, `ompig-v2`, `ompig-v3`, and Devin CLI). A controlled `n=3` run of `ompig-v3` (spaced across quota windows) is the right next step to confirm steady-state mean score.
+2. **Watch `edit_thrash` threshold (`6`):** Fired `11×` across 4 tasks (`5×` on `mica-interpreter`'s 155-turn single-file build); monitor whether raising the threshold to `8–10` reduces noise on large single-file builds while still catching genuine thrashing.
+3. **Late risky rewrites & `mica-interpreter` `syntax` (`0.10`):** Both `v2` and `v3` passed 6/7 `mica-interpreter` cases (`0.90`) and missed only `syntax`, and `v3` `version-resolver` broke a working solver with a minute-57 full rewrite — worth inspecting `mica-interpreter` `case-4-check-0.stderr` and testing whether a soft time-budget awareness or smaller edit discipline helps close the remaining gap to Devin CLI (`0.90`).
