@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"ompig-slim/internal/agentstate"
 	"ompig-slim/internal/broker"
+	"ompig-slim/internal/contextprune"
 	"ompig-slim/internal/loopguard"
 	"ompig-slim/internal/modelauthor"
 	"ompig-slim/internal/modelcontext"
@@ -142,6 +143,9 @@ func main() {
 			},
 			extension.NamedInlineExtension{
 				Name: "tool-call-loop-guard", Factory: loopguard.Extension, Hidden: true,
+			},
+			extension.NamedInlineExtension{
+				Name: "context-prune", Factory: contextprune.Extension, Hidden: true,
 			},
 			extension.NamedInlineExtension{
 				Name: "goal", Factory: goalext.Extension, Hidden: true,
