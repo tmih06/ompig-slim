@@ -13,6 +13,7 @@ package contextprune
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -149,6 +150,22 @@ func (p *pruner) estimateAll(messages []extension.AgentMessage) ([]int, int) {
 
 func (p *pruner) markOldResults(messages []extension.AgentMessage, msgTokens []int, totalTokens, targetTokens int) {
 	protectedStart := p.protectedTailStart(messages, msgTokens)
+	superseded := findSupersededReads(messages)
+	// First reclaim superseded file reads (files later edited, written, or
+	// re-read) so outdated snapshots leave context before unique results.
+	totalTokens = p.markPass(messages, msgTokens, protectedStart, totalTokens, targetTokens, superseded, true)
+	if totalTokens > targetTokens {
+		p.markPass(messages, msgTokens, protectedStart, totalTokens, targetTokens, superseded, false)
+	}
+}
+
+func (p *pruner) markPass(
+	messages []extension.AgentMessage,
+	msgTokens []int,
+	protectedStart, totalTokens, targetTokens int,
+	superseded map[string]string,
+	supersededOnly bool,
+) int {
 	for i := 0; i < protectedStart && totalTokens > targetTokens; i++ {
 		tr := messages[i].ToolResult
 		if tr == nil || tr.ToolCallID == "" {
@@ -157,11 +174,20 @@ func (p *pruner) markOldResults(messages []extension.AgentMessage, msgTokens []i
 		if _, already := p.pruned[tr.ToolCallID]; already {
 			continue
 		}
+		supersededPath, isSuperseded := superseded[tr.ToolCallID]
+		if supersededOnly && !isSuperseded {
+			continue
+		}
 		textBytes, lineCount, ok := prunableTextStats(tr, p.cfg.minPruneBytes)
 		if !ok {
 			continue
 		}
-		placeholder := formatPlaceholder(tr.ToolName, textBytes, lineCount)
+		var placeholder string
+		if isSuperseded {
+			placeholder = formatSupersededPlaceholder(supersededPath, textBytes, lineCount)
+		} else {
+			placeholder = formatPlaceholder(tr.ToolName, textBytes, lineCount)
+		}
 		savedTokens := msgTokens[i] - estimateBytesTokens(len(placeholder))
 		if savedTokens <= 0 {
 			continue
@@ -172,6 +198,64 @@ func (p *pruner) markOldResults(messages []extension.AgentMessage, msgTokens []i
 		p.pruned[tr.ToolCallID] = placeholder
 		totalTokens -= savedTokens
 	}
+	return totalTokens
+}
+
+type callPathInfo struct {
+	tool string
+	path string
+}
+
+// findSupersededReads maps tool-call IDs of earlier `read` calls to their
+// cleaned file path whenever a later message in the transcript edited, wrote,
+// or re-read the same path.
+func findSupersededReads(messages []extension.AgentMessage) map[string]string {
+	callPaths := make(map[string]callPathInfo)
+	latestTouch := make(map[string]int)
+	for i, msg := range messages {
+		if msg.Assistant == nil {
+			continue
+		}
+		for _, block := range msg.Assistant.Content {
+			call, ok := block.(ai.ToolCall)
+			if !ok || call.ID == "" {
+				continue
+			}
+			if call.Name != "read" && call.Name != "edit" && call.Name != "write" {
+				continue
+			}
+			rawPath, ok := call.Arguments["path"].(string)
+			if !ok || strings.TrimSpace(rawPath) == "" {
+				continue
+			}
+			clean := filepath.Clean(rawPath)
+			callPaths[call.ID] = callPathInfo{tool: call.Name, path: clean}
+			latestTouch[clean] = i
+		}
+	}
+	if len(callPaths) == 0 {
+		return nil
+	}
+	superseded := make(map[string]string)
+	for i, msg := range messages {
+		if msg.Assistant == nil {
+			continue
+		}
+		for _, block := range msg.Assistant.Content {
+			call, ok := block.(ai.ToolCall)
+			if !ok || call.Name != "read" {
+				continue
+			}
+			info, exists := callPaths[call.ID]
+			if !exists {
+				continue
+			}
+			if latestTouch[info.path] > i {
+				superseded[call.ID] = info.path
+			}
+		}
+	}
+	return superseded
 }
 
 func (p *pruner) materialize(messages []extension.AgentMessage) ([]extension.AgentMessage, bool) {
@@ -239,6 +323,13 @@ func formatPlaceholder(toolName string, textBytes, lines int) string {
 	return fmt.Sprintf(
 		"[Output pruned to save context: %s result (~%s, %d lines). Re-run the tool if you need the full content again.]",
 		name, formatApproxSize(textBytes), lines,
+	)
+}
+
+func formatSupersededPlaceholder(path string, textBytes, lines int) string {
+	return fmt.Sprintf(
+		"[Superseded read pruned to save context: %s (~%s, %d lines) was later edited or re-read. Re-read if needed.]",
+		path, formatApproxSize(textBytes), lines,
 	)
 }
 

@@ -211,3 +211,13 @@ Built static container binary `~/.cache/ompig-147/ompig-v3` from `feat/harness-b
    - **Fix (`internal/loopguard/thrash.go`):** Gate `edit-thrash-redirect` on **failing shell feedback** (`>= 2` failing `bash`/`powershell` runs since the last passing shell check) and reset per-file edit counts on every passing shell check. Softened wording to focus on root-cause fixes rather than nudging full rewrites.
 2. **Controlled `n=3` confirmation benchmark (`ompig-v4`):** Run all 4 frontier tasks at `--trials 3 --workers 1` (`12` trials total) to measure steady-state mean score with reduced variance and clean CPU isolation.
 3. **Model/spec nuance (`mica-interpreter` `syntax` `0.10`):** Both `v2` and `v3` missed the exact same `syntax` test case (lexer reported unterminated string on line 3 before parser reported stray `}` on line 2) — pure model spec nuance, not a harness issue.
+
+---
+
+## Phase 6 — Wave 3 trace-driven stack (PRs #172–#174, built while `v4-frontier-3x` runs)
+
+Forensic audit of the first 8 completed `v4-frontier-3x` trials (`1,154` turns) against Devin CLI (`main-frontier-devin`) revealed why `ompig-v4` used 2–3× more turns (`92–255` vs `33–80`) and triggered `5` full LLM compactions (vs Devin CLI's `0`): `85` solo `todo`-only turns + `17+` `todo` schema errors, `20+` unmatched `edit` failures forcing extra `read` turns, `123` repeat-file `read`s, and `94.8%` single-call turns.
+
+- **Stack PR 6 — PR #172 (`feat/harness-todo-ergonomics`, base: `feat/harness-thrash-precision`):** Accept singular `task` on `todo` `init`/`append`, strip rendered `[in_progress]`/`[pending]` status tags on fallback lookup, and update `prompts/system.md` to pair `todo` updates with real work, batch multi-hunk edits into `edits[]`, and keep files runnable after every step.
+- **Stack PR 7 — PR #173 (`feat/harness-edit-recovery`, base: `feat/harness-todo-ergonomics`):** Add strictly unique uniform-indentation-shifted fallback matching in `edit_indent.go` and append a bounded 7-line source excerpt around the top candidate on unmatched `edit` errors so the model can retry without an extra `read` turn.
+- **Stack PR 8 — `feat/harness-prune-superseded` (base: `feat/harness-edit-recovery`):** Prioritize pruning superseded `read` tool results (files later edited, written, or re-read) before unique tool outputs when a cache watermark triggers in `internal/contextprune`.

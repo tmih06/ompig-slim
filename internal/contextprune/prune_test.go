@@ -187,3 +187,56 @@ func TestExtensionRegistersContextHandler(t *testing.T) {
 		t.Fatalf("expected oldest huge result pruned, got len=%d", len(got))
 	}
 }
+
+func assistantCallMsg(id, name, path string) extension.AgentMessage {
+	return extension.AgentMessage{
+		Assistant: &agent.AssistantMessage{
+			Role: "assistant",
+			Content: []ai.AssistantContentBlock{
+				ai.ToolCall{ID: id, Name: name, Arguments: map[string]any{"path": path}},
+			},
+		},
+	}
+}
+
+func TestPrunerPrioritizesSupersededReadsOverUniqueOutputs(t *testing.T) {
+	p := pruner{cfg: policy{
+		triggerPercent:        50,
+		targetPercent:         42,
+		minTriggerTokens:      400,
+		keepRecentTokens:      150,
+		keepRecentToolResults: 2,
+		minPruneBytes:         200,
+	}}
+	bigBash := strings.Repeat("test-log\n", 120) // ~1080B (~270 tok)
+	bigRead := strings.Repeat("old-code\n", 120) // ~1080B (~270 tok)
+	recent := strings.Repeat("recent\n", 80)     // ~560B (~140 tok)
+
+	msgs := []extension.AgentMessage{
+		userMsg("fix mica.py"),
+		// Older unique bash output (index 1)
+		toolMsg("tc_bash_old", "bash", bigBash),
+		// Later read of mica.py (index 3) that gets superseded by an edit at index 4
+		assistantCallMsg("tc_read_old", "read", "./mica.py"),
+		toolMsg("tc_read_old", "read", bigRead),
+		assistantCallMsg("tc_edit", "edit", "mica.py"),
+		toolMsg("tc_edit", "edit", "Successfully replaced 1 block(s) in mica.py."),
+		// Protected recent tail
+		toolMsg("tc_tail_1", "bash", recent),
+		toolMsg("tc_tail_2", "bash", recent),
+	}
+
+	// Window 1600 -> trigger 800, target 672. Current total ~860 tokens.
+	// Pruning ONLY tc_read_old (~240 tok saved) drops total below 672,
+	// so the earlier unique bash output (tc_bash_old) must stay intact.
+	updated, changed := p.apply(msgs, 1_600)
+	if !changed {
+		t.Fatal("expected pruning to trigger")
+	}
+	if got := updated[1].ToolResult.Content[0].(ai.TextContent).Text; got != bigBash {
+		t.Fatalf("earlier unique bash output should remain intact while superseded read is pruned first; got %q", got)
+	}
+	if got := updated[3].ToolResult.Content[0].(ai.TextContent).Text; !strings.Contains(got, "Superseded read pruned to save context: mica.py") {
+		t.Fatalf("expected superseded read placeholder, got %q", got)
+	}
+}
