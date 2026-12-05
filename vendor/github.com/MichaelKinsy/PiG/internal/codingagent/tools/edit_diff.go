@@ -206,6 +206,10 @@ func applyEditsToNormalizedContent(normalizedContent string, edits []editEntry, 
 	for i, e := range normEdits {
 		m := fuzzyFindText(base, e.OldText)
 		if !m.found {
+			if fallback, ok := findUniqueIndentShiftedEdit(baseContent, i, e.OldText, e.NewText); ok {
+				matched = append(matched, fallback)
+				continue
+			}
 			return appliedEditsResult{}, fmt.Errorf("%w%s", notFoundErr(path, i, len(normEdits)), editCandidates(original, e.OldText, path, false))
 		}
 		// Count in baseContent (or its fuzzy normalization, same as upstream).
@@ -412,6 +416,9 @@ func editCandidates(content *fuzzyContent, oldText, path string, duplicate bool)
 				break
 			}
 		}
+	}
+	if !duplicate {
+		appendCandidateSnippet(&message, content.text, path, lines[0])
 	}
 	return message.String()
 }
