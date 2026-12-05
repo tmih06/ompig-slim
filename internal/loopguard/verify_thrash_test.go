@@ -27,18 +27,19 @@ func TestVerifyTrackerTracksCodeEditsAndClearsOnBash(t *testing.T) {
 		BoundaryState: extension.BoundaryState{Outcome: extension.AgentActivityCompleted},
 	}
 
-	// Quick 1-2 turn writes with no prior shell command do not nudge.
+	// Non-shell edit-only sessions (even multi-turn ones like tool-recovery
+	// fixtures or --tools read,edit,write runs) must settle without a shell nudge.
 	v.observe(completedTurn("write", map[string]any{"path": "README.md"}, false))
-	if _, ok := v.beforeSettle(settle); ok {
-		t.Fatal("doc-only edit should not trigger unverified-edits nudge")
-	}
 	v.observe(completedTurn("write", map[string]any{"path": "app.py"}, false))
+	v.observe(completedTurn("edit", map[string]any{"path": "app.py"}, false))
+	v.observe(completedTurn("edit", map[string]any{"path": "app.py"}, false))
 	if _, ok := v.beforeSettle(settle); ok {
-		t.Fatal("2-turn write without shell history should not trigger nudge")
+		t.Fatal("multi-turn edit session with no shell history should not trigger shell nudge")
 	}
 
-	// Once the run reaches multi-step work (3+ tool turns), unverified code
-	// edits trigger one nudge, then allow settlement if the model stops again.
+	// Once a session uses a shell command, subsequent unverified code edits
+	// trigger one nudge, then allow settlement if the model stops again.
+	v.observe(completedTurn("bash", map[string]any{"command": "pytest"}, true))
 	v.observe(completedTurn("edit", map[string]any{"path": "app.py"}, false))
 	res, ok := v.beforeSettle(settle)
 	if !ok || res.Continue == nil || !*res.Continue || res.Entries == nil || len(*res.Entries) != 1 {
@@ -81,6 +82,7 @@ func TestVerifyTrackerNudgesAfterFailingShellEvenOnTwoTurns(t *testing.T) {
 
 func TestVerifyTrackerSkipsQuestionAndAlreadyContinuing(t *testing.T) {
 	var v verifyTracker
+	v.observe(completedTurn("bash", map[string]any{"command": "pytest"}, true))
 	v.observe(completedTurn("edit", map[string]any{"path": "store.py"}, false))
 	v.observe(extension.TurnEndEvent{
 		BoundaryState: &extension.BoundaryState{Outcome: extension.AgentActivityCompleted},
@@ -99,6 +101,7 @@ func TestVerifyTrackerSkipsQuestionAndAlreadyContinuing(t *testing.T) {
 	}
 
 	v.reset()
+	v.observe(completedTurn("bash", map[string]any{"command": "pytest"}, true))
 	v.observe(completedTurn("edit", map[string]any{"path": "store.py"}, false))
 	alreadyContinuing := &extension.AgentBeforeSettleEvent{
 		Type:          "agent_before_settle",
@@ -227,6 +230,9 @@ func TestVerifyAndThrashResetOnAgentStart(t *testing.T) {
 	ctx := context.Background()
 	api := &captureAPI{}
 	if err := Extension(api); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := api.end(ctx, completedTurn("bash", map[string]any{"command": "pytest"}, true)); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < editThrashThreshold-1; i++ {

@@ -12,17 +12,16 @@ import (
 )
 
 const (
-	verifyCustomType   = "unverified-edits-reminder"
-	maxVerifyNudges    = 2
-	maxVerifyPaths     = 5
-	minVerifyToolTurns = 3
+	verifyCustomType = "unverified-edits-reminder"
+	maxVerifyNudges  = 2
+	maxVerifyPaths   = 5
 )
 
 // verifyTracker remembers modified non-doc files that have not yet been
-// followed by a successful shell verification command in the current run.
+// followed by a successful shell verification command in a run that uses the
+// shell.
 type verifyTracker struct {
 	unverified        map[string]struct{}
-	toolTurns         int
 	sawShell          bool
 	nudges            int
 	nudgedBatch       bool
@@ -39,7 +38,6 @@ func (v *verifyTracker) observe(event extension.TurnEndEvent) {
 	if len(calls) == 0 {
 		return
 	}
-	v.toolTurns++
 	byID := make(map[string]agent.ToolResultMessage, len(event.ToolResults))
 	for _, result := range event.ToolResults {
 		byID[result.ToolCallID] = result
@@ -105,7 +103,7 @@ func (v *verifyTracker) beforeSettle(event *extension.AgentBeforeSettleEvent) (e
 	if len(v.unverified) == 0 || v.nudgedBatch || v.nudges >= maxVerifyNudges {
 		return extension.AgentBeforeSettleEventResult{}, false
 	}
-	if !v.sawShell && v.toolTurns < minVerifyToolTurns {
+	if !v.sawShell {
 		return extension.AgentBeforeSettleEventResult{}, false
 	}
 	if endsWithQuestion(v.lastAssistantText) {
