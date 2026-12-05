@@ -18,16 +18,15 @@ every subsequent edit.
 
 ## Unverified-edit pre-completion check
 
-When a multi-step run (at least three tool-using turns, or any run that already
-invoked `bash`/`powershell`) modifies non-documentation files (`edit`/`write`,
-excluding `.md`, `.markdown`, `.txt`, `.rst`, `.adoc`) and attempts to finish
-without a successful shell verification command (`bash`/`powershell`) afterward,
+When a run that has invoked `bash`/`powershell` modifies non-documentation files
+(`edit`/`write`, excluding `.md`, `.markdown`, `.txt`, `.rst`, `.adoc`) and
+attempts to finish without a successful shell verification command afterward,
 the settlement hook injects one hidden `unverified-edits-reminder` message and
-continues the run so the model can run checks before finishing. Quick one- or
-two-turn file writes with no prior shell command settle immediately. It also
-skips runs that end with a question to the user, skips when another handler
-already continues the run, and nudges at most once per unverified edit batch
-(capped at two nudges per run) so it never loops.
+continues the run so the model can re-run checks before finishing. Runs that
+never invoke a shell command (including edit-only and no-shell sessions) settle
+immediately. It also skips runs that end with a question to the user, skips when
+another handler already continues the run, and nudges at most once per
+unverified edit batch (capped at two nudges per run) so it never loops.
 
 ## Identical calls
 
