@@ -138,9 +138,14 @@ Stacked sequentially on top of `feat/harness-bench` (PR #148):
   - `guard.go` + `guard_test.go` + `verify_thrash_test.go`: wired both trackers into `loopguard.Extension` with reset on `OnAgentStart`, added unit tests and real-`coding.Session` integration tests (`go test -race ./internal/loopguard`, `golangci-lint`, `semgrep`).
 - **Pending live measurement:** Will be evaluated together with the full Wave-2 stack (`ompig-v3`) once `v2-frontier-rest` completes.
 
+### Stack PR 2 — `feat/harness-bash-headtail` (base: `feat/harness-loopguard-verify`)
+- **Goal:** Preserve BOTH the opening failure/traceback header AND the final summary when `bash`/`powershell` output exceeds `2000` lines or `50 KB` (Codex CLI & Claude Code head+tail pattern; previously tail-only truncation dropped the first error in long pytest/compiler outputs).
+- **Changes (`vendor/github.com/MichaelKinsy/PiG/internal/codingagent/tools/`):**
+  - `output_accumulator.go`: keep a bounded UTF-8-safe `head` prefix (`maxBytes/2 + 2` bytes) alongside the rolling `tail`. When output is truncated and both halves fit whole lines with middle lines omitted, `Snapshot` emits a 50/50 head+tail split around `[... N lines omitted ...]` while still spilling the complete raw stream to the temp file; single gigantic lines fall back cleanly to `LastLinePartial` tail truncation.
+  - `shell_tool.go`: update `formatShellOutput` notice to `[Showing first H and last T of N lines ...]` when head+tail split is active, and update the shell tool description.
+  - `output_accumulator_headtail_test.go`: unit + `BashTool.Execute` tests covering line-limit split, byte-limit split across multi-byte UTF-8 chunks, single-line fallback, and full temp-file integrity.
+
 ### Upcoming PRs in the stack
-2. **PR Stack 2 (`feat/harness-bash-headtail`, base: `feat/harness-loopguard-verify`):**
-   - 50/50 head+tail output truncation for `bash` (preserves first failure/traceback header alongside final summary while still spilling full output to a temp file).
 3. **PR Stack 3 (`feat/harness-context-pruning`, base: `feat/harness-bash-headtail`):**
    - Model-free stale tool-result middle pruning before full compaction + clearer `codemode` batching guidance in `prompts/system.md`.
 4. **PR Stack 4 (`feat/harness-bash-bg`, base: `feat/harness-context-pruning`):**

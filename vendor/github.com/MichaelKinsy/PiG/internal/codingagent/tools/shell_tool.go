@@ -72,7 +72,7 @@ func shellToolSchema(name, shellName string, exposeSessionEnvironment bool) ai.T
 		Name:             name,
 		PromptGuidelines: guidelines,
 		Description: "Execute a " + shellName + " command in the current working directory. Returns stdout and stderr. " +
-			"Output is truncated to last " + strconv.Itoa(DefaultMaxLinesUpstream) + " lines or " +
+			"Output is truncated to first and last lines up to " + strconv.Itoa(DefaultMaxLinesUpstream) + " lines or " +
 			strconv.Itoa(DefaultMaxBytesUpstream/1024) + "KB (whichever is hit first). " +
 			"If truncated, full output is saved to a temp file. Optionally provide a timeout in seconds.",
 		ConstrainedSampling: strictToolSampling(),
@@ -273,6 +273,16 @@ func formatShellOutput(snapshot OutputSnapshot, lastLineBytes int, emptyText str
 	startLine := tr.TotalLines - tr.OutputLines + 1
 	endLine := tr.TotalLines
 	switch {
+	case snapshot.HeadLines > 0 && snapshot.TailLines > 0 && tr.TruncatedBy == "lines":
+		text += fmt.Sprintf("\n\n[Showing first %d and last %d of %d lines. Full output: %s]",
+			snapshot.HeadLines, snapshot.TailLines, tr.TotalLines, snapshot.FullOutputPath)
+	case snapshot.HeadLines > 0 && snapshot.TailLines > 0:
+		limitBytes := tr.MaxBytes
+		if limitBytes <= 0 {
+			limitBytes = DefaultMaxBytesUpstream
+		}
+		text += fmt.Sprintf("\n\n[Showing first %d and last %d of %d lines (%s limit). Full output: %s]",
+			snapshot.HeadLines, snapshot.TailLines, tr.TotalLines, FormatSize(limitBytes), snapshot.FullOutputPath)
 	case tr.LastLinePartial:
 		text += fmt.Sprintf("\n\n[Showing last %s of line %d (line is %s). Full output: %s]",
 			FormatSize(tr.OutputBytes), endLine, FormatSize(lastLineBytes), snapshot.FullOutputPath)
