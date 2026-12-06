@@ -61,8 +61,9 @@ restored the installed executable. The updater reports the recovery path when
 rollback fails. Rerunning the PowerShell installer restores a backup-only install
 before staging another release. Updates share a byte-range lock with the installer.
 A process whose installed version changed must restart before updating again.
-Channel selection is saved only after successful replacement. Release lookup,
-downloads, and SDK staging share a five-minute deadline.
+Channel selection is saved after a successful update, including an up-to-date
+no-op. Failed lookups, downloads, and replacements keep the previous selection.
+Release lookup, downloads, and SDK staging share a five-minute deadline.
 
 Unix atomic replacement and directory-flush guarantees do not apply to Windows.
 Durable assignment files are flushed before rename, but Windows does not provide
