@@ -133,7 +133,18 @@ class SelfUpdateTests(unittest.TestCase):
         self.assertIn("Updated ompig-slim", result.stdout)
 
     def test_beta_selection_is_remembered(self):
-        """A second plain update uses beta even with a newer stable available."""
+        self.install()
+        self.server.publish("v99.0.0-beta.9", release_archive(self.payload))
+        result = self.run_binary("upgrade", "--channel", "beta")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("channel=beta", (self.home / ".pi/ompig-slim-install").read_text())
+        self.server.publish("v99.0.0-beta.10", release_fixture.archive_bytes(
+            release_fixture.script_payload("99.0.0-beta.10")))
+        result = self.run_binary("update")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.installed_version(), "99.0.0-beta.10")
+
+    def test_beta_channel_tracks_the_newest_release_overall(self):
         self.install()
         self.server.publish("v99.0.0-beta.9", release_archive(self.payload))
         result = self.run_binary("upgrade", "--channel", "beta")
@@ -144,7 +155,7 @@ class SelfUpdateTests(unittest.TestCase):
             release_fixture.script_payload("99.0.0-beta.10")))
         result = self.run_binary("update")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(self.installed_version(), "99.0.0-beta.10")
+        self.assertEqual(self.installed_version(), "100.0.0")
 
     def test_explicit_stable_overrides_saved_beta(self):
         """Switching to stable persists the selection after replacement."""
@@ -161,7 +172,6 @@ class SelfUpdateTests(unittest.TestCase):
         self.assertNotIn("channel=beta", marker.read_text())
 
     def test_failed_switch_does_not_save_channel(self):
-        """No published beta must not change the default stable selection."""
         self.install()
         marker = self.home / ".pi/ompig-slim-install"
         before = marker.read_bytes()

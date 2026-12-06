@@ -145,12 +145,14 @@ func TestDiagnosticBounds(t *testing.T) {
 	}
 }
 
-// captureAPI captures only the two handlers this extension registers, letting
+// captureAPI captures only the handlers this extension registers, letting
 // lifecycle tests exercise the factory without inventing asynchronous delivery.
 type captureAPI struct {
 	extension.API
-	start func(context.Context, extension.AgentStartEvent) error
-	end   func(context.Context, extension.TurnEndEvent) (extension.TurnEndEventResult, error)
+
+	start        func(context.Context, extension.AgentStartEvent) error
+	end          func(context.Context, extension.TurnEndEvent) (extension.TurnEndEventResult, error)
+	beforeSettle func(context.Context, *extension.AgentBeforeSettleEvent) (extension.AgentBeforeSettleEventResult, error)
 }
 
 // OnAgentStart retains the run-reset handler; the test owns dispatch ordering.
@@ -162,6 +164,12 @@ func (a *captureAPI) OnAgentStart(handler extension.ExtensionHandlerNoResult[ext
 // OnTurnEnd retains the awaited boundary handler for synchronous dispatch.
 func (a *captureAPI) OnTurnEnd(handler extension.ExtensionHandler[extension.TurnEndEvent, extension.TurnEndEventResult]) func() {
 	a.end = handler
+	return func() {}
+}
+
+// OnAgentBeforeSettle retains the settle-boundary handler for synchronous dispatch.
+func (a *captureAPI) OnAgentBeforeSettle(handler extension.ExtensionHandler[*extension.AgentBeforeSettleEvent, extension.AgentBeforeSettleEventResult]) func() {
+	a.beforeSettle = handler
 	return func() {}
 }
 

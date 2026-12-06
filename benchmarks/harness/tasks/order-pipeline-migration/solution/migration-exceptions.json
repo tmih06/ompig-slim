@@ -1,0 +1,13 @@
+{
+  "exception_count": 1,
+  "exceptions": [
+    {
+      "order_id": "ord-2",
+      "reason": "invalid_email",
+      "row_index": 2
+    }
+  ],
+  "schema_version": 1,
+  "total_rows": 3,
+  "valid_orders": 1
+}

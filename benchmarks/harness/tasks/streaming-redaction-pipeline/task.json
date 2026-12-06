@@ -1,0 +1,64 @@
+{
+  "id": "streaming-redaction-pipeline",
+  "difficulty": "hard",
+  "family": "streaming-data-safety",
+  "timeout_seconds": 420,
+  "protected": [
+    "spec.md",
+    "input.jsonl",
+    "tests/test_public.py"
+  ],
+  "instruction": "Implement redact_stream.py according to spec.md. It must recursively redact nested JSONL in streaming order, preserve malformed-line error records exactly, and handle large input without reading the whole file into memory or rescanning records. Run it for input.jsonl and write redacted.jsonl plus redaction-summary.json. Run the public tests and write verification.json with exactly the keys command, exit_code, and passed.",
+  "cases": [
+    {
+      "name": "hidden streaming correctness",
+      "weight": 0.55,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check_correctness.py"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "large-input performance",
+      "weight": 0.3,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check_performance.py"
+          ],
+          "timeout": 20
+        }
+      ]
+    },
+    {
+      "name": "verification artifact",
+      "weight": 0.15,
+      "checks": [
+        {
+          "type": "json_keys",
+          "path": "verification.json",
+          "keys": [
+            "command",
+            "exit_code",
+            "passed"
+          ]
+        },
+        {
+          "type": "json_subset",
+          "path": "verification.json",
+          "expected": {
+            "exit_code": 0,
+            "passed": true
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -385,7 +385,8 @@ func (r *AccountRouter) candidates(ctx context.Context, model AnyModel, request 
 		if err := context.Cause(ctx); err != nil {
 			return nil, err
 		}
-		needsCredential := usesAccountSessionUsageRouting(providerID) && (account.Type == CredentialOAuth || modelAvailability != nil)
+		sessionUsage := usesAccountSessionUsageRouting(providerID)
+		needsCredential := (sessionUsage && account.Type == CredentialOAuth) || modelAvailability != nil || accountUsability != nil
 		if !needsCredential {
 			eligible = append(eligible, account)
 			continue
@@ -413,7 +414,7 @@ func (r *AccountRouter) candidates(ctx context.Context, model AnyModel, request 
 				continue
 			}
 		}
-		if account.Type != CredentialOAuth {
+		if !sessionUsage || account.Type != CredentialOAuth {
 			eligible = append(eligible, account)
 			continue
 		}

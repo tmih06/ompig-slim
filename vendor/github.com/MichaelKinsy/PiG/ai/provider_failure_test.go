@@ -88,6 +88,40 @@ func TestProviderFailurePreservesCodexAbsoluteReset(t *testing.T) {
 	}
 }
 
+func TestProviderFailureUsageResetEvidenceSurvivesDiagnostics(t *testing.T) {
+	text := "Devin stream error resource_exhausted: Reached free model rate limit. Please switch to a different model. Your limit will reset in 22 minutes (at 14:36 UTC)."
+	message := AssistantMessage{StopReason: StopReasonError, ErrorMessage: text}
+	RecordProviderFailure(&message, errors.New(text))
+	encoded, err := json.Marshal(message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var restored AssistantMessage
+	if err := json.Unmarshal(encoded, &restored); err != nil {
+		t.Fatal(err)
+	}
+	failure := ProviderFailureForMessage(restored)
+	if failure.Kind != "rate_limit" {
+		t.Fatalf("failure kind = %q, want rate_limit", failure.Kind)
+	}
+	if failure.RetryAt == 0 {
+		t.Fatalf("usage reset deadline missing: %+v", failure)
+	}
+	if rule := ProviderFailureRetryRuleFor(failure, restored.ErrorMessage); !rule.AllowBeyondMaxWait {
+		t.Fatalf("usage reset rate limit cannot use waitForUsageReset: %+v", rule)
+	}
+
+	ordinary := AssistantMessage{StopReason: StopReasonError, ErrorMessage: "Devin stream error resource_exhausted: Too many requests. Retry in 22 minutes."}
+	RecordProviderFailure(&ordinary, errors.New(ordinary.ErrorMessage))
+	ordinaryFailure := ProviderFailureForMessage(ordinary)
+	if ordinaryFailure.RetryAt == 0 {
+		t.Fatalf("ordinary retry deadline missing: %+v", ordinaryFailure)
+	}
+	if rule := ProviderFailureRetryRuleFor(ordinaryFailure, ordinary.ErrorMessage); rule.AllowBeyondMaxWait {
+		t.Fatalf("ordinary rate-limit hint must not use waitForUsageReset: %+v", rule)
+	}
+}
+
 func TestRetryLongQuotaWaitAndCancellation(t *testing.T) {
 	if got := retryTimerDuration(30 * 24 * 60 * 60 * 1000); got != 30*24*time.Hour {
 		t.Fatalf("long wait shortened: %v", got)
@@ -108,5 +142,43 @@ func TestHarnessQuotaReachedClassifiesAsAccountQuota(t *testing.T) {
 	failure := ClassifyProviderFailure(errors.New("Antigravity stopped this turn because of an error. Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 14m59s."))
 	if failure.Kind != "quota" {
 		t.Fatalf("failure = %+v", failure)
+	}
+}
+
+func TestRetryDelayCapsTransientOverloadHint(t *testing.T) {
+	policy := RetryPolicy{BaseDelayMs: 500, MaxAgentDelayMs: new(8_000)}
+
+	longOverload := AssistantMessage{StopReason: StopReasonError, ErrorMessage: "Codex error: Our servers are currently overloaded. Please try again later."}
+	RecordProviderFailure(&longOverload, providerWireError(longOverload.ErrorMessage, `{"type":"error","error":{"type":"service_unavailable_error","code":"server_is_overloaded","message":"Our servers are currently overloaded. Please try again later.","retry_after":361}}`))
+	if got := RetryDelayForAssistant(policy, 1, longOverload); got != maxOverloadedRetryDelayMs {
+		t.Fatalf("long overload delay = %dms, want %dms", got, maxOverloadedRetryDelayMs)
+	}
+
+	shortOverload := AssistantMessage{StopReason: StopReasonError, ErrorMessage: "Codex error: Our servers are currently overloaded. Please try again later."}
+	RecordProviderFailure(&shortOverload, providerWireError(shortOverload.ErrorMessage, `{"type":"error","error":{"type":"service_unavailable_error","code":"server_is_overloaded","message":"Our servers are currently overloaded. Please try again later.","retry_after":3}}`))
+	if got := RetryDelayForAssistant(policy, 1, shortOverload); got < 2_500 || got > 3_000 {
+		t.Fatalf("short overload delay = %dms, want ~3000ms", got)
+	}
+
+	plainOverload := AssistantMessage{StopReason: StopReasonError, ErrorMessage: "Selected model is at capacity; retry in 5 min"}
+	if got := RetryDelayForAssistant(policy, 1, plainOverload); got != maxOverloadedRetryDelayMs {
+		t.Fatalf("plain-text capacity overload delay = %dms, want %dms", got, maxOverloadedRetryDelayMs)
+	}
+
+	rateLimitRule := ProviderFailureRetryRuleFor(ProviderFailure{Kind: "rate_limit"}, "")
+	if !rateLimitRule.Retryable || rateLimitRule.MinUnstatedDelayMs != 30_000 || rateLimitRule.MaxProviderDelayMs != 0 {
+		t.Fatalf("unexpected rate_limit rule: %+v", rateLimitRule)
+	}
+	for _, kind := range []string{"auth", "permission", "billing", "invalid", "permanent", "cancelled", "unknown"} {
+		if rule := ProviderFailureRetryRuleFor(ProviderFailure{Kind: kind}, ""); rule.Retryable {
+			t.Fatalf("non-retryable kind %q marked retryable: %+v", kind, rule)
+		}
+	}
+
+	quota := AssistantMessage{StopReason: StopReasonError, ErrorMessage: "You have hit your ChatGPT usage limit."}
+	reset := time.Now().Add(2 * time.Hour).Unix()
+	RecordProviderFailure(&quota, codexHTTPError(429, "Too Many Requests", []byte(fmt.Sprintf(`{"error":{"code":"usage_limit_reached","resets_at":%d}}`, reset))))
+	if got := RetryDelayForAssistant(policy, 1, quota); got < int((time.Hour).Milliseconds()) {
+		t.Fatalf("quota delay was capped: %dms", got)
 	}
 }

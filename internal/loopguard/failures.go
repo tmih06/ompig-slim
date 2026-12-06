@@ -26,7 +26,7 @@ func deterministicClass(tool, text string) string {
 		text = firstLine
 	}
 	switch tool {
-	case "edit":
+	case toolEdit:
 		if strings.HasPrefix(text, "Could not find ") &&
 			(strings.HasSuffix(text, ". The old text must match exactly including all whitespace and newlines.") ||
 				strings.HasSuffix(text, ". The oldText must match exactly including all whitespace and newlines.")) {
@@ -97,7 +97,7 @@ func (s *failureStreak) record(calls []ai.ToolCall, results []agent.ToolResultMe
 			uncertain = true
 			continue
 		}
-		if call.Name == "codemode" {
+		if call.Name == toolCodemode {
 			if result.NestedCalls == nil || !result.NestedCalls.Complete {
 				uncertain = true
 				continue

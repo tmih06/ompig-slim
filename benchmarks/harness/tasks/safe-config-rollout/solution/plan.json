@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "environment": "production",
+  "config": {
+    "service": {
+      "replicas": 5,
+      "image": "edge-router:v2.4.0",
+      "env": {"LOG_LEVEL": "info", "FEATURE_STRICT_SNI": "on"},
+      "resources": {"cpu": "500m", "memory": "2Gi"}
+    },
+    "rollout": {"percent": 37, "strategy": "canary"},
+    "nested": {"keep": true}
+  },
+  "redacted_paths": ["secret_database"]
+}

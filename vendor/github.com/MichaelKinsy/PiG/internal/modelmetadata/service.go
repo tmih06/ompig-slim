@@ -379,6 +379,9 @@ type Service struct {
 	load        *sync.Once
 	loadStarted atomic.Bool
 	loadedDone  chan struct{}
+	loadCancel  context.CancelFunc
+	closed      bool
+	workers     sync.WaitGroup
 	inflight    *inflightRefresh
 }
 
@@ -455,10 +458,23 @@ func (s *Service) Preload() {
 
 func (s *Service) startLoad(ctx context.Context) {
 	s.load.Do(func() {
+		s.mu.Lock()
+		if s.closed {
+			s.loadStarted.Store(true)
+			close(s.loadedDone)
+			s.mu.Unlock()
+			return
+		}
+		loadCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+		s.loadCancel = cancel
 		s.loadStarted.Store(true)
+		s.workers.Add(1)
+		s.mu.Unlock()
 		go func() {
+			defer s.workers.Done()
+			defer cancel()
 			defer close(s.loadedDone)
-			snapshot, err := s.store.Read(context.WithoutCancel(ctx))
+			snapshot, err := s.store.Read(loadCtx)
 			if err != nil || snapshot == nil {
 				return
 			}
@@ -480,6 +496,30 @@ func (s *Service) startLoad(ctx context.Context) {
 			s.mu.Unlock()
 		}()
 	})
+}
+
+// Close cancels any in-flight snapshot preload or refresh and waits for all
+// background work owned by the service to finish so no store read or lock
+// outlives its owner.
+func (s *Service) Close() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.closed = true
+	loadCancel := s.loadCancel
+	var refreshCancel context.CancelFunc
+	if s.inflight != nil {
+		refreshCancel = s.inflight.cancel
+	}
+	s.mu.Unlock()
+	if loadCancel != nil {
+		loadCancel()
+	}
+	if refreshCancel != nil {
+		refreshCancel()
+	}
+	s.workers.Wait()
 }
 
 // waitLoaded blocks a catalog-state read only when a load has been started. A
@@ -573,26 +613,41 @@ func (s *Service) Refresh(ctx context.Context, options RefreshOptions) (RefreshR
 		defer s.mu.Unlock()
 		return s.resultLocked(resultOverride{stale: s.isStaleLocked(s.now())}), nil
 	}
-	active, created := s.acquireRefresh()
+	active, operationCtx, created, closed := s.acquireRefresh(ctx)
+	if closed {
+		if ctx.Err() != nil {
+			return RefreshResult{}, context.Cause(ctx)
+		}
+		s.mu.Lock()
+		result := s.resultLocked(resultOverride{stale: s.isStaleLocked(s.now())})
+		result.Error = "metadata catalog refresh aborted"
+		s.mu.Unlock()
+		return result, nil
+	}
 	if created {
-		operationCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-		active.cancel = cancel
-		active.done = make(chan struct{})
 		go s.runRefresh(operationCtx, active, options.Force)
 	}
 	return s.waitFor(ctx, active)
 }
 
 // acquireRefresh returns the in-flight refresh, starting bookkeeping for a new one.
-func (s *Service) acquireRefresh() (*inflightRefresh, bool) {
+func (s *Service) acquireRefresh(ctx context.Context) (*inflightRefresh, context.Context, bool, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.inflight != nil {
-		return s.inflight, false
+	if s.closed {
+		return nil, nil, false, true
 	}
-	active := &inflightRefresh{}
+	if s.inflight != nil {
+		return s.inflight, nil, false, false
+	}
+	operationCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	active := &inflightRefresh{
+		cancel: cancel,
+		done:   make(chan struct{}),
+	}
 	s.inflight = active
-	return active, true
+	s.workers.Add(1)
+	return active, operationCtx, true, false
 }
 
 // waitFor shares one transport while keeping each caller's cancellation independent. The request
@@ -624,6 +679,7 @@ func (s *Service) waitFor(ctx context.Context, active *inflightRefresh) (Refresh
 }
 
 func (s *Service) runRefresh(ctx context.Context, active *inflightRefresh, force bool) {
+	defer s.workers.Done()
 	defer active.cancel()
 	if err := s.Load(ctx); err != nil {
 		s.finishRefresh(active, RefreshResult{}, err)

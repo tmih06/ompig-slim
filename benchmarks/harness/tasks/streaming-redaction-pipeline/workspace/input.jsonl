@@ -1,0 +1,4 @@
+{"id":"r1","password":"pw","nested":{"token":"abc","keep":1}}
+{"id":"r2","items":[{"api_key":"key","value":2}],"secret_note":"x"}
+not json
+["array",{"secret_inner":"yes","safe":"no"}]

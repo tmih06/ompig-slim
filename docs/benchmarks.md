@@ -14,7 +14,7 @@ OMP and Pi have separate npm manifests and integrity-checked lockfiles under `be
 Separate dependency trees make installed-footprint comparisons meaningful and avoid sharing one baseline's dependencies with another.
 No globally installed CLI is used.
 
-Pi uses its maintained package scope because the deprecated `@mariozechner` package has no security-fixed release. OMP retains its CLI pin with a `puppeteer-core` 25.17.0 override: this upgrades Chromium BiDi to a version that supports patched Zod 4 instead of forcing Zod 4 into a Zod 3 consumer. Both dependency trees must pass `npm audit`. The measurements below were retested on 2026-11-12 against these current baselines.
+Pi uses its maintained package scope because the deprecated `@mariozechner` package has no security-fixed release. OMP retains its CLI pin with a `puppeteer-core` 25.17.0 override: this upgrades Chromium BiDi to a version that supports patched Zod 4 instead of forcing Zod 4 into a Zod 3 consumer. Both baselines also override `ws` to 8.23.1, and Pi overrides `cross-spawn` to 7.1.2 and `minimatch` to 11.0.10, because the pinned releases require versions with published advisories. Both dependency trees must pass `npm audit`. The measurements below were retested on 2026-11-12 against these current baselines.
 
 ## Workload and assertions
 

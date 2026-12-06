@@ -8,12 +8,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"ompig-slim/internal/workdesk"
+	"ompig-slim/internal/nightshiftworker"
 )
 
 const staleSummary = "## Goal\nFinish the work.\n\n## Constraints & Preferences\n- (none)\n\n## Progress\n### Done\n- [x] everything the assignment asked for\n\n### In Progress\n- [ ] create counter.txt\n\n## Next Steps\n1. Report completion\n"
@@ -97,7 +98,7 @@ func TestCompactionReportsNewestCommittedProgress(t *testing.T) {
 		}
 	})
 	var out bytes.Buffer
-	if err := workdesk.Run(context.Background(), []string{"run", "--state", state, "--cwd", cwd, "--model", "desk-fixture/fixture", "--request-id", "compact-1", "Finish the fixture"}, &out); err != nil {
+	if err := runWorker(context.Background(), []string{"run", "--state", state, "--cwd", cwd, "--model", "desk-fixture/fixture", "--request-id", "compact-1", "Finish the fixture"}, &out); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
 	if summaries.Load() < 2 || revisions.Load() != 2 {
@@ -143,7 +144,14 @@ func TestCompactionReportsNewestCommittedProgress(t *testing.T) {
 	if !strings.Contains(text, "filler") {
 		t.Error("recent tool output was not kept")
 	}
-	var result workdesk.Result
+	// Compaction summaries are stored as user messages, but nobody sent them.
+	events := fileEvents(t, filepath.Join(state, "events.jsonl"))
+	if got := inputs(events); !slices.Equal(got, []string{"compact-1 Finish the fixture"}) {
+		t.Errorf("inputs after compaction = %q", got)
+	}
+	var result struct {
+		Progress nightshiftworker.ProgressView `json:"progress"`
+	}
 	if err := json.Unmarshal(out.Bytes(), &result); err != nil {
 		t.Fatal(err)
 	}
@@ -153,6 +161,7 @@ func TestCompactionReportsNewestCommittedProgress(t *testing.T) {
 }
 
 func TestResumeAfterCompactionKeepsCommitments(t *testing.T) {
+	t.Setenv("OMPIG_WORKDESK_WORKER", "1")
 	check := `test "$(cat counter.txt)" = x && test "$(cat result.txt)" = fixed && printf checked > checked.txt`
 	var summaries, fillers atomic.Int32
 	var progressDone, wroteDone, held, implemented, checked atomic.Bool

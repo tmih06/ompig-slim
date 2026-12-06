@@ -1,0 +1,10 @@
+{
+  "service": {
+    "replicas": 5,
+    "env": {"FEATURE_X": "on"},
+    "resources": {"memory": "2Gi"}
+  },
+  "rollout": {"percent": 37},
+  "nested": {"secret_key": null},
+  "api_key": null
+}

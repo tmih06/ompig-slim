@@ -1,0 +1,4 @@
+2025-03-18T13:54:02Z api-server v5.18.0 deploy completed
+2025-03-18T14:03:11Z edge-router v2.4.1 deploy completed
+2025-03-18T14:05:29Z inventory-worker v1.9.3 deploy completed
+2025-03-18T14:31:07Z metrics-collector v0.8.8 deploy completed

@@ -1,0 +1,7 @@
+tx_id,type,amount,currency,account,reference
+T001,sale,100.00,USD,acct-1,R1
+T002,refund,25.00,USD,acct-1,R1
+T003,fee,2.50,USD,acct-1,
+T004,sale,50.00,EUR,acct-2,R2
+T005,sale,not-a-number,USD,acct-3,R3
+T006,chargeback,10.00,USD,acct-1,R1

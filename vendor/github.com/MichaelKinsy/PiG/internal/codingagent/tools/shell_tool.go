@@ -18,9 +18,15 @@ import (
 	"github.com/MichaelKinsy/PiG/internal/jsnumber"
 )
 
+// defaultShellTimeoutSeconds bounds shell commands that omit an explicit
+// timeout so a hanging test or infinite loop cannot stall an entire run.
+// Matches Claude Code, OpenCode v2, and DeepSeek Harness; callers can override
+// it with an explicit larger timeout for slow builds or tests.
+const defaultShellTimeoutSeconds = 120.0
+
 // shellParams is the shell tool input (upstream bashSchema): a command and an
 // optional timeout in seconds. Timeout is a pointer because upstream rejects
-// an explicit zero or negative timeout while an omitted one means none.
+// an explicit zero or negative timeout while an omitted one uses the default.
 type shellParams struct {
 	Command string   `json:"command"`
 	Timeout *float64 `json:"timeout"`
@@ -72,13 +78,13 @@ func shellToolSchema(name, shellName string, exposeSessionEnvironment bool) ai.T
 		Name:             name,
 		PromptGuidelines: guidelines,
 		Description: "Execute a " + shellName + " command in the current working directory. Returns stdout and stderr. " +
-			"Output is truncated to last " + strconv.Itoa(DefaultMaxLinesUpstream) + " lines or " +
+			"Output is truncated to first and last lines up to " + strconv.Itoa(DefaultMaxLinesUpstream) + " lines or " +
 			strconv.Itoa(DefaultMaxBytesUpstream/1024) + "KB (whichever is hit first). " +
 			"If truncated, full output is saved to a temp file. Optionally provide a timeout in seconds.",
 		ConstrainedSampling: strictToolSampling(),
 	}, `{"type":"object","required":["command"],"properties":{
 		"command":{"type":"string","description":"Shell command to execute"},
-		"timeout":{"type":"number","description":"Timeout in seconds (optional, no default timeout)"}
+		"timeout":{"type":"number","description":"Timeout in seconds (optional, defaults to 120 seconds; pass a larger value for long-running builds or tests)"}
 	}}`)
 }
 
@@ -189,6 +195,12 @@ func executeShellTool(ctx context.Context, cwd string, cfg shellToolConfig, rawP
 		return snapshot
 	}
 
+	timeout := p.Timeout
+	if timeout == nil {
+		defaultTimeout := defaultShellTimeoutSeconds
+		timeout = &defaultTimeout
+	}
+
 	startedAt := time.Now()
 	result, err := cfg.operations.Exec(ctx, command, cwd, BashOperationsExecOptions{
 		OnData: func(data []byte) {
@@ -202,7 +214,7 @@ func executeShellTool(ctx context.Context, cwd string, cfg shellToolConfig, rawP
 				updates.schedule()
 			}
 		},
-		Timeout: p.Timeout,
+		Timeout: timeout,
 		Env:     env,
 	})
 	if err != nil {
@@ -212,7 +224,8 @@ func executeShellTool(ctx context.Context, cwd string, cfg shellToolConfig, rawP
 		case msg == "aborted":
 			return shellToolError(appendShellStatus(text, "Command aborted")), nil
 		case strings.HasPrefix(msg, "timeout:"):
-			return shellToolError(appendShellStatus(text, "Command timed out after "+strings.TrimPrefix(msg, "timeout:")+" seconds")), nil
+			secs := strings.TrimPrefix(msg, "timeout:")
+			return shellToolError(appendShellStatus(text, "Command timed out after "+secs+" seconds (process group killed). If your code hit an infinite loop or exponential path, fix it; if the command legitimately needs longer, re-run with a larger timeout parameter.")), nil
 		default:
 			return shellToolError(msg), nil
 		}
@@ -273,6 +286,16 @@ func formatShellOutput(snapshot OutputSnapshot, lastLineBytes int, emptyText str
 	startLine := tr.TotalLines - tr.OutputLines + 1
 	endLine := tr.TotalLines
 	switch {
+	case snapshot.HeadLines > 0 && snapshot.TailLines > 0 && tr.TruncatedBy == "lines":
+		text += fmt.Sprintf("\n\n[Showing first %d and last %d of %d lines. Full output: %s]",
+			snapshot.HeadLines, snapshot.TailLines, tr.TotalLines, snapshot.FullOutputPath)
+	case snapshot.HeadLines > 0 && snapshot.TailLines > 0:
+		limitBytes := tr.MaxBytes
+		if limitBytes <= 0 {
+			limitBytes = DefaultMaxBytesUpstream
+		}
+		text += fmt.Sprintf("\n\n[Showing first %d and last %d of %d lines (%s limit). Full output: %s]",
+			snapshot.HeadLines, snapshot.TailLines, tr.TotalLines, FormatSize(limitBytes), snapshot.FullOutputPath)
 	case tr.LastLinePartial:
 		text += fmt.Sprintf("\n\n[Showing last %s of line %d (line is %s). Full output: %s]",
 			FormatSize(tr.OutputBytes), endLine, FormatSize(lastLineBytes), snapshot.FullOutputPath)

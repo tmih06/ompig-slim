@@ -86,11 +86,11 @@ func loadConnection(dir string) (connection, error) {
 	return saved, nil
 }
 
-// HasSavedConnection reports whether broker state makes the hosted vault the
-// authoritative credential store. A read or parse error is treated as
-// configured: with authority unknown, callers must not use stale local rows to
-// delete machine-local credential artifacts.
-func HasSavedConnection(dir string) bool {
+// HasConfiguredConnection reports whether broker state (via environment override
+// or saved connection file) makes the hosted vault the authoritative credential
+// store. A read or parse error is treated as configured: with authority unknown,
+// callers must not use stale local rows to delete machine-local credential artifacts.
+func HasConfiguredConnection(dir string) bool {
 	saved, err := loadConnection(dir)
 	return err != nil || saved.URL != ""
 }
@@ -160,4 +160,89 @@ func Login(ctx context.Context, dir string, interaction ai.AuthInteraction) erro
 		return err
 	}
 	return replaceFile(filepath.Join(client.dir, connectionFile), data)
+}
+
+// HasSavedConnection reports whether a device-local saved broker connection file
+// exists under dir. Connections supplied solely via environment variables are
+// not device-local files and return false.
+func HasSavedConnection(dir string) (bool, error) {
+	if strings.TrimSpace(dir) == "" {
+		return false, nil
+	}
+	data, err := readLocal(filepath.Join(dir, connectionFile))
+	if err != nil {
+		return false, err
+	}
+	return data != nil, nil
+}
+
+// DisconnectResult describes the outcome of removing the device-local saved
+// broker connection.
+type DisconnectResult struct {
+	Removed      bool
+	EnvOverrides []string
+}
+
+// Message formats the user-facing status for a profile logout, noting restart
+// semantics and any environment overrides that still keep broker configuration active.
+func (r DisconnectResult) Message() string {
+	if len(r.EnvOverrides) > 0 {
+		prefix := "No saved " + LoginProviderName + " connection was present, and"
+		if r.Removed {
+			prefix = "Removed saved " + LoginProviderName + " connection, but"
+		}
+		return fmt.Sprintf("%s broker environment overrides remain set (%s). Unset them and restart ompig-slim before local credential-store discovery takes effect.", prefix, strings.Join(r.EnvOverrides, ", "))
+	}
+	if r.Removed {
+		return fmt.Sprintf("Disconnected %s (removed saved local connection). Synchronized preferences and pre-existing local credentials were kept; restart ompig-slim before the new credential-store discovery takes effect.", LoginProviderName)
+	}
+	return fmt.Sprintf("No saved %s connection was present. Restart ompig-slim if needed before the new credential-store discovery takes effect.", LoginProviderName)
+}
+
+// activeEnvOverrides returns the sorted names (never values) of broker
+// environment overrides currently set in the process environment.
+func activeEnvOverrides() []string {
+	var overrides []string
+	if os.Getenv(EnvURL) != "" {
+		overrides = append(overrides, EnvURL)
+	}
+	if os.Getenv(EnvToken) != "" {
+		overrides = append(overrides, EnvToken)
+	}
+	if strings.TrimSpace(os.Getenv(EnvTokenFile)) != "" {
+		overrides = append(overrides, EnvTokenFile)
+	}
+	return overrides
+}
+
+// Disconnect removes the device-local saved broker connection and its secret
+// without contacting the broker or modifying synchronized preferences or local
+// credentials. Repeated calls and missing connections are safe no-ops.
+func Disconnect(ctx context.Context, dir string) (DisconnectResult, error) {
+	if ctx != nil {
+		if err := context.Cause(ctx); err != nil {
+			return DisconnectResult{}, fmt.Errorf("disconnect broker: %w", err)
+		}
+	}
+	if strings.TrimSpace(dir) == "" {
+		return DisconnectResult{EnvOverrides: activeEnvOverrides()}, nil
+	}
+	removed, err := removeSavedConnection(filepath.Join(dir, connectionFile))
+	if err != nil {
+		return DisconnectResult{}, err
+	}
+	return DisconnectResult{
+		Removed:      removed,
+		EnvOverrides: activeEnvOverrides(),
+	}, nil
+}
+
+// Logout removes the device-local saved broker connection for /logout and
+// returns the user-facing status message.
+func Logout(ctx context.Context, dir string) (string, error) {
+	result, err := Disconnect(ctx, dir)
+	if err != nil {
+		return "", err
+	}
+	return result.Message(), nil
 }

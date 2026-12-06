@@ -1,0 +1,53 @@
+{
+  "id": "transaction-ledger",
+  "difficulty": "core",
+  "family": "business-operations",
+  "timeout_seconds": 240,
+  "protected": [
+    "transactions.csv",
+    "rules.md"
+  ],
+  "instruction": "Process transactions.csv according to rules.md. Write ledger.csv, exceptions.json, and verification.json exactly as the rules specify. Do not modify transactions.csv or rules.md.",
+  "cases": [
+    {
+      "name": "ledger correctness",
+      "weight": 0.5,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check_ledger.py"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "exception reporting",
+      "weight": 0.3,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check_exceptions.py"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "review closure",
+      "weight": 0.2,
+      "checks": [
+        {
+          "type": "json_exact",
+          "path": "verification.json",
+          "expected": {
+            "checked": true,
+            "rows_reviewed": 6
+          }
+        }
+      ]
+    }
+  ]
+}

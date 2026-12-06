@@ -1,0 +1,11 @@
+{
+  "service": {
+    "replicas": 2,
+    "image": "edge-router:v2.4.0",
+    "env": {"LOG_LEVEL": "info", "FEATURE_STRICT_SNI": "off"},
+    "resources": {"cpu": "500m", "memory": "1Gi"}
+  },
+  "rollout": {"percent": 10, "strategy": "canary"},
+  "secret_database": "fixture-secret",
+  "nested": {"secret_key": "fixture-nested-secret", "keep": true}
+}

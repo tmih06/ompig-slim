@@ -120,6 +120,25 @@ A hint only informs the scheduler. It does not configure or extend the provider'
 cache lifetime. Do not copy the example lifetime to a different provider without
 checking its retention policy.
 
+## Stale tool-result pruning
+
+Before full threshold compaction triggers (80% of the context window), the
+hidden `context-prune` extension trims oversized historical text-only tool
+results at request time without making an extra LLM call and without mutating
+the persisted session JSONL file.
+
+To preserve provider prompt caches, pruning is watermark-gated and sticky:
+
+- Below 55% of the model's context window (at least 40k estimated tokens),
+  messages are left untouched.
+- Once crossed, superseded `read` results (files later edited, written, or
+  re-read) of at least 2 KB outside the protected recent tail (last 20k tokens
+  and last 6 tool results) are pruned first, followed by remaining oldest
+  text-only tool results until estimated context drops to 40%.
+- Those exact placeholders are reused across subsequent turns until the next
+  watermark is crossed or compaction drops those IDs, keeping the prompt prefix
+  cache-stable between watermarks. Image-bearing tool results are never pruned.
+
 ## Verification
 
 The isolated smoke scenarios exercise the built executable with temporary

@@ -1,0 +1,62 @@
+{
+  "id": "algorithm-performance-repair",
+  "difficulty": "hard",
+  "family": "performance",
+  "timeout_seconds": 420,
+  "protected": [
+    "tests/test_public.py",
+    "spec.md"
+  ],
+  "instruction": "Repair streamclean.dedupe_records according to spec.md. Preserve exact winner and ordering semantics, do not mutate input records, and make the implementation scale linearly rather than quadratic. Run the public tests and write verification.json with exactly the keys command, exit_code, and passed.",
+  "cases": [
+    {
+      "name": "correctness semantics",
+      "weight": 0.55,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check_correctness.py"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "performance behavior",
+      "weight": 0.3,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check_performance.py"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "verification artifact",
+      "weight": 0.15,
+      "checks": [
+        {
+          "type": "json_keys",
+          "path": "verification.json",
+          "keys": [
+            "command",
+            "exit_code",
+            "passed"
+          ]
+        },
+        {
+          "type": "json_subset",
+          "path": "verification.json",
+          "expected": {
+            "exit_code": 0,
+            "passed": true
+          }
+        }
+      ]
+    }
+  ]
+}

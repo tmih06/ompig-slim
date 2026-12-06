@@ -7,6 +7,7 @@ import (
 	"ompig-slim/internal/acp"
 	"ompig-slim/internal/agentstate"
 	"ompig-slim/internal/broker"
+	"ompig-slim/internal/contextprune"
 	"ompig-slim/internal/loopguard"
 	"ompig-slim/internal/modelauthor"
 	"ompig-slim/internal/modelcontext"
@@ -33,15 +34,16 @@ import (
 	goalext "ompig-slim/internal/goalext"
 )
 
-// isDurableStatus identifies the read-only durable status fast path.
-func isDurableStatus(args []string) bool {
-	return len(args) >= 2 && args[0] == "durable" && args[1] == "status"
+// isDurableFastPath identifies durable subcommands that neither run turns nor
+// touch provider credentials (anything other than `durable run` and `durable resume`).
+func isDurableFastPath(args []string) bool {
+	return len(args) > 0 && args[0] == "durable" && (len(args) < 2 || (args[1] != "run" && args[1] != "resume"))
 }
 
 // brokerStartupNeeded reports whether normal CLI execution can use broker-backed
 // credentials. These fast paths are handled without opening the configured broker.
 func brokerStartupNeeded(args []string) bool {
-	if isDurableStatus(args) {
+	if isDurableFastPath(args) {
 		return false
 	}
 	if slices.Contains(args, "--offline") || slices.Contains(args, "--version") || slices.Contains(args, "-v") || slices.Contains(args, "--help") || slices.Contains(args, "-h") {
@@ -51,10 +53,10 @@ func brokerStartupNeeded(args []string) bool {
 }
 
 // artifactMaintenanceNeeded reports whether startup may inspect local credentials
-// to collect machine-local artifacts. Version and help fast paths never pay for
-// credential storage.
+// to collect machine-local artifacts. Version, help, and non-run durable fast paths
+// never pay for credential storage.
 func artifactMaintenanceNeeded(args []string) bool {
-	if isDurableStatus(args) {
+	if isDurableFastPath(args) {
 		return false
 	}
 	return !slices.Contains(args, "--version") && !slices.Contains(args, "-v") && !slices.Contains(args, "--help") && !slices.Contains(args, "-h")
@@ -90,7 +92,7 @@ func main() {
 		os.Exit(code)
 	}
 	agentDir := coding.DefaultAgentDir()
-	if artifactMaintenanceNeeded(args) && !broker.HasSavedConnection(agentDir) {
+	if artifactMaintenanceNeeded(args) && !broker.HasConfiguredConnection(agentDir) {
 		// A crash can sit exactly between a local credential commit and profile
 		// cleanup. Without a broker there is no later authoritative snapshot, so
 		// startup performs that reconciliation before the first harness launch.
@@ -162,38 +164,50 @@ func main() {
 		SystemPromptPreamble: prompts.System(),
 		SyncedDocuments:      syncedDocuments,
 		SyncConflicts:        syncConflicts,
-		ExtensionFactories: []extension.InlineExtension{
-			extension.NamedInlineExtension{
-				Name: "model-context", Factory: modelcontext.Extension, Hidden: true,
-			},
-			extension.NamedInlineExtension{
-				Name: "model-author", Factory: modelauthor.Extension, Hidden: true,
-			},
-			extension.NamedInlineExtension{
-				Name: "streaming-rules", Factory: streamingrules.Extension(coding.DefaultAgentDir()), Hidden: true,
-			},
-			extension.NamedInlineExtension{
-				Name: "tool-call-loop-guard", Factory: loopguard.Extension, Hidden: true,
-			},
-			extension.NamedInlineExtension{
-				Name: "goal", Factory: goalext.Extension, Hidden: true,
-			},
-			extension.NamedInlineExtension{
-				Name: "acp", Factory: harnesses.Extension, Hidden: true,
-			},
-			extension.NamedInlineExtension{
-				Name:    "agent-state",
-				Factory: agentstateext.Extension(agentstate.NewPublisher()),
-				Hidden:  true,
-			},
-		},
-		BeforeExit:      beforeExit,
-		NativeProviders: harnesses.Providers,
-		UsageProviders:  harnesses.UsageProviders,
+		ExtensionFactories:   inlineExtensions(agentDir, harnesses),
+		BeforeExit:           beforeExit,
+		NativeProviders:      harnesses.Providers,
+		UsageProviders:       harnesses.UsageProviders,
 		ProfileLogin: &cli.ProfileLoginOption{
-			ID: broker.LoginProviderID, Name: broker.LoginProviderName, Login: broker.Login,
+			ID:                 broker.LoginProviderID,
+			Name:               broker.LoginProviderName,
+			Login:              broker.Login,
+			HasSavedConnection: broker.HasSavedConnection,
+			Logout:             broker.Logout,
 		},
 	})
+}
+
+// inlineExtensions returns the hidden program extensions wired into PiG.
+func inlineExtensions(agentDir string, harnesses *acp.Manager) []extension.InlineExtension {
+	return []extension.InlineExtension{
+		extension.NamedInlineExtension{
+			Name: "model-context", Factory: modelcontext.Extension, Hidden: true,
+		},
+		extension.NamedInlineExtension{
+			Name: "model-author", Factory: modelauthor.Extension, Hidden: true,
+		},
+		extension.NamedInlineExtension{
+			Name: "streaming-rules", Factory: streamingrules.Extension(agentDir), Hidden: true,
+		},
+		extension.NamedInlineExtension{
+			Name: "tool-call-loop-guard", Factory: loopguard.Extension, Hidden: true,
+		},
+		extension.NamedInlineExtension{
+			Name: "context-prune", Factory: contextprune.Extension, Hidden: true,
+		},
+		extension.NamedInlineExtension{
+			Name: "goal", Factory: goalext.Extension, Hidden: true,
+		},
+		extension.NamedInlineExtension{
+			Name: "acp", Factory: harnesses.Extension, Hidden: true,
+		},
+		extension.NamedInlineExtension{
+			Name:    "agent-state",
+			Factory: agentstateext.Extension(agentstate.NewPublisher()),
+			Hidden:  true,
+		},
+	}
 }
 
 // newHarnesses creates the ACP harness manager, whose processes live until the

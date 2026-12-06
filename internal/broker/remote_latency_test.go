@@ -78,6 +78,7 @@ func TestRemoteLatencyIndependentPreferencesOverlap(t *testing.T) {
 // unchanged credential view and force another full token-bearing snapshot.
 func TestRemoteLatencyQuotaReadKeepsCredentialView(t *testing.T) {
 	client, host, traffic := delayedBroker(t, 50*time.Millisecond)
+	installManualClock(client)
 	if _, err := host.vault.SaveAccount(t.Context(), "fixture", nil, ai.Credential{Type: ai.CredentialAPIKey, Key: "fixture-key"}); err != nil {
 		t.Fatal(err)
 	}
@@ -102,6 +103,7 @@ func TestRemoteLatencyQuotaReadKeepsCredentialView(t *testing.T) {
 // not cache quota: a sibling's block and clear must affect the very next read.
 func TestRemoteLatencyQuotaStaysLive(t *testing.T) {
 	client, host, traffic := delayedBroker(t, 20*time.Millisecond)
+	installManualClock(client)
 	store := &remoteStore{client: client}
 	ctx := t.Context()
 	if _, err := host.vault.SaveAccount(ctx, "fixture", nil, ai.Credential{Type: ai.CredentialAPIKey, Key: "fixture-key"}); err != nil {
@@ -136,6 +138,7 @@ func TestRemoteLatencyQuotaStaysLive(t *testing.T) {
 // cross-client changes after TTL, and unavailable-host refusal with a warm view.
 func TestRemoteLatencyMutationsAndExpiryStillInvalidate(t *testing.T) {
 	client, host, _ := delayedBroker(t, 20*time.Millisecond)
+	clock := installManualClock(client)
 	store := &remoteStore{client: client}
 	ctx := t.Context()
 	for _, key := range []string{"one", "two"} {
@@ -162,12 +165,12 @@ func TestRemoteLatencyMutationsAndExpiryStillInvalidate(t *testing.T) {
 	if err := host.vault.Delete(ctx, "fixture"); err != nil {
 		t.Fatal(err)
 	}
-	// Advance the view age without a one-second sleep; no requests are in flight.
-	client.snapshotAt = time.Now().Add(-2 * snapshotCacheTTL)
+	// Advance cache time without a one-second sleep; no requests are in flight.
+	clock.Advance(2 * snapshotCacheTTL)
 	if credential, err := store.Read(ctx, "fixture"); err != nil || credential != nil {
 		t.Fatalf("expired view hid sibling logout: %v, %v", credential, err)
 	}
-	client.snapshotAt = time.Now().Add(-2 * snapshotCacheTTL)
+	clock.Advance(2 * snapshotCacheTTL)
 	if err := host.Close(); err != nil {
 		t.Fatal(err)
 	}

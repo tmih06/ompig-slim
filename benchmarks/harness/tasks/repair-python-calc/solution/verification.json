@@ -1,0 +1,1 @@
+{"command": "python3 -m unittest test_calc_public.py", "exit_code": 0, "passed": true}

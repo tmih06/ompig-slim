@@ -19,6 +19,11 @@ cd ~/code/thing && ompig-slim    # then /login, or export OPENAI_API_KEY
 | `ompig-slim @src/a.ts "explain"` | attach files or images to the prompt |
 | `ompig-slim --tools read,grep,find` | restrict the tool set for one run ([selection rules](tool-selection.md)) |
 
+In the interactive prompt, type `@diagram.png` or `@"screenshots/error state.png"`
+to attach a local image in the same submission. The Read tree shows whether
+ompig-slim attached or skipped the image. You can mix image mentions with file,
+directory, and URL mentions in one prompt.
+
 Model lists refresh automatically. Codex and Codex JSON use the signed-in accounts'
 provider roster. Other supported providers learn new models from the public catalog.
 Interactive startup uses cached lists while discovery runs in the background.
@@ -56,7 +61,9 @@ Repeat `/login` for each account; list them with `ompig-slim auth accounts --pro
 switch with `ompig-slim auth use mistral '<account-key>'`. See [Mistral account identity](mistral-account-identity.md).
 
 Slash commands: `/login` `/model` `/settings` `/usage` `/goal` `/subagents` `/compact` `/tree` `/fork` `/resume`
-`/export` `/hotkeys` `/quit`. On interactive exit, `/quit` leaves the logo, session message and tool-call
+`/export` `/hotkeys` `/quit`. `/subagents on` enables child agents for the current project —
+see [subagents](subagents.md) for enabling them everywhere and the full settings reference.
+On interactive exit, `/quit` leaves the logo, session message and tool-call
 counts, token usage, and recorded cost in your terminal. Saved sessions include a resume command.
 Use `/goal <objective>` (or `/goal set <objective>`) to start working autonomously;
 `/goal pause`, `/goal resume`, `/goal complete`, and `/goal drop` control it. An active goal continues on

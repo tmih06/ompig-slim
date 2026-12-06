@@ -59,6 +59,13 @@ func (m *Models) Refresh(ctx context.Context, options ...ModelsRefreshOptions) M
 		run := func() error {
 			overrides := ApplyAccountRequest(signal, AuthResolutionOverrides{})
 			stored, credentialErr := readProviderCredentialForOverrides(signal, m.credentials, provider.ID, overrides)
+			if stored == nil && credentialErr == nil && provider.ModelCatalog != nil && provider.Auth.APIKey != nil && !overrides.AccountKeySet {
+				if resolved, err := m.resolveRefreshCredential(signal, provider, nil, overrides); err == nil && resolved != nil {
+					if provider.ModelCatalog.Scope(provider.BaseURL, resolved).ID != "" {
+						stored = resolved
+					}
+				}
+			}
 			if err := m.runProviderRefreshPhase(provider, stored, false, nil, generation, signal); err != nil {
 				return err
 			}

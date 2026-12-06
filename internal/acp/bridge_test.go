@@ -171,17 +171,28 @@ func TestWedgedTurnAbandonsItsHarnessSession(t *testing.T) {
 	c.bridge.interruptTimeout = 200 * time.Millisecond
 	wedged := user("please WEDGE", 1)
 	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 	stream, err := c.bridge.stream(ctx, c.model, ai.NormalizeContext(ai.Context{Messages: []ai.Message{wedged}}), ai.StreamOptions{SessionID: c.session})
 	if err != nil {
 		t.Fatalf("stream: %v", err)
 	}
 	// The harness turn wedges (a subprocess it cannot interrupt). Cancelling
 	// the request must not leave the session behind: every later prompt would
-	// queue behind the wedged turn and never be answered.
-	time.Sleep(100 * time.Millisecond)
-	cancel()
-	waitCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	// queue behind the wedged turn and never be answered. Wait until the turn
+	// is actually wedged before cancelling so slow subprocess startup cannot
+	// abort before WEDGE runs and leave the replay to wedge instead.
+	waitCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer stop()
+	sawWedging := false
+	for event := range stream.Events(waitCtx) {
+		if delta, ok := event.(ai.TextDeltaEvent); ok && delta.Delta == "wedging" {
+			sawWedging = true
+			cancel()
+		}
+	}
+	if !sawWedging {
+		t.Fatal("wedged turn never started")
+	}
 	if _, err := stream.ResultContext(waitCtx); err != nil {
 		t.Fatalf("cancelled wedged turn never settled: %v", err)
 	}

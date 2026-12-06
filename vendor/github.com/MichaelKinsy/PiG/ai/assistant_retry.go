@@ -151,11 +151,20 @@ func RetryDelayMs(policy RetryPolicy, attempt int) int {
 }
 
 // Legacy provider errors and session records carry retry timing only in text.
-var providerRetryHintPattern = lazyregexp.New(`(?i)(?:retry[-_ ]after(?:[-_ ]ms)?["'\s:=~]+|try again in\s+|retry in\s+|resets? in\s+)(~\s*)?([0-9]+(?:\.[0-9]+)?)\s*(milliseconds?|ms|seconds?|s|minutes?|min|m|hours?|hr|h)?`)
+var providerRetryHintPattern = lazyregexp.New(`(?i)(?:retry[-_ ]after(?:[-_ ]ms)?["'\s:=~]+|try again in\s+|retry in\s+|(?:limits? (?:will )?)?resets? in\s+)(~\s*)?([0-9]+(?:\.[0-9]+)?)\s*(milliseconds?|ms|seconds?|s|minutes?|min|m|hours?|hr|h)?`)
 
 // ProviderRetryHintDelay parses explicit provider retry timing; zero means absent.
 func ProviderRetryHintDelay(message string) time.Duration {
-	longest := time.Duration(0)
+	return parseProviderRetryHint(message).delay
+}
+
+type providerRetryHint struct {
+	delay      time.Duration
+	usageReset bool
+}
+
+func parseProviderRetryHint(message string) providerRetryHint {
+	var hint providerRetryHint
 	for _, match := range providerRetryHintPattern.FindAllStringSubmatch(message, -1) {
 		unit := strings.ToLower(match[3])
 		scale := time.Second
@@ -170,11 +179,18 @@ func ProviderRetryHintDelay(message string) time.Duration {
 			scale = time.Millisecond
 		}
 		delay := providerDelay(match[2], scale)
-		if delay > longest {
-			longest = delay
+		if delay <= 0 {
+			continue
+		}
+		hintUsageReset := strings.Contains(strings.ToLower(match[0]), "reset")
+		if delay > hint.delay {
+			hint.delay = delay
+			hint.usageReset = hintUsageReset
+		} else if delay == hint.delay && hintUsageReset {
+			hint.usageReset = true
 		}
 	}
-	return longest
+	return hint
 }
 
 // RetryCallbacks are emitted by RetryAssistantCall around each retry. A nil

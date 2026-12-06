@@ -75,7 +75,7 @@ func TestExtractFileMentions(t *testing.T) {
 // and the ordering the card draws.
 func TestReadFileMentions(t *testing.T) {
 	cwd := mentionFixture(t)
-	mentions := ReadFileMentions(context.Background(), []string{"README.md", "src", "blob.bin", "missing.md"}, cwd)
+	mentions := ReadFileMentions(context.Background(), []string{"README.md", "src", "blob.bin", "missing.md"}, cwd).rows
 	if len(mentions) != 3 {
 		t.Fatalf("mentions = %+v; want the missing path skipped", mentions)
 	}
@@ -113,7 +113,7 @@ func TestReadFileMentionsTruncates(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cwd, "big.txt"), []byte(content.String()), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	mentions := ReadFileMentions(context.Background(), []string{"big.txt"}, cwd)
+	mentions := ReadFileMentions(context.Background(), []string{"big.txt"}, cwd).rows
 	if len(mentions) != 1 {
 		t.Fatalf("mentions = %+v", mentions)
 	}
@@ -265,14 +265,14 @@ func TestFileMentionsRoundTrip(t *testing.T) {
 // TestPrepareFileMentionsNeedsCwd keeps a session without a working directory
 // from resolving a mention against the process directory.
 func TestPrepareFileMentionsNeedsCwd(t *testing.T) {
-	if prepareFileMentions(context.Background(), "@README.md", "") != nil {
+	if prepareFileMentions(ReadFileMentions(t.Context(), ExtractFileMentions("@README.md"), ""), true, nil) != nil {
 		t.Fatal("resolved a mention without a cwd")
 	}
 	cwd := mentionFixture(t)
-	if mentions := prepareFileMentions(context.Background(), "see @README.md", cwd); mentions == nil || len(mentions.mentions) != 1 {
+	if mentions := prepareFileMentions(ReadFileMentions(t.Context(), ExtractFileMentions("see @README.md"), cwd), true, nil); mentions == nil || len(FileMentionsOf(mentions.message.Custom["details"])) != 1 {
 		t.Fatalf("mentions = %+v", mentions)
 	}
-	if prepareFileMentions(context.Background(), "nothing here", cwd) != nil {
+	if prepareFileMentions(ReadFileMentions(t.Context(), ExtractFileMentions("nothing here"), cwd), true, nil) != nil {
 		t.Fatal("unmentioned prompt produced a read")
 	}
 }
@@ -282,7 +282,7 @@ func TestPrepareFileMentionsNeedsCwd(t *testing.T) {
 func TestAppendFileMentionCard(t *testing.T) {
 	mode := &InteractiveMode{opts: InteractiveModeOptions{CWD: mentionFixture(t)}}
 	mode.chatContainer = tui.NewContainer()
-	mentions := readPromptFileMentions(context.Background(), "see @README.md and @src", mode.opts.CWD)
+	mentions := ReadFileMentions(t.Context(), []string{"README.md", "src"}, mode.opts.CWD).rows
 	if len(mentions) != 2 {
 		t.Fatalf("mentions = %+v", mentions)
 	}
@@ -311,7 +311,7 @@ func TestFileMentionCardFollowsSubmittedPrompt(t *testing.T) {
 	// Production reads this from settings (GetOutputPad defaults to one cell), so
 	// the card is indented with the prompt block it belongs to.
 	mode.outputPad = 1
-	mentions := prepareFileMentions(context.Background(), "please explain @README.md", mode.opts.CWD)
+	mentions := prepareFileMentions(ReadFileMentions(t.Context(), ExtractFileMentions("please explain @README.md"), mode.opts.CWD), true, nil)
 	if mentions == nil {
 		t.Fatal("no auto-read produced")
 	}
@@ -358,7 +358,7 @@ func TestReadURLMentions(t *testing.T) {
 	if isFileMentionURL("src/a.go") {
 		t.Fatal("a relative path was detected as a URL")
 	}
-	mentions := ReadFileMentions(context.Background(), []string{url}, t.TempDir())
+	mentions := ReadFileMentions(context.Background(), []string{url}, t.TempDir()).rows
 	if len(mentions) != 1 {
 		t.Fatalf("mentions = %+v", mentions)
 	}
@@ -386,7 +386,7 @@ func TestReadURLMentions(t *testing.T) {
 func TestReadURLMentionFailure(t *testing.T) {
 	server := httptest.NewServer(http.NotFoundHandler())
 	defer server.Close()
-	mentions := ReadFileMentions(context.Background(), []string{server.URL + "/missing"}, t.TempDir())
+	mentions := ReadFileMentions(context.Background(), []string{server.URL + "/missing"}, t.TempDir()).rows
 	if len(mentions) != 1 {
 		t.Fatalf("mentions = %+v", mentions)
 	}
@@ -410,7 +410,7 @@ func TestMentionsNeedNetwork(t *testing.T) {
 		{"read @http://example.com and @README.md", true},
 		{"nothing mentioned", false},
 	} {
-		if got := mentionsNeedNetwork(tc.prompt); got != tc.want {
+		if got := mentionsNeedNetwork(ExtractFileMentions(tc.prompt)); got != tc.want {
 			t.Errorf("%q: needsNetwork = %t, want %t", tc.prompt, got, tc.want)
 		}
 	}
@@ -426,8 +426,12 @@ func TestPrepareFileMentionsKeepsURLWithoutCwd(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	mentions := prepareFileMentions(context.Background(), "see @"+server.URL+"/x and @README.md", "")
-	if mentions == nil || len(mentions.mentions) != 1 || !mentions.mentions[0].IsURL {
+	mentions := prepareFileMentions(ReadFileMentions(t.Context(), ExtractFileMentions("see @"+server.URL+"/x and @README.md"), ""), true, nil)
+	if mentions == nil {
+		t.Fatal("the URL mention was dropped")
+	}
+	rows := FileMentionsOf(mentions.message.Custom["details"])
+	if len(rows) != 1 || !rows[0].IsURL {
 		t.Fatalf("mentions = %+v", mentions)
 	}
 }
@@ -538,15 +542,15 @@ func TestDeliverPromptReadsOffLoop(t *testing.T) {
 // the prompt before the model has read the files it named.
 func TestQueuedPromptMessagesPairing(t *testing.T) {
 	cwd := mentionFixture(t)
-	mentions := prepareFileMentions(context.Background(), "read @README.md", cwd)
+	mentions := prepareFileMentions(ReadFileMentions(t.Context(), ExtractFileMentions("read @README.md"), cwd), true, nil)
 	if mentions == nil {
 		t.Fatal("no auto-read produced")
 	}
-	alone := queuedPromptMessages("plain prompt", nil, nil)
+	alone := promptMessages(promptContent("plain prompt", nil), nil)
 	if len(alone) != 1 || alone[0].User == nil {
 		t.Fatalf("a prompt without mentions = %+v; want one user message", alone)
 	}
-	paired := queuedPromptMessages("read @README.md", nil, mentions)
+	paired := promptMessages(promptContent("read @README.md", nil), mentions)
 	if len(paired) != 2 || paired[0].User == nil || paired[1].Custom == nil {
 		t.Fatalf("a prompt with mentions = %+v; want the user message then its read", paired)
 	}

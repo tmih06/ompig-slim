@@ -1,0 +1,31 @@
+{
+  "id": "cross-artifact-evidence",
+  "difficulty": "hard",
+  "family": "evidence-synthesis",
+  "timeout_seconds": 360,
+  "protected": [
+    "evidence/deploys.log",
+    "evidence/alerts/alertmanager.jsonl",
+    "evidence/services/edge-router.log",
+    "evidence/experiments.md",
+    "evidence/previous_incident.md",
+    "evidence/metrics/snapshot.txt",
+    "README.md"
+  ],
+  "instruction": "Analyze only the local evidence under evidence/ and write analysis.json in the workspace root using the exact schema in README.md. Identify the first customer-facing mobile TLS failure, the triggering deploy, the mechanism, the rollback target, and the minimal evidence paths. Do not edit evidence files.",
+  "cases": [
+    {
+      "name": "exact incident synthesis",
+      "weight": 1.0,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check_core.py"
+          ]
+        }
+      ]
+    }
+  ]
+}

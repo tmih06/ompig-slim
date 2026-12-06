@@ -83,14 +83,14 @@ def package_files(platform, machine):
     return files
 
 
-def write_archive(directory, platform, files, extras=()):
+def write_archive(directory, platform, files, extras=(), program="ompig-slim"):
     extension = next(ext for name, ext, _ in ARTIFACTS if name == platform)
-    archive = directory / f"ompig-slim-{platform}.{extension}"
-    binary_name = "ompig-slim.exe" if extension == "zip" else "ompig-slim"
+    archive = directory / f"{program}-{platform}.{extension}"
+    binary_name = f"{program}.exe" if extension == "zip" else program
     if extension == "zip":
         with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as package:
             for name, payload in sorted(files.items()):
-                info = zipfile.ZipInfo("ompig-slim/" + name)
+                info = zipfile.ZipInfo(f"{program}/{name}")
                 info.create_system = 3
                 mode = stat.S_IFREG | (0o755 if name == binary_name else 0o644)
                 info.external_attr = mode << 16
@@ -104,7 +104,7 @@ def write_archive(directory, platform, files, extras=()):
     else:
         with tarfile.open(archive, "w:gz") as package:
             for name, payload in sorted(files.items()):
-                info = tarfile.TarInfo("ompig-slim/" + name)
+                info = tarfile.TarInfo(f"{program}/{name}")
                 info.size = len(payload)
                 info.mode = 0o755 if name == binary_name else 0o644
                 package.addfile(info, io.BytesIO(payload))
@@ -131,6 +131,10 @@ class ReleaseVerifierTests(unittest.TestCase):
         for platform, _, machine in ARTIFACTS:
             cls.files[platform] = package_files(platform, machine)
             write_archive(cls.template_dir, platform, cls.files[platform])
+        for platform, _, _ in ARTIFACTS[:2]:
+            files = dict(cls.files[platform])
+            files["ompig-nightshift-worker"] = files.pop("ompig-slim")
+            write_archive(cls.template_dir, platform, files, program="ompig-nightshift-worker")
 
     @classmethod
     def tearDownClass(cls):
@@ -151,17 +155,23 @@ class ReleaseVerifierTests(unittest.TestCase):
     def rewrite(self, platform, extras=(), files=None):
         return write_archive(self.releases, platform, files or self.files[platform], extras)
 
-    def test_verifies_all_six_archives_and_full_notices(self):
+    def test_verifies_plain_and_worker_archives_and_full_notices(self):
         with contextlib.redirect_stdout(io.StringIO()) as output:
             verify_releases.verify(self.releases)
         self.assertEqual(
             [line.split(":", 1)[0] for line in output.getvalue().splitlines()],
-            [platform for platform, _, _ in ARTIFACTS],
+            [f"ompig-slim-{platform}" for platform, _, _ in ARTIFACTS] +
+            [f"ompig-nightshift-worker-{platform}" for platform, _, _ in ARTIFACTS[:2]],
         )
         self.assertEqual(
             {path.name for path in self.releases.glob("ompig-slim-*.*") if not path.name.endswith(".sha256")},
             {f"ompig-slim-{platform}.{extension}" for platform, extension, _ in ARTIFACTS},
         )
+
+    def test_rejects_missing_worker_archive(self):
+        (self.releases / "ompig-nightshift-worker-linux-arm64.tar.gz").unlink()
+        with self.assertRaisesRegex(AssertionError, "ompig-nightshift-worker-linux-arm64"):
+            self.verify_silently()
 
     def test_rejects_bad_pe_machine_magic_and_subsystem(self):
         for machine, magic, subsystem in (

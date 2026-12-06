@@ -1,0 +1,1 @@
+{"command": "python3 summary.py sales.csv summary.json", "exit_code": 0, "passed": true}

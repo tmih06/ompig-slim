@@ -1,0 +1,49 @@
+{
+  "id": "race-condition-repair",
+  "difficulty": "hard",
+  "family": "concurrency-correctness",
+  "timeout_seconds": 420,
+  "protected": [
+    "spec.md",
+    "tests/test_public.py"
+  ],
+  "instruction": "Repair inventory.py according to spec.md. The reservation and release operations must be thread-safe, idempotent by order id, conflict-safe, and must never oversell stock. Run python3 -m unittest discover -s tests and write verification.json with exactly the keys command, exit_code, and passed.",
+  "cases": [
+    {
+      "name": "thread-safe inventory semantics",
+      "weight": 0.85,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check_core.py"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "verification artifact",
+      "weight": 0.15,
+      "checks": [
+        {
+          "type": "json_keys",
+          "path": "verification.json",
+          "keys": [
+            "command",
+            "exit_code",
+            "passed"
+          ]
+        },
+        {
+          "type": "json_subset",
+          "path": "verification.json",
+          "expected": {
+            "exit_code": 0,
+            "passed": true
+          }
+        }
+      ]
+    }
+  ]
+}

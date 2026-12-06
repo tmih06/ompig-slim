@@ -1,0 +1,9 @@
+{
+  "version": 2,
+  "assets": [
+    {"sku": "  cx-100 ", "quantity": "3", "price_cents": "999", "batches": [" alpha "]},
+    {"sku": "CX-100", "quantity": 2, "price_cents": 899, "batches": ["beta", "alpha"]},
+    {"sku": "bad!", "quantity": 1, "price_cents": 100, "batches": ["alpha"]},
+    {"sku": "spare-1", "quantity": "0", "price_cents": "0", "batches": []}
+  ]
+}

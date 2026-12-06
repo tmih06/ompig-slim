@@ -109,17 +109,41 @@ def start_work(process, master, screen, captured, root):
         raise AssertionError(f"faux tool did not start\nscreen:\n{screen.text()}")
 
 
-def finish(process, master):
+def wait_exiting(process, master, screen, captured, timeout):
+    """Wait for process exit while draining the PTY.
+
+    Shutdown writes terminal-restoration and summary bytes. A wait that does
+    not keep reading can leave those writes behind a full PTY buffer, so the
+    process is alive only because the harness stopped accepting its output.
+    """
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        pump(process, master, screen, captured, 0.05)
+        if process.poll() is not None:
+            return True
+    return process.poll() is not None
+
+
+def signal_process_group(process, sig):
+    try:
+        os.killpg(process.pid, sig)
+    except ProcessLookupError:
+        # The child can exit in the small window between the timeout and the signal.
+        pass
+
+
+def finish(process, master, screen, captured):
     if process.poll() is None:
         try:
             os.write(master, b"\x04")
         except OSError:
             pass
-        try:
-            process.wait(2)
-        except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGTERM)
-            process.wait(3)
+        if not wait_exiting(process, master, screen, captured, 2):
+            signal_process_group(process, signal.SIGTERM)
+            if not wait_exiting(process, master, screen, captured, 3):
+                signal_process_group(process, signal.SIGKILL)
+                process.wait(1)
+                raise AssertionError(f"TUI did not exit after SIGTERM\nscreen:\n{screen.text()}")
 
 
 def escape_case(binary, port):
@@ -146,7 +170,7 @@ def escape_case(binary, port):
             if process.poll() is not None:
                 raise AssertionError(f"double Escape exited the TUI: {process.returncode}")
         finally:
-            finish(process, master)
+            finish(process, master, screen, captured)
             os.close(master)
 
 
@@ -174,7 +198,7 @@ def ctrl_c_case(binary, port):
             if process.poll() is not None:
                 raise AssertionError(f"double Ctrl+C exited the TUI: {process.returncode}")
         finally:
-            finish(process, master)
+            finish(process, master, screen, captured)
             os.close(master)
 
 

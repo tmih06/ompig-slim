@@ -255,6 +255,14 @@ jobs:
         env:
           SUITE: ${{ matrix.suite }}
         run: python3 scripts/ci-smoke.py "${SUITE#smoke-}"
+      - name: Test the released durable worker extension
+        if: matrix.os == 'ubuntu-latest' && matrix.suite == 'smoke-1'
+        run: |
+          arch="$(uname -m)"
+          case "$arch" in x86_64) arch=x64 ;; aarch64|arm64) arch=arm64 ;; *) exit 1 ;; esac
+          tar -xzf "bin/releases/ompig-nightshift-worker-linux-$arch.tar.gz" -C bin
+          python3 scripts/smoke-test-durable.py ./bin/ompig-slim \
+            --worker ./bin/ompig-nightshift-worker/ompig-nightshift-worker
       - name: Verify startup accepts and paints early input
         if: matrix.suite == 'smoke-0'
         run: |
@@ -478,6 +486,14 @@ jobs:
           PY
       - name: Test benchmark fixtures, accounting and reporting
         run: python3 -m unittest discover -s scripts -p 'test_benchmark.py'
+      - name: Test harness evaluation grading, isolation and reporting
+        run: python3 -m unittest discover -s scripts -p 'test_harness_bench.py'
+      - name: Test Arena adapter fixture and event accounting
+        run: python3 -m unittest discover -s scripts -p 'test_arena_adapter.py'
+      - name: Test Terminal-Bench comparison planning and parsing
+        run: python3 -m unittest discover -s scripts -p 'test_terminal_bench_compare.py'
+      - name: Validate harness evaluation oracles and controls
+        run: python3 scripts/harness_bench.py --validate
       - name: Test beta numbering and release policy
         run: python3 -m unittest discover -s scripts -p 'test_release_version.py'
       - name: Test smoke shard coverage
@@ -492,7 +508,7 @@ jobs:
         run: gitleaks git --config config/gitleaks.toml --log-opts=--all --max-archive-depth=10 --redact --no-banner .
 
   release:
-    name: Build and verify six native archives
+    name: Build and verify native archives
     needs: version
     env:
       VERSION: ${{ needs.version.outputs.version }}

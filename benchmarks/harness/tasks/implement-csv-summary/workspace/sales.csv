@@ -1,0 +1,6 @@
+order_id,region,amount,status
+A100,north,10.50,shipped
+A101,south,7.25,cancelled
+A102,north,3.25,shipped
+A103,west,8.00,cancelled
+A104,east,5.00,shipped

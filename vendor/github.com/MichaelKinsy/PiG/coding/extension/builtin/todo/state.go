@@ -351,10 +351,11 @@ func initPhases(p Params, errors *[]string) []Phase {
 	return out
 }
 
-// initRows resolves the two accepted init shapes. Models routinely flatten a
-// single-phase init to `items` (+ optional `phase`) instead of the canonical
-// `list`, and they fill unused members with empty arrays, so a non-empty `items`
-// must win over an empty `list`. Returns nil when neither shape is usable.
+// initRows resolves the accepted init shapes. Models routinely flatten a
+// single-phase init to `items` (or a single `task`) (+ optional `phase`)
+// instead of the canonical `list`, and they fill unused members with empty
+// arrays, so a non-empty `items` must win over an empty `list`. Returns nil
+// when no shape is usable.
 func initRows(p Params) []InitRow {
 	if len(p.Items) > 0 {
 		phase := p.Phase
@@ -363,10 +364,17 @@ func initRows(p Params) []InitRow {
 		}
 		return []InitRow{{Phase: phase, Items: p.Items}}
 	}
-	if p.List == nil {
-		return nil
+	if p.List != nil {
+		return *p.List
 	}
-	return *p.List
+	if task := strings.TrimSpace(p.Task); task != "" {
+		phase := p.Phase
+		if phase == "" {
+			phase = defaultInitPhase
+		}
+		return []InitRow{{Phase: phase, Items: []string{task}}}
+	}
+	return nil
 }
 
 // appendItems adds tasks to a phase, creating the phase when it is missing. The
@@ -377,13 +385,19 @@ func appendItems(phases []Phase, p Params, errors *[]string) []Phase {
 		*errors = append(*errors, "Missing phase name for append operation")
 		return phases
 	}
-	if len(p.Items) == 0 {
+	items := p.Items
+	if len(items) == 0 {
+		if task := strings.TrimSpace(p.Task); task != "" {
+			items = []string{task}
+		}
+	}
+	if len(items) == 0 {
 		*errors = append(*errors, "Missing items for append operation")
 		return phases
 	}
 	seen := map[string]bool{}
 	duplicate := false
-	for _, content := range p.Items {
+	for _, content := range items {
 		if seen[content] || findTaskByContent(phases, content) != nil {
 			*errors = append(*errors, fmt.Sprintf("Task %q already exists", content))
 			duplicate = true
@@ -398,7 +412,7 @@ func appendItems(phases []Phase, p Params, errors *[]string) []Phase {
 		phases = append(phases, Phase{Name: p.Phase})
 		phase = &phases[len(phases)-1]
 	}
-	for _, content := range p.Items {
+	for _, content := range items {
 		phase.Tasks = append(phase.Tasks, Task{Content: content, Status: StatusPending})
 	}
 	return phases
@@ -506,6 +520,11 @@ func findTask(phases []Phase, content string, errors *[]string) *Task {
 	if hit := findTaskByContent(phases, content); hit != nil {
 		return hit
 	}
+	if stripped := stripRenderedTaskTag(content); stripped != content {
+		if hit := findTaskByContent(phases, stripped); hit != nil {
+			return hit
+		}
+	}
 	if looksLikeTaskID(content) {
 		*errors = append(*errors, fmt.Sprintf(
 			"Task %q not found. Tasks are referenced by their full text, not by ids — pass the task's content from the previous result.", content))
@@ -517,6 +536,28 @@ func findTask(phases []Phase, content string, errors *[]string) *Task {
 	}
 	*errors = append(*errors, fmt.Sprintf("Task %q not found%s", content, hint))
 	return nil
+}
+
+// stripRenderedTaskTag removes trailing status/phase annotations that Summary
+// renders next to a task (such as " [in_progress]", " [pending] (phase)", or
+// " (in progress)") when a model copies the displayed line verbatim.
+func stripRenderedTaskTag(content string) string {
+	s := strings.TrimSpace(content)
+	for _, suffix := range []string{" (in progress)", " (blocked)", " (dropped)"} {
+		if trimmed, ok := strings.CutSuffix(s, suffix); ok {
+			return strings.TrimSpace(trimmed)
+		}
+	}
+	// Match " [<status>]" optionally followed by " (<phase>)".
+	for _, tag := range []string{" [in_progress]", " [pending]", " [blocked]", " [completed]", " [abandoned]"} {
+		if idx := strings.LastIndex(s, tag); idx > 0 {
+			rest := strings.TrimSpace(s[idx+len(tag):])
+			if rest == "" || (strings.HasPrefix(rest, "(") && strings.HasSuffix(rest, ")")) {
+				return strings.TrimSpace(s[:idx])
+			}
+		}
+	}
+	return content
 }
 
 // looksLikeTaskID reports whether content is a generated id such as `task-1`,

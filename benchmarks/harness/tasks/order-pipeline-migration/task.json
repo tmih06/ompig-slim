@@ -1,0 +1,63 @@
+{
+  "id": "order-pipeline-migration",
+  "difficulty": "hard",
+  "family": "multi-file-migration",
+  "timeout_seconds": 480,
+  "protected": [
+    "spec.md",
+    "input/orders.csv",
+    "tests/test_public.py"
+  ],
+  "instruction": "Implement the order migration pipeline exactly as specified in spec.md. It must normalize and group multi-line orders, apply the validation priority exactly, merge duplicate SKUs correctly, reject conflicting shared fields, and generalize to hidden CSV data. Run it for input/orders.csv and write canonical-orders.jsonl plus migration-exceptions.json. Run the public tests and write verification.json with exactly the keys command, exit_code, and passed.",
+  "cases": [
+    {
+      "name": "hidden migration pipeline",
+      "weight": 0.75,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check_core.py"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "sample migration artifacts",
+      "weight": 0.15,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check_sample.py"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "verification artifact",
+      "weight": 0.1,
+      "checks": [
+        {
+          "type": "json_keys",
+          "path": "verification.json",
+          "keys": [
+            "command",
+            "exit_code",
+            "passed"
+          ]
+        },
+        {
+          "type": "json_subset",
+          "path": "verification.json",
+          "expected": {
+            "exit_code": 0,
+            "passed": true
+          }
+        }
+      ]
+    }
+  ]
+}

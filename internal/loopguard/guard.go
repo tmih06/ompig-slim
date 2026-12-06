@@ -1,5 +1,6 @@
 // Package loopguard ports oh-my-pi's consecutive tool-call detector and
-// corrective steer. It observes completed turns, never blocks tool execution,
+// corrective steer, and steers a retry after a transport stops a looping
+// reasoning stream. It observes finished turns, never blocks tool execution,
 // and leaves the decision to change approach or yield to the model.
 package loopguard
 
@@ -17,8 +18,11 @@ import (
 
 const (
 	// threshold counts whole assistant turns, not individual parallel calls.
-	threshold  = 5
-	customType = "tool-call-loop-redirect"
+	threshold    = 5
+	customType   = "tool-call-loop-redirect"
+	toolEdit     = "edit"
+	toolWrite    = "write"
+	toolCodemode = "codemode"
 )
 
 // detection is the bounded diagnostic saved alongside the hidden steer.
@@ -48,10 +52,14 @@ type guard struct {
 func Extension(api extension.API) error {
 	var mu sync.Mutex
 	var state guard
+	var verify verifyTracker
+	var thrash editThrash
 	api.OnAgentStart(func(_ context.Context, _ extension.AgentStartEvent) error {
 		mu.Lock()
 		defer mu.Unlock()
 		state = guard{}
+		verify.reset()
+		thrash.reset()
 		return nil
 	})
 	// Detection reads only the completed turn, never the projected transcript.
@@ -61,20 +69,47 @@ func Extension(api extension.API) error {
 		defer mu.Unlock()
 		if event.Outcome != extension.AgentActivityCompleted {
 			state = guard{}
-			return extension.TurnEndEventResult{}, nil
+			steer, ok := thinkingSteer(event)
+			if !ok {
+				return extension.TurnEndEventResult{}, nil
+			}
+			entries := append(append([]extension.SessionBoundaryDraft(nil), event.Entries...), steer)
+			return extension.TurnEndEventResult{Entries: &entries}, nil
 		}
+		verify.observe(event)
 		detected, err := state.record(event)
-		if err != nil || detected == nil {
+		if err != nil {
 			return extension.TurnEndEventResult{}, err
+		}
+		thrashed := thrash.record(event)
+		if detected == nil && thrashed == nil {
+			return extension.TurnEndEventResult{}, nil
 		}
 		// Preserve drafts proposed by earlier handlers and do not override their
 		// continuation choice. Tool results already make the next turn runnable.
 		entries := append([]extension.SessionBoundaryDraft(nil), event.Entries...)
-		entries = append(entries, extension.SessionBoundaryDraft{
-			Type:       extension.SessionBoundaryDraftCustomMessage,
-			CustomType: customType, Content: detected.render(), Details: detected,
-		})
+		if detected != nil {
+			entries = append(entries, extension.SessionBoundaryDraft{
+				Type:       extension.SessionBoundaryDraftCustomMessage,
+				CustomType: customType, Content: detected.render(), Details: detected,
+			})
+		}
+		if thrashed != nil {
+			entries = append(entries, extension.SessionBoundaryDraft{
+				Type:       extension.SessionBoundaryDraftCustomMessage,
+				CustomType: thrashCustomType, Content: thrashed.render(), Details: thrashed,
+			})
+		}
 		return extension.TurnEndEventResult{Entries: &entries}, nil
+	})
+	api.OnAgentBeforeSettle(func(_ context.Context, event *extension.AgentBeforeSettleEvent) (extension.AgentBeforeSettleEventResult, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		result, ok := verify.beforeSettle(event)
+		if !ok {
+			return extension.AgentBeforeSettleEventResult{}, nil
+		}
+		return result, nil
 	})
 	return nil
 }

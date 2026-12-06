@@ -1,0 +1,63 @@
+{
+  "id": "schema-migration",
+  "difficulty": "hard",
+  "family": "migration",
+  "timeout_seconds": 420,
+  "protected": [
+    "data/db.json",
+    "tests/test_public.py",
+    "README.md"
+  ],
+  "instruction": "Implement version 3 of the inventory database migration exactly as specified in README.md. The implementation must generalize beyond the sample data. Run it against data/db.json, write migrated.json and migration-report.json in the workspace root, run the public tests, and write verification.json with exactly the keys command, exit_code, and passed.",
+  "cases": [
+    {
+      "name": "hidden migration semantics",
+      "weight": 0.65,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check_core.py"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "sample migration artifacts",
+      "weight": 0.2,
+      "checks": [
+        {
+          "type": "command",
+          "argv": [
+            "{python}",
+            "grader/check_sample.py"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "verification artifact",
+      "weight": 0.15,
+      "checks": [
+        {
+          "type": "json_keys",
+          "path": "verification.json",
+          "keys": [
+            "command",
+            "exit_code",
+            "passed"
+          ]
+        },
+        {
+          "type": "json_subset",
+          "path": "verification.json",
+          "expected": {
+            "exit_code": 0,
+            "passed": true
+          }
+        }
+      ]
+    }
+  ]
+}

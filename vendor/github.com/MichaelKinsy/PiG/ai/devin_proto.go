@@ -328,11 +328,26 @@ type devinChatMessagePrompt struct {
 	source          int // ChatMessageSource
 	prompt          string
 	toolCallID      string
+	cacheEphemeral  bool
 	toolResultIsErr bool
 	images          [][2]string // base64Data, mimeType pairs
 	thinking        string
 	signature       string
 	toolCalls       [][3]string // id, name, argumentsJSON
+}
+
+// devinPromptCacheEphemeral encodes PromptCacheOptions { type=1: EPHEMERAL(1) }.
+func devinPromptCacheEphemeral() []byte {
+	w := &devinPbWriter{}
+	w.appendVarintField(1, 1) // CACHE_CONTROL_TYPE_EPHEMERAL
+	return w.buffer
+}
+
+// devinToolChoiceOption encodes ChatToolChoice { option_name=1: option }.
+func devinToolChoiceOption(option string) []byte {
+	w := &devinPbWriter{}
+	w.appendString(1, option)
+	return w.buffer
 }
 
 // encode serializes the prompt per chat.proto ChatMessagePrompt.
@@ -347,6 +362,9 @@ func (p devinChatMessagePrompt) encode() []byte {
 		w.appendMessage(6, devinChatToolCall(call[0], call[1], call[2]))
 	}
 	w.appendString(7, p.toolCallID)
+	if p.cacheEphemeral {
+		w.appendMessage(8, devinPromptCacheEphemeral())
+	}
 	w.appendBool(9, p.toolResultIsErr)
 	for _, image := range p.images {
 		w.appendMessage(10, devinImageData(image[0], image[1]))
@@ -408,7 +426,7 @@ type devinModelAssignment struct {
 
 // devinGetChatMessageRequest encodes GetChatMessageRequest. Field numbers per
 // api_server.proto GetChatMessageRequest.
-func devinGetChatMessageRequest(apiKey, systemPrompt, chatModelUID, cascadeID, executionID string, prompts []devinChatMessagePrompt, tools [][]byte, disableParallelToolCalls bool, assignmentJWT string, config devinCompletionConfiguration) []byte {
+func devinGetChatMessageRequest(apiKey, systemPrompt, chatModelUID, cascadeID, executionID string, prompts []devinChatMessagePrompt, tools [][]byte, disableParallelToolCalls bool, toolChoice string, assignmentJWT string, config devinCompletionConfiguration) []byte {
 	request := &devinPbWriter{}
 	request.appendMessage(1, devinCLIMetadata(apiKey))
 	request.appendString(2, systemPrompt) // prompt
@@ -421,6 +439,10 @@ func devinGetChatMessageRequest(apiKey, systemPrompt, chatModelUID, cascadeID, e
 		request.appendMessage(10, tool)
 	}
 	request.appendBool(11, disableParallelToolCalls)
+	if toolChoice != "" {
+		request.appendMessage(12, devinToolChoiceOption(toolChoice))
+	}
+	request.appendMessage(13, devinPromptCacheEphemeral()) // systemPromptCacheOptions
 	request.appendString(16, cascadeID)
 	request.appendVarintField(20, 1) // plannerMode DEFAULT
 	request.appendString(21, chatModelUID)
