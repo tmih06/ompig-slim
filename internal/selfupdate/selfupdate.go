@@ -143,9 +143,6 @@ func updateLocked(ctx context.Context, o Options, savePreference func() error) i
 		return 1
 	}
 	latest := strings.TrimPrefix(strings.TrimSpace(tag), "v")
-	// Only leaving beta may downgrade. The stable channel cannot undo that switch
-	// because the stable channel excludes betas. The beta channel never needs a
-	// downgrade because it includes the newest stable release.
 	leavingBeta := o.Channel != "beta" && isBetaVersion(current)
 	if !o.Force && !leavingBeta && !isNewer(latest, current) {
 		fmt.Fprintf(o.Stdout, "ompig-slim %s is up to date.\n", current)
@@ -225,12 +222,6 @@ func isBetaVersion(tag string) bool {
 	return err == nil && strings.HasPrefix(version.Prerelease(), "beta.")
 }
 
-// latestBetaChannelTag scans all release pages for the newest stable or beta-line
-// release, ignoring drafts and other prerelease lines. Semver ordering is the
-// whole selection rule, independently of publication order. A stable release
-// outranks its own betas, and a newer beta line outranks an older stable, so
-// beta users receive a stable release once it is the newest overall.
-// Pagination stays on the configured host, not Link URLs.
 func (o Options) latestBetaChannelTag(ctx context.Context) (string, error) {
 	endpoint, err := url.Parse(o.ReleasesAPI)
 	if err != nil {

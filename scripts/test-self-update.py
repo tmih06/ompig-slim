@@ -133,7 +133,6 @@ class SelfUpdateTests(unittest.TestCase):
         self.assertIn("Updated ompig-slim", result.stdout)
 
     def test_beta_selection_is_remembered(self):
-        """A plain update keeps the beta channel selected by an earlier upgrade."""
         self.install()
         self.server.publish("v99.0.0-beta.9", release_archive(self.payload))
         result = self.run_binary("upgrade", "--channel", "beta")
@@ -146,7 +145,6 @@ class SelfUpdateTests(unittest.TestCase):
         self.assertEqual(self.installed_version(), "99.0.0-beta.10")
 
     def test_beta_channel_tracks_the_newest_release_overall(self):
-        """The beta channel chooses the newest release across both channels."""
         self.install()
         self.server.publish("v99.0.0-beta.9", release_archive(self.payload))
         result = self.run_binary("upgrade", "--channel", "beta")
@@ -174,7 +172,6 @@ class SelfUpdateTests(unittest.TestCase):
         self.assertNotIn("channel=beta", marker.read_text())
 
     def test_failed_switch_does_not_save_channel(self):
-        """No published release must fail the switch without saving it."""
         self.install()
         marker = self.home / ".pi/ompig-slim-install"
         before = marker.read_bytes()

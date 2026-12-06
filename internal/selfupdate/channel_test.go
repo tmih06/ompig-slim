@@ -12,8 +12,6 @@ import (
 	"testing"
 )
 
-// TestUpdateChannels observes replacement rather than the private release selector.
-// Handle's saved preference is exercised by the real-binary suite.
 func TestUpdateChannels(t *testing.T) {
 	for _, tc := range []struct {
 		name, channel, current, latest, target string
@@ -97,9 +95,6 @@ func TestUpdateChannels(t *testing.T) {
 	}
 }
 
-// TestChannelRefusalsLeaveBinaryUntouched covers an empty release list, a
-// list with no stable or beta candidate, invalid channel responses, and a
-// stable endpoint accidentally serving beta.
 func TestChannelRefusalsLeaveBinaryUntouched(t *testing.T) {
 	for _, tc := range []struct {
 		name, channel, body string
