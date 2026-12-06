@@ -59,7 +59,8 @@ type Options struct {
 	// download/<tag>/<archive>, mirroring GitHub's layout.
 	DownloadBase string
 	// ReleasesAPI returns the latest stable release document. Beta selection
-	// lists releases at the same URL with its trailing /latest removed.
+	// lists releases at the same URL with its trailing /latest removed and
+	// picks the newest release across stable and beta.
 	ReleasesAPI string
 	// Channel selects stable (also the empty default) or beta. Handle resolves
 	// and persists the installation's preference; Update only replaces the file.
@@ -142,9 +143,8 @@ func updateLocked(ctx context.Context, o Options, savePreference func() error) i
 		return 1
 	}
 	latest := strings.TrimPrefix(strings.TrimSpace(tag), "v")
-	// Channel switches permit downgrades; same-channel updates require a newer version.
-	switching := (o.Channel == "beta") != isBetaVersion(current)
-	if !o.Force && !switching && !isNewer(latest, current) {
+	leavingBeta := o.Channel != "beta" && isBetaVersion(current)
+	if !o.Force && !leavingBeta && !isNewer(latest, current) {
 		fmt.Fprintf(o.Stdout, "ompig-slim %s is up to date.\n", current)
 		return finish()
 	}
@@ -180,7 +180,7 @@ func fallback() string {
 // latestTag returns the newest published release in the requested channel.
 func (o Options) latestTag(ctx context.Context) (string, error) {
 	if o.Channel == "beta" {
-		return o.latestBetaTag(ctx)
+		return o.latestBetaChannelTag(ctx)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, o.ReleasesAPI, nil)
 	if err != nil {
@@ -222,16 +222,14 @@ func isBetaVersion(tag string) bool {
 	return err == nil && strings.HasPrefix(version.Prerelease(), "beta.")
 }
 
-// latestBetaTag scans all release pages, ignoring drafts and other prerelease
-// lines. Numeric semver ordering handles beta.10 versus beta.9, independently
-// of publication order. Pagination stays on the configured host, not Link URLs.
-func (o Options) latestBetaTag(ctx context.Context) (string, error) {
+func (o Options) latestBetaChannelTag(ctx context.Context) (string, error) {
 	endpoint, err := url.Parse(o.ReleasesAPI)
 	if err != nil {
 		return "", err
 	}
 	endpoint.Path = strings.TrimSuffix(endpoint.Path, "/latest")
 	best := ""
+	var bestVersion *semver.Version
 	for page := 1; ; page++ {
 		query := endpoint.Query()
 		query.Set("per_page", "100")
@@ -262,12 +260,19 @@ func (o Options) latestBetaTag(ctx context.Context) (string, error) {
 			return "", fmt.Errorf("parse beta release channel: %w", err)
 		}
 		for _, release := range releases {
-			version := "v" + strings.TrimPrefix(release.TagName, "v")
-			if release.Draft || !release.Prerelease || !isBetaVersion(version) {
+			trimmed := strings.TrimPrefix(release.TagName, "v")
+			version, parseErr := semver.NewVersion(trimmed)
+			if parseErr != nil || release.Draft {
 				continue
 			}
-			if best == "" || isNewer(strings.TrimPrefix(version, "v"), strings.TrimPrefix(best, "v")) {
+			stable := !release.Prerelease && version.Prerelease() == ""
+			beta := release.Prerelease && strings.HasPrefix(version.Prerelease(), "beta.")
+			if !stable && !beta {
+				continue
+			}
+			if bestVersion == nil || version.Compare(bestVersion) > 0 {
 				best = release.TagName
+				bestVersion = version
 			}
 		}
 		if !strings.Contains(resp.Header.Get("Link"), `rel="next"`) {
@@ -275,7 +280,7 @@ func (o Options) latestBetaTag(ctx context.Context) (string, error) {
 		}
 	}
 	if best == "" {
-		return "", errors.New("release channel did not name a beta release")
+		return "", errors.New("release channel did not name a stable or beta release")
 	}
 	return best, nil
 }

@@ -54,8 +54,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
 See [native Windows setup](docs/windows.md) for prerequisites and limits. Update with
-`ompig-slim update` (`--channel stable|beta`, `--all` for packages, `--models` for catalogs). Every merge to
-`main` publishes a numbered beta for Linux, macOS, and Windows on x64 and ARM64.
+`ompig-slim update` (`--channel stable|beta`, `--all` for packages, `--models` for catalogs). The beta channel
+chooses the newest release from either channel, so a newer stable release is not skipped. Every merge to `main`
+publishes a numbered beta for Linux, macOS, and Windows on x64 and ARM64.
 
 From source with Go 1.27+: `make build && ./bin/ompig-slim`, or `make install`.
 
