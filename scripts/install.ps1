@@ -312,7 +312,13 @@ try {
     $zip.Dispose()
     $zip = $null
 
-    $versionOutput = (& $staged --version 2>&1 | Out-String).Trim()
+    $previousVersionFormat = [Environment]::GetEnvironmentVariable('PIG_VERSION_FORMAT', 'Process')
+    [Environment]::SetEnvironmentVariable('PIG_VERSION_FORMAT', 'harness', 'Process')
+    try {
+        $versionOutput = (& $staged --version 2>&1 | Out-String).Trim()
+    } finally {
+        [Environment]::SetEnvironmentVariable('PIG_VERSION_FORMAT', $previousVersionFormat, 'Process')
+    }
     if ($LASTEXITCODE -ne 0) {
         throw "$staged did not run on this machine: $versionOutput"
     }

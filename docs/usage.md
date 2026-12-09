@@ -12,12 +12,17 @@ cd ~/code/thing && ompig-slim    # then /login, or export OPENAI_API_KEY
 | `ompig-slim "list the failing tests"` | start interactive with an opening prompt |
 | `ompig-slim -p "review this diff"` | print one answer and exit |
 | `ompig-slim --mode json` / `--mode rpc` | JSONL event stream, or an RPC loop over stdio |
+| `ompig-slim --version` | print the pinned upstream Pi version for launcher probes |
+| `ompig-slim version` | print the ompig-slim, PiG, and upstream Pi identities |
 | `ompig-slim -c` / `-r` / `--session <id>` | continue the last session, pick one, open by id |
 | `ompig-slim --model openai/gpt-4o:high` | pick `provider/id` with a thinking level |
 | `ompig-slim --model @review` | run on a saved [model role](model-roles.md) |
 | `ompig-slim --list-models` | refresh and list available models, including [custom models](custom-models.md) |
 | `ompig-slim @src/a.ts "explain"` | attach files or images to the prompt |
 | `ompig-slim --tools read,grep,find` | restrict the tool set for one run ([selection rules](tool-selection.md)) |
+
+`PIG_VERSION_FORMAT=harness ompig-slim --version` prints the ompig-slim release instead of the Pi-facing
+probe version. Self-update uses that harness identity; T3 Code and other Pi launchers should use the plain form.
 
 In the interactive prompt, type `@diagram.png` or `@"screenshots/error state.png"`
 to attach a local image in the same submission. The Read tree shows whether

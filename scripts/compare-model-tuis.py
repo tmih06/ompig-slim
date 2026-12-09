@@ -229,7 +229,10 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     for name, binary in (("omp", args.omp), ("slim", args.slim)):
         binary = binary.resolve()
-        version = subprocess.run([str(binary), "--version"], capture_output=True, text=True, check=True)
+        env = os.environ.copy()
+        if name == "slim":
+            env["PIG_VERSION_FORMAT"] = "harness"
+        version = subprocess.run([str(binary), "--version"], env=env, capture_output=True, text=True, check=True)
         (args.output / f"{name}-version.txt").write_text(version.stdout)
         capture(binary, name, args.output, args.columns, args.rows, args.unfiltered, args.openai, args.metadata_cache)
     if args.catalog_identities:
