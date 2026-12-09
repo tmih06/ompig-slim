@@ -90,8 +90,8 @@ func installedVersionAfterUpdate(want string) string {
 }
 
 // readVersionOf runs `path --version`. The package directory overrides name this installation and would make the new
-// pig report the old version; PIG_VERSION_FORMAT (D63) would make it print the pinned Pi version, which never equals a
-// PiG release, while self-update comparisons use PiG's own version.
+// pig report the old version. ompig-slim's plain --version is the pinned Pi version, which never equals an ompig-slim
+// release, while self-update comparisons use the harness version.
 func readVersionOf(path string) string {
 	var env []string
 	for _, kv := range os.Environ() {
@@ -101,6 +101,7 @@ func readVersionOf(path string) string {
 			env = append(env, kv)
 		}
 	}
+	env = append(env, "PIG_VERSION_FORMAT=harness")
 	//portlint:allow ctxbackground Pi's readVersionOnPath (package-manager-cli.ts:775) is a synchronous spawn with no AbortSignal; the timeout is pig's bound on it
 	ctx, cancel := context.WithTimeout(context.Background(), selfUpdateTimeout)
 	defer cancel()

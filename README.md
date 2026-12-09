@@ -75,6 +75,16 @@ Slash commands include `/login` `/model` `/settings` `/usage` `/goal` `/subagent
 [`/goal`](docs/goal.md), [durable headless mode](docs/durable.md), and the agent-state file other tools can watch,
 and [harness setup](docs/harness-setup.md) for MCP servers, skills, prompt templates, extensions, and Pi-compatible config layout.
 
+### Use in T3 Code
+
+ompig-slim implements Pi's RPC mode and presents the pinned upstream Pi version to Pi launchers. In T3 Code, open
+**Settings → Providers → Pi**, set **Binary path** to your `ompig-slim` executable (for example
+`~/.local/bin/ompig-slim`), and enable Pi. T3 then detects it as Pi and starts it with `--mode rpc`. Accounts,
+models, sessions, and extensions use the normal Pi profile layout (`~/.pi/agent` and `.pi`).
+
+`ompig-slim --version` is the Pi-facing probe version. Use `ompig-slim version` for the full ompig-slim/PiG/Pi
+identity, or `PIG_VERSION_FORMAT=harness ompig-slim --version` for the ompig-slim release used by self-update.
+
 Install the separate [durable worker extension](docs/nightshift-worker.md) to
 report progress or connect a worker to Nightshift. Plain `ompig-slim` does not
 load the worker tools.

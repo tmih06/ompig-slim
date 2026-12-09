@@ -456,7 +456,10 @@ def main():
             data = entry.read_bytes()
             with tempfile.TemporaryDirectory(prefix="cli-version-") as directory:
                 root = pathlib.Path(directory)
-                version_result = subprocess.run(command + ["--version"], env=isolated_env(root, root / "agent"),
+                version_env = isolated_env(root, root / "agent")
+                if name == "ompig-slim":
+                    version_env["PIG_VERSION_FORMAT"] = "harness"
+                version_result = subprocess.run(command + ["--version"], env=version_env,
                                                 cwd=root, capture_output=True, text=True, check=True, timeout=args.timeout)
                 version = (version_result.stdout + version_result.stderr).strip()
             package = base / name / "node_modules" if name != "ompig-slim" else entry
