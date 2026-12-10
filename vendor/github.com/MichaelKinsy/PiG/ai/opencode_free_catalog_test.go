@@ -6,7 +6,7 @@ import (
 )
 
 // TestOpenCodeFreeEffortsMatchPublishedCapabilities pins each free model's thinking levels and
-// wire efforts to the effort list https://opencode.ai/inference/v1/models publishes. A model that
+// wire efforts to the effort list https://opencode.ai/inference/openai/v1/models publishes. A model that
 // publishes a narrower list must not offer the levels it omits, or the request sends an effort the
 // route rejects. A model that publishes none always reasons and sends no effort at all.
 func TestOpenCodeFreeEffortsMatchPublishedCapabilities(t *testing.T) {
@@ -14,17 +14,14 @@ func TestOpenCodeFreeEffortsMatchPublishedCapabilities(t *testing.T) {
 		"big-pickle":                  nil,
 		"mimo-v2.6-flash-free":        nil,
 		"deepseek-v4.1-flash-free":    {"low", "high", "max"},
-		"glm-5.3-flash-free":          {"low", "high", "max"},
-		"longcat-2.5-free":            nil,
 		"iceman-free":                 nil,
-		"inkling-2-small-free":        {"none", "minimal", "low", "medium", "high", "max"},
-		"beam-free":                   {"low", "medium", "high", "xhigh", "max"},
-		"flint-40b-free":              {"low", "medium", "high", "xhigh", "max"},
 		"nemotron-3.5-super-vl-free":  {"none", "minimal", "low", "medium", "high", "xhigh"},
 		"nemotron-3.5-lightning-free": nil,
-		"minimax-m3.1-flash-free":     {"low", "medium", "high", "xhigh", "max"},
 		"hy4-flash-free":              {"none", "high"},
-		"nemotron-3-ultra-free":       nil,
+		"seaglass-alpha-free":         {"minimal", "low", "medium", "high", "xhigh", "max"},
+		"subq-savant-1.4-free":        {"low", "high", "max"},
+		"muse-ember-1.1-free":         {"minimal", "low", "medium", "high", "xhigh", "max"},
+		"flint-v1.1-free":             nil,
 	}
 	models := opencodeFreeChatModels()
 	if len(models) != len(published) {

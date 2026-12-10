@@ -1009,7 +1009,7 @@ func (p *googleProvider) Stream(ctx context.Context, transcript TranscriptContex
 	}
 
 	genConfig := &geminiGenerationConfig{}
-	if opts.TemperatureSet || opts.Temperature != 0 {
+	if (opts.TemperatureSet || opts.Temperature != 0) && compatSupportsTemperature(model.ProviderMeta.Compat) {
 		genConfig.Temperature = new(opts.Temperature)
 	}
 	if opts.MaxTokens > 0 {

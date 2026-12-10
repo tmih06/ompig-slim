@@ -35,13 +35,17 @@ type accountModelCatalog struct {
 	// OAuth credentials when the provider's model catalog authenticates both
 	// with the same bearer token.
 	acceptAPIKey bool
-	mu           sync.RWMutex
-	rosters      map[string]accountModelRoster
+	// endpointScoped publishes one public roster for an endpoint. Credentials
+	// still authenticate the fetch when present, but they do not partition it,
+	// and an anonymous credential may refresh a public roster.
+	endpointScoped bool
+	mu             sync.RWMutex
+	rosters        map[string]accountModelRoster
 }
 
 func (c *accountModelCatalog) acceptsCredential(credential *Credential) bool {
 	if credential == nil {
-		return false
+		return c.endpointScoped
 	}
 	return credential.Type == CredentialOAuth || (c.acceptAPIKey && credential.Type == CredentialAPIKey)
 }
@@ -212,14 +216,21 @@ func (c *accountModelCatalog) Scope(baseURL string, credential *Credential) Mode
 	if !ok {
 		return ModelsCatalogScope{}
 	}
-	identity, stable := c.identity(*credential)
-	if !stable {
-		token := c.credentialToken(credential)
-		if token == "" {
-			return ModelsCatalogScope{}
-		}
-		encoded, _ := json.Marshal([]string{"ephemeral-access-token", token})
+	identity := ""
+	stable := true
+	if c.endpointScoped {
+		encoded, _ := json.Marshal([]string{"endpoint"})
 		identity = string(encoded)
+	} else {
+		identity, stable = c.identity(*credential)
+		if !stable {
+			token := c.credentialToken(credential)
+			if token == "" {
+				return ModelsCatalogScope{}
+			}
+			encoded, _ := json.Marshal([]string{"ephemeral-access-token", token})
+			identity = string(encoded)
+		}
 	}
 	id := c.providerID + ":" + c.scopeLabel + ":" + accountModelsDigest(c.providerID, endpointID+"\x00"+identity)
 	scope := ModelsCatalogScope{ID: id}

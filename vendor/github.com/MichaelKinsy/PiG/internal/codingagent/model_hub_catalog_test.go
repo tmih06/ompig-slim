@@ -50,12 +50,11 @@ func TestHubOpenCodeFreeWithoutCredentials(t *testing.T) {
 	}
 	expected := map[string]string{
 		"big-pickle": "chat", "mimo-v2.6-flash-free": "chat",
-		"deepseek-v4.1-flash-free": "chat", "glm-5.3-flash-free": "chat",
-		"iceman-free": "chat", "inkling-2-small-free": "chat", "beam-free": "chat",
-		"flint-40b-free": "chat", "longcat-2.5-free": "chat", "hy4-flash-free": "chat",
-		"nemotron-3-ultra-free": "chat", "nemotron-3.5-super-vl-free": "chat",
-		"nemotron-3.5-lightning-free": "chat", "minimax-m3.1-flash-free": "chat",
-		"jev-1.13-free": "judge",
+		"deepseek-v4.1-flash-free": "chat", "iceman-free": "chat",
+		"nemotron-3.5-super-vl-free": "chat", "nemotron-3.5-lightning-free": "chat",
+		"hy4-flash-free": "chat", "seaglass-alpha-free": "chat",
+		"subq-savant-1.4-free": "chat", "muse-ember-1.1-free": "chat",
+		"flint-v1.1-free": "chat", "jev-1.13-free": "judge",
 	}
 	available, all := registry.hubCatalogItems(nil)
 	for name, items := range map[string][]tui.ModelSelectorItem{"available": available, "all": all} {
