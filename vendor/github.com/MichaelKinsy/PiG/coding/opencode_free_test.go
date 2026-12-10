@@ -36,6 +36,15 @@ func (transport *openCodeFreeTransport) RoundTrip(request *http.Request) (*http.
 	}
 	contentType := "text/event-stream"
 	response := `data: {"choices":[{"index":0,"delta":{"content":"fixture answer"},"finish_reason":"stop"}]}` + "\n\ndata: [DONE]\n\n"
+	if strings.HasSuffix(request.URL.Path, "/responses") {
+		response = `data: {"type":"response.output_item.added","output_index":0,"item":{"id":"fixture-message","type":"message","role":"assistant","content":[]}}
+
+data: {"type":"response.output_text.delta","output_index":0,"delta":"fixture answer"}
+
+data: {"type":"response.completed","response":{"id":"fixture","status":"completed","output":[],"usage":{"input_tokens":1,"output_tokens":2,"total_tokens":3}}}
+
+`
+	}
 	if payload["model"] == "jev-1.13-free" {
 		contentType = "application/json"
 		response = `{"answers":{"correct":{"type":"noul","noul":0.99}}}`
@@ -87,7 +96,11 @@ func TestOpenCodeFreeNativeRequests(t *testing.T) {
 			}
 			var lastSession string
 			for i, sent := range transport.requests {
-				if sent.URL.String() != "https://opencode.ai/inference/openai/v1/chat/completions" || sent.Header.Get("Authorization") != "Bearer public" {
+				wantURL := "https://opencode.ai/inference/openai/v1/chat/completions"
+				if entry.API == ai.APIOpenAIResponses {
+					wantURL = "https://opencode.ai/inference/openai/v1/responses"
+				}
+				if sent.URL.String() != wantURL || sent.Header.Get("Authorization") != "Bearer public" {
 					t.Fatalf("request endpoint/auth: %s %q", sent.URL, sent.Header.Get("Authorization"))
 				}
 				if !strings.HasPrefix(sent.UserAgent(), "opencode/") || sent.Header.Get("X-Fixture") != "preserved" {
@@ -104,24 +117,54 @@ func TestOpenCodeFreeNativeRequests(t *testing.T) {
 				}
 				lastSession = session
 				body := transport.bodies[i]
-				if body["model"] != model.ID || body["stream"] != true || body["max_completion_tokens"] != float64(512) {
-					t.Fatalf("stream defaults: model=%v stream=%v tokens=%v", body["model"], body["stream"], body["max_completion_tokens"])
+				if body["model"] != model.ID || body["stream"] != true {
+					t.Fatalf("stream defaults: model=%v stream=%v", body["model"], body["stream"])
 				}
-				if *entry.Compat.SupportsReasoningEffort {
-					if body["reasoning_effort"] != "high" {
-						t.Fatalf("reasoning effort = %v, want high", body["reasoning_effort"])
+				var system string
+				var toolName any
+				if entry.API == ai.APIOpenAIResponses {
+					if body["max_output_tokens"] != float64(512) {
+						t.Fatalf("max_output_tokens = %v, want 512", body["max_output_tokens"])
 					}
-				} else if _, present := body["reasoning_effort"]; present {
-					t.Fatal("unsupported reasoning_effort sent")
+					if *entry.Compat.SupportsReasoningEffort {
+						reasoning, ok := body["reasoning"].(map[string]any)
+						if !ok || reasoning["effort"] != "high" {
+							t.Fatalf("responses reasoning = %v, want high effort", body["reasoning"])
+						}
+					} else if _, present := body["reasoning"]; present {
+						t.Fatal("unsupported responses reasoning sent")
+					}
+					input := body["input"].([]any)
+					system = input[0].(map[string]any)["content"].(string)
+					tools := body["tools"].([]any)
+					if len(tools) != 1 {
+						t.Fatalf("caller tools changed: %v", tools)
+					}
+					toolName = tools[0].(map[string]any)["name"]
+				} else {
+					if body["max_completion_tokens"] != float64(512) {
+						t.Fatalf("max_completion_tokens = %v, want 512", body["max_completion_tokens"])
+					}
+					if *entry.Compat.SupportsReasoningEffort {
+						if body["reasoning_effort"] != "high" {
+							t.Fatalf("reasoning effort = %v, want high", body["reasoning_effort"])
+						}
+					} else if _, present := body["reasoning_effort"]; present {
+						t.Fatal("unsupported reasoning_effort sent")
+					}
+					messages := body["messages"].([]any)
+					system = messages[0].(map[string]any)["content"].(string)
+					tools := body["tools"].([]any)
+					if len(tools) != 1 {
+						t.Fatalf("caller tools changed: %v", tools)
+					}
+					toolName = tools[0].(map[string]any)["function"].(map[string]any)["name"]
 				}
-				messages := body["messages"].([]any)
-				system := messages[0].(map[string]any)["content"].(string)
 				if !strings.Contains(system, "# Code Mode") || !strings.Contains(system, request.SystemPrompt) || !strings.Contains(system, "- Model ID: "+entry.ID) || !strings.Contains(system, "- Name: "+entry.DisplayName) || strings.Contains(system, "{{model_") {
-					t.Fatal("compatibility preamble, selected identity or caller instructions missing")
+					t.Fatalf("compatibility preamble, selected identity or caller instructions missing; entry name %q model name %q system %q", entry.DisplayName, model.DisplayName, system)
 				}
-				tools := body["tools"].([]any)
-				if len(tools) != 1 || tools[0].(map[string]any)["function"].(map[string]any)["name"] != "read" {
-					t.Fatalf("caller tools changed: %v", tools)
+				if toolName != "read" {
+					t.Fatalf("caller tools changed: %v", body["tools"])
 				}
 			}
 			if len(headers) != 1 || request.SystemPrompt != "Caller instructions remain authoritative." {

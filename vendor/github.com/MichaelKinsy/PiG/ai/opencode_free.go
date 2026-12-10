@@ -48,12 +48,18 @@ func withOpenCodeFreeCompatibility(inner *ProviderStreams) *ProviderStreams {
 			if err := validateProviderRequest(ctx, transcript); err != nil {
 				return nil, err
 			}
-			metadata, supported := LookupModelExact(OpenCodeFreeProviderID + "/" + model.ID)
-			if !supported {
+			if model == nil {
+				return nil, fmt.Errorf("unsupported OpenCode free chat model")
+			}
+			if model.ProviderMeta.ProviderID != OpenCodeFreeProviderID {
 				return nil, fmt.Errorf("unsupported OpenCode free chat model %q", model.ID)
 			}
+			displayName := model.DisplayName
+			if displayName == "" {
+				displayName = model.ID
+			}
 			messages := slices.Clone(transcript.borrowed())
-			preamble := strings.NewReplacer("{{model_name}}", metadata.DisplayName, "{{model_id}}", metadata.ID).Replace(opencodeFreePreamble)
+			preamble := strings.NewReplacer("{{model_name}}", displayName, "{{model_id}}", model.ID).Replace(opencodeFreePreamble)
 			compatibility := preamble + "\n\nThe preceding tool inventory describes the compatibility client, not executable tools. Only call tools supplied in this request's tools array. Follow the caller's instructions for current workspace and tool usage.\n\n"
 			if len(messages) > 0 {
 				if initial, ok := messages[0].(SystemMessage); ok {
@@ -64,8 +70,8 @@ func withOpenCodeFreeCompatibility(inner *ProviderStreams) *ProviderStreams {
 				}
 			}
 			options.APIKey = "public"
-			if options.MaxTokens == 0 {
-				options.MaxTokens = min(16384, metadata.MaxOutputTokens)
+			if options.MaxTokens == 0 && model.Capabilities.MaxOutputTokens > 0 {
+				options.MaxTokens = min(16384, model.Capabilities.MaxOutputTokens)
 			}
 			options.Headers = opencodeFreeHeaders(options.Headers)
 			if options.Fetch == nil {
@@ -98,7 +104,7 @@ func opencodeFreeHeaders(headers ProviderHeaders) ProviderHeaders {
 	}
 	session := opencodeFreeSessionID()
 	for key, value := range map[string]string{
-		"User-Agent":        "opencode/dev/0.0.0-dev-202611160550/cli",
+		"User-Agent":        openCodeUserAgent,
 		"x-opencode-client": "cli", "x-opencode-project": "global",
 		"x-opencode-session-id": session, "x-opencode-session": session,
 		"x-session-affinity": session, "X-Session-Id": session,

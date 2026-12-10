@@ -34,7 +34,7 @@ type ModelsProvider struct {
 
 type ModelsStreamFunction func(context.Context, *Model, TranscriptContext, StreamOptions) (*AssistantMessageEventStream, error)
 
-// ModelsCatalogOwner owns credential-scoped dynamic model snapshots while provider state is composed and persisted.
+// ModelsCatalogOwner owns dynamic model snapshots while provider state is composed and persisted. A catalog may scope snapshots by credential or publish one public roster for an endpoint.
 type ModelsCatalogOwner interface {
 	Scope(baseURL string, credential *Credential) ModelsCatalogScope
 	Snapshots(baseURL string) []ModelsCatalogSnapshot
@@ -42,7 +42,7 @@ type ModelsCatalogOwner interface {
 	ModelAvailability(baseURL string, credential *Credential, modelID string) (known, available bool)
 }
 
-// ModelsCatalogScope identifies one credential and endpoint without exposing either value.
+// ModelsCatalogScope identifies one credential or public endpoint roster without exposing either value.
 type ModelsCatalogScope struct {
 	ID       string
 	StoreKey string

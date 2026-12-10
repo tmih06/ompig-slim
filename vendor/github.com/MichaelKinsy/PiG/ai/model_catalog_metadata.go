@@ -85,7 +85,7 @@ type ModelCatalogMetadataSnapshot struct {
 
 // ModelCatalogProvenance records where a model's catalog metadata came from.
 type ModelCatalogProvenance struct {
-	// Source is "cached"/"network" for remote catalog snapshots and "bundled" for shipped model data.
+	// Source is "cached"/"network" for remote catalog snapshots, "endpoint" for a provider-native endpoint row, and "bundled" for shipped model data.
 	Source string `json:"source"`
 	// Provider is the catalog provider whose row matched this model, when the match crossed providers.
 	Provider string `json:"provider,omitempty"`

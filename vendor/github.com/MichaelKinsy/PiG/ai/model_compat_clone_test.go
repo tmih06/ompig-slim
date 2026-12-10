@@ -89,3 +89,19 @@ func TestCompatCloneDetachesExtensions(t *testing.T) {
 		t.Fatal("clone aliases source", input)
 	}
 }
+
+func TestStoredCompatProjectsEffortNoneTemperatureToFalse(t *testing.T) {
+	record := json.RawMessage(`{"type":"chat","id":"future-gpt","name":"Future GPT","api":"openai-responses","provider":"opencode","baseUrl":"https://opencode.ai/inference/openai/v1","reasoning":true,"input":["text"],"cost":{"input":1,"output":2},"contextWindow":1000,"maxTokens":100,"compat":{"supportsTemperature":"effort-none"}}`)
+	models, err := DecodeStoredModels([]json.RawMessage{record})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(models) != 1 {
+		t.Fatalf("decoded %+v", models)
+	}
+	model := models[0].(*Model)
+	compat := model.ProviderMeta.Compat
+	if compat == nil || compat.SupportsTemperature == nil || *compat.SupportsTemperature {
+		t.Fatalf("effort-none temperature projection = %+v, want explicit false", compat)
+	}
+}
