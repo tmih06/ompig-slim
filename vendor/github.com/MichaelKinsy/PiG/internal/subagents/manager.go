@@ -353,10 +353,34 @@ func (m *Manager) findLocked(ref, owner string) *run {
 	}
 	return nil
 }
+func (m *Manager) findRunLocked(ref string) *run {
+	if r := m.findLocked(ref, ""); r != nil {
+		return r
+	}
+	for _, candidate := range m.runs {
+		if candidate.ID == ref {
+			return candidate
+		}
+	}
+	return nil
+}
+
 func (m *Manager) Find(ref string) (Record, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	r := m.findLocked(ref, "")
+	if r == nil {
+		return Record{}, false
+	}
+	return cloneRecord(r.Record), true
+}
+
+// FindTranscript resolves the exact run a transcript viewer displays, including
+// workflow-owned runs that the human-facing Find boundary intentionally hides.
+func (m *Manager) FindTranscript(ref string) (Record, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r := m.findRunLocked(ref)
 	if r == nil {
 		return Record{}, false
 	}
@@ -1620,15 +1644,7 @@ func (m *Manager) Background(ref string) bool {
 func (m *Manager) TranscriptRevision(ref string) uint64 {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	r := m.findLocked(ref, "")
-	if r == nil {
-		for _, candidate := range m.runs {
-			if candidate.ID == ref {
-				r = candidate
-				break
-			}
-		}
-	}
+	r := m.findRunLocked(ref)
 	if r == nil {
 		return 0
 	}
@@ -1637,15 +1653,7 @@ func (m *Manager) TranscriptRevision(ref string) uint64 {
 
 func (m *Manager) Transcript(ref string) ([]json.RawMessage, error) {
 	m.mu.Lock()
-	r := m.findLocked(ref, "")
-	if r == nil {
-		for _, candidate := range m.runs {
-			if candidate.ID == ref {
-				r = candidate
-				break
-			}
-		}
-	}
+	r := m.findRunLocked(ref)
 	if r == nil {
 		m.mu.Unlock()
 		return nil, fmt.Errorf("agent not found: %s", ref)
@@ -1670,15 +1678,7 @@ func (m *Manager) Transcript(ref string) ([]json.RawMessage, error) {
 func (m *Manager) NewestAssistantMessage(ref string) *agent.AssistantMessage {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	r := m.findLocked(ref, "")
-	if r == nil {
-		for _, candidate := range m.runs {
-			if candidate.ID == ref {
-				r = candidate
-				break
-			}
-		}
-	}
+	r := m.findRunLocked(ref)
 	if r == nil {
 		return nil
 	}

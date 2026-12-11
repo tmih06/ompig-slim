@@ -325,6 +325,12 @@ func (s *FooterComponent) SetSuppressedByExtFooter(v bool) {
 
 // Render returns the footer lines (normally 2 plus keyed statuses).
 func (s *FooterComponent) Render(width int) []string {
+	return s.renderProjectLabel(width, "")
+}
+
+// renderProjectLabel renders the footer with projectLabel replacing the project
+// directory segment while the model, branch, session, and stats keep their normal positions.
+func (s *FooterComponent) renderProjectLabel(width int, projectLabel string) []string {
 	totals, routed, snap := s.footerSources()
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -333,7 +339,9 @@ func (s *FooterComponent) Render(width int) []string {
 		return nil
 	}
 
-	return renderFooter(s.footerDataLocked(totals, routed, snap), width)
+	data := s.footerDataLocked(totals, routed, snap)
+	data.projectLabel = projectLabel
+	return renderFooter(data, width)
 }
 
 // footerSources reads the usage totals and the routed model, which may take
@@ -414,6 +422,7 @@ type footerData struct {
 	agentName              string
 	sessionName            string
 	cwd                    string
+	projectLabel           string
 	gitBranch              string
 	gitStatus              gitStatusCounts
 	pullRequest            pullRequestStatus
@@ -580,6 +589,11 @@ func footerLines(d footerData, width int) (string, string) {
 	stats := footerStats(d)
 	withProvider, plain := footerModelSide(d)
 	path := shortenFooterPath(footerCwd(d.cwd))
+	compact := compactFooterPath
+	if d.projectLabel != "" {
+		path = d.projectLabel
+		compact = compactFooterText
+	}
 	branch, name := footerProjectDecorations(d)
 	minPad := 2
 	// Prefer the provider-qualified model; a narrower terminal keeps the model and
@@ -589,7 +603,7 @@ func footerLines(d footerData, width int) (string, string) {
 	// budget twice.
 	for _, model := range slices.Compact([]string{withProvider, plain}) {
 		modelWidth := widthx.VisibleWidth(model)
-		project, ok := footerProject(path, branch, name, width-minPad-modelWidth)
+		project, ok := footerProject(path, branch, name, width-minPad-modelWidth, compact)
 		if !ok {
 			continue
 		}
@@ -600,7 +614,7 @@ func footerLines(d footerData, width int) (string, string) {
 	// rows carry one fact each: the project on line 1 and the model on line 2 beside
 	// the stats. Upstream's layout, reached only by terminals this narrow because a
 	// shared row is what keeps both visible at phone widths.
-	project, _ := footerProject(path, branch, name, width)
+	project, _ := footerProject(path, branch, name, width, compact)
 	if project == "" {
 		// Widths too small for the compacted path still get its head: an empty row
 		// would read as a rendering fault rather than as a truncated footer.
@@ -621,7 +635,7 @@ func footerLines(d footerData, width int) (string, string) {
 // The bool reports whether the segment fit at all: false means budget cannot
 // show even the path's leaf, and the caller must widen it by taking line 1 for the
 // project alone.
-func footerProject(path, branch, name string, budget int) (string, bool) {
+func footerProject(path, branch, name string, budget int, compact func(string, int, bool) (string, bool)) (string, bool) {
 	// The decorations are already styled, and VisibleWidth ignores the escapes, so
 	// the suffix width is what it costs the path.
 	//
@@ -640,7 +654,7 @@ func footerProject(path, branch, name string, budget int) (string, bool) {
 		{"", false},
 		{"", true},
 	} {
-		compacted, ok := compactFooterPath(path, budget-widthx.VisibleWidth(stage.suffix), stage.allowLeafCut)
+		compacted, ok := compact(path, budget-widthx.VisibleWidth(stage.suffix), stage.allowLeafCut)
 		if !ok {
 			continue
 		}
@@ -824,6 +838,19 @@ func cutLeaf(leaf string, budget int, allow bool) (string, bool) {
 		return "", false
 	}
 	return widthx.TruncateToWidth(leaf, budget, "…", false), true
+}
+
+func compactFooterText(text string, budget int, allowCut bool) (string, bool) {
+	if budget <= 0 {
+		return "", false
+	}
+	if widthx.VisibleWidth(text) <= budget {
+		return text, true
+	}
+	if !allowCut {
+		return "", false
+	}
+	return widthx.TruncateToWidth(text, budget, "…", false), true
 }
 
 // footerStats renders line 2's left side: the subagent summary, the token

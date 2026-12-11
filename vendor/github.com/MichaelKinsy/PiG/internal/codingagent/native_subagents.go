@@ -153,6 +153,15 @@ func subagentIdentity(r subagents.Record) string {
 	return r.ID
 }
 
+func subagentProjectLabel(r subagents.Record) string {
+	name := hubSingleLine(subagentIdentity(r))
+	description := hubSingleLine(r.Description)
+	if description == "" || description == name {
+		return name
+	}
+	return name + " · " + description
+}
+
 func (m *InteractiveMode) subagentRow(r subagents.Record) string {
 	if role := m.subagentRoleSelector(r.Params.Role); role != "" {
 		return role + " " + subagentName(r)
@@ -829,6 +838,25 @@ func (v *subagentViewer) transcriptView() *subagentTranscriptView {
 	return v.transcript
 }
 
+type subagentFooterComponent struct {
+	footer *FooterComponent
+	viewer *subagentViewer
+}
+
+func (c *subagentFooterComponent) Render(width int) []string {
+	record, ok := c.viewer.manager.FindTranscript(c.viewer.id)
+	if !ok {
+		return c.footer.Render(width)
+	}
+	return c.footer.renderProjectLabel(width, subagentProjectLabel(record))
+}
+
+func (c *subagentFooterComponent) Invalidate() { c.footer.Invalidate() }
+func (c *subagentFooterComponent) IsDirty() bool {
+	return c.footer.IsDirty()
+}
+func (c *subagentFooterComponent) NeedsRedraw() bool { return c.footer.NeedsRedraw() }
+
 // subagentTranscriptDocument is the scroll document behind the focused child
 // view. It deliberately has no inspector chrome: the main screen's layout owns
 // all spacing, the editor, widgets, and status rows.
@@ -862,10 +890,12 @@ func (d *subagentTranscriptDocument) Render(width int) []string {
 		v.messageRows = map[int]int{}
 		return []string{tui.ActiveTheme().Fg("dim", tui.SanitizeDisplayLine(err.Error()))}
 	}
-	v.transcriptView().sync(messages, v.expanded)
-	rows, messageRows := v.transcriptView().render(width)
-	v.messageRows = messageRows
-	return rows
+	view := v.transcriptView()
+	view.sync(messages, v.expanded)
+	if v.seekAnchor {
+		v.messageRows = view.messageRowMap(width)
+	}
+	return view.container.Render(width)
 }
 
 func (m *InteractiveMode) newSubagentComposer() *tui.Editor {
@@ -908,7 +938,7 @@ func (v *subagentViewer) mainScreenLayout() tui.Component {
 		footerChildren = append(footerChildren, v.m.extFooter)
 	}
 	if v.m.statusLine != nil {
-		footerChildren = append(footerChildren, v.m.statusLine)
+		footerChildren = append(footerChildren, &subagentFooterComponent{footer: v.m.statusLine, viewer: v})
 	}
 	footerChildren = append(footerChildren, &nativeAgentTree{m: v.m})
 	viewport := CreateChatViewport(ChatViewportOptions{

@@ -265,8 +265,9 @@ Agent Hub inspector. Opening the child transcript presents it in the same
 screen layout as the root conversation: the transcript uses the root user
 bubble, assistant Markdown, thinking blocks, and tool cards, with the same
 editor frame, footer, scroll keys, and expansion toggle rather than separate
-inspector chrome or a separate Markdown mode. These views do not reveal
-reasoning that the provider does not emit.
+inspector chrome or a separate Markdown mode. The footer's project-directory
+position carries the child name and task while the inspector is open. These
+views do not reveal reasoning that the provider does not emit.
 
 ## Persistence
 

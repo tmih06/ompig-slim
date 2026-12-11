@@ -1,4 +1,4 @@
 command: python3 scripts/smoke-test-subagent-ui.py ./bin/ompig-slim
-journey: startup -> live child spawn -> footer count -> Down tree -> Enter fullscreen transcript -> Esc -> Alt+A Agent Hub -> live thinking -> history restore -> 30s cleanup
-fullscreen: hidden tree, live footer count, Down selection + Enter inspector, history restore, live thinking while open, 30s cleanup: OK
-regular: hidden tree, live footer count, Down selection + Enter inspector, history restore, live thinking while open, 30s cleanup: OK
+journey: startup -> live child spawn -> footer count -> Down tree -> Enter fullscreen transcript with child footer title -> Esc -> Alt+A Agent Hub -> live thinking -> history restore -> 30s cleanup
+fullscreen: hidden tree, live footer count, inspector footer title, Down selection + Enter inspector, history restore, live thinking while open, 30s cleanup: OK
+regular: hidden tree, live footer count, inspector footer title, Down selection + Enter inspector, history restore, live thinking while open, 30s cleanup: OK

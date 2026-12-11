@@ -409,6 +409,9 @@ def run(binary, mode):
                 for unwanted in ("Agent Hub", "enter:send", "esc:close", "j/k:scroll", "g/G:top/bottom"):
                     assert unwanted not in screen.text(),                         f"inspector added {unwanted!r} chrome absent from the main view:\n{screen.text()}"
                 assert "Think through the fixture." in screen.text(),                     f"inspector lost the child prompt transcript block:\n{screen.text()}"
+                assert "named-ui-worker · Inspect live thought stream" in screen.text(), (
+                    f"inspector footer lost the child title in the project position:\n{screen.text()}"
+                )
                 assert screen.row_of("● Agents") == -1, "the tree stayed open behind the inspector"
                 os.write(master, b"\x1b")
                 time.sleep(0.4)
@@ -462,7 +465,7 @@ def run(binary, mode):
                 os.write(master, b"\x1b[B")
                 idle(0.6)
                 assert screen.row_of("● Agents") == -1, "Down reopened an empty tree"
-                print(f"{mode}: hidden tree, live footer count, Down selection + Enter inspector, "
+                print(f"{mode}: hidden tree, live footer count, inspector footer title, Down selection + Enter inspector, "
                       f"history restore, live thinking while open, 30s cleanup: OK")
             finally:
                 ModelServer.finished.set()

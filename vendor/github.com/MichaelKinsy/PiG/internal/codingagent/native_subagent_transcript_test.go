@@ -24,7 +24,7 @@ func TestSubagentTranscriptUpdatesLiveAssistantWithoutDuplicatingBlocks(t *testi
 		transcriptRaw(t, `{"role":"assistant","content":[{"type":"text","text":"Hello"},{"type":"toolCall","id":"read-1","name":"read","arguments":{"path":"auth.go"}}],"stopReason":"toolUse","timestamp":1}`),
 	}
 	view.sync(second, false)
-	rows, _ := view.render(80)
+	rows := view.container.Render(80)
 	plain := widthx.StripTerminalSequences(strings.Join(rows, "\n"))
 	if strings.Count(plain, "Hello") != 1 {
 		t.Fatalf("live assistant update duplicated its block: %q", plain)
@@ -35,7 +35,7 @@ func TestSubagentTranscriptUpdatesLiveAssistantWithoutDuplicatingBlocks(t *testi
 
 	second = append(second, transcriptRaw(t, `{"role":"toolResult","toolCallId":"read-1","toolName":"read","content":[{"type":"text","text":"package auth\n"}],"details":{"path":"auth.go"},"timestamp":2}`))
 	view.sync(second, false)
-	rows, _ = view.render(80)
+	rows = view.container.Render(80)
 	plain = widthx.StripTerminalSequences(strings.Join(rows, "\n"))
 	if !strings.Contains(plain, "✔ Read auth.go") {
 		t.Fatalf("tool result did not complete the root tool card: %q", plain)
@@ -53,7 +53,7 @@ func TestSubagentTranscriptRewritesRebuildInsteadOfMixingBlocks(t *testing.T) {
 	view.sync([]json.RawMessage{
 		transcriptRaw(t, `{"role":"user","content":"after","timestamp":1}`),
 	}, false)
-	rows, _ := view.render(80)
+	rows := view.container.Render(80)
 	plain := widthx.StripTerminalSequences(strings.Join(rows, "\n"))
 	if strings.Contains(plain, "before") || strings.Contains(plain, "old") || !strings.Contains(plain, "after") {
 		t.Fatalf("transcript rewrite mixed old and new blocks: %q", plain)

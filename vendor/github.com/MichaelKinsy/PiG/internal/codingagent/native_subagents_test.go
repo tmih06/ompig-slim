@@ -109,6 +109,27 @@ func TestFocusedSubagentViewerFillsViewport(t *testing.T) {
 	}
 }
 
+func TestFocusedSubagentViewerFooterUsesSubagentProjectPosition(t *testing.T) {
+	m, _ := observerFixture(t)
+	rootCWD := t.TempDir()
+	m.statusLine = NewFooterComponent(nil, "", nil)
+	m.statusLine.SetCwd(rootCWD)
+	m.openSubagentViewer("agent_test", false, true)
+	lines := m.subagentUI.viewer.Render(m.tuiInst.Width())
+	plain := widthx.StripTerminalSequences(strings.Join(lines, "\n"))
+	if !strings.Contains(plain, "explore · Find auth files") {
+		t.Fatalf("viewer footer does not carry the subagent title in the project position: %q", plain)
+	}
+	if strings.Contains(plain, rootCWD) {
+		t.Fatalf("viewer footer still shows the root project directory: %q", plain)
+	}
+	for _, unwanted := range []string{"Agent Hub", "esc:close", "enter:send", "j/k:scroll", "g/G:top/bottom"} {
+		if strings.Contains(plain, unwanted) {
+			t.Fatalf("viewer footer change reintroduced inspector chrome %q: %q", unwanted, plain)
+		}
+	}
+}
+
 func TestAgentTreeHiddenUntilDownFromEmptyPrompt(t *testing.T) {
 	m, _ := observerFixture(t)
 	tree := &nativeAgentTree{m: m}

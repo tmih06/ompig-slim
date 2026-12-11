@@ -3,13 +3,10 @@ package codingagent
 import (
 	"bytes"
 	"encoding/json"
-	"slices"
-	"strings"
 
 	"github.com/MichaelKinsy/PiG/agent"
 	"github.com/MichaelKinsy/PiG/ai"
 	"github.com/MichaelKinsy/PiG/tui"
-	"github.com/MichaelKinsy/PiG/tui/widthx"
 )
 
 // subagentTranscriptBlock is one root-transcript component replayed inside the
@@ -21,12 +18,14 @@ type subagentTranscriptBlock struct {
 	disposable   interface{ Dispose() }
 	expandable   interface{ SetExpanded(bool) }
 	messageIndex int
+	spacerBefore bool
 }
 
 // subagentTranscriptView incrementally replays a subagent JSONL transcript with
 // the same components InteractiveMode mounts for the root conversation.
 type subagentTranscriptView struct {
 	m            *InteractiveMode
+	container    *tui.Container
 	blocks       []*subagentTranscriptBlock
 	raws         []json.RawMessage
 	assistants   map[int]*tui.AssistantMessageComponent
@@ -38,6 +37,7 @@ type subagentTranscriptView struct {
 func newSubagentTranscriptView(m *InteractiveMode, expanded bool) *subagentTranscriptView {
 	return &subagentTranscriptView{
 		m:            m,
+		container:    tui.NewContainer(),
 		assistants:   map[int]*tui.AssistantMessageComponent{},
 		pendingCalls: map[string]ai.ToolCall{},
 		tools:        map[string]*tui.ToolExecutionComponent{},
@@ -53,6 +53,7 @@ func (v *subagentTranscriptView) dispose() {
 	}
 	v.blocks = nil
 	v.raws = nil
+	v.container.Clear()
 	v.assistants = map[int]*tui.AssistantMessageComponent{}
 	v.pendingCalls = map[string]ai.ToolCall{}
 	v.tools = map[string]*tui.ToolExecutionComponent{}
@@ -86,7 +87,7 @@ func (v *subagentTranscriptView) sync(messages []json.RawMessage, expanded bool)
 			v.rebuild(messages)
 			return
 		}
-		v.raws[i] = slices.Clone(messages[i])
+		v.raws[i] = messages[i]
 	}
 	v.appendFrom(messages, len(v.raws))
 }
@@ -97,7 +98,7 @@ func (v *subagentTranscriptView) appendFrom(messages []json.RawMessage, start in
 		if json.Unmarshal(messages[i], &msg) == nil {
 			v.appendMessage(i, msg)
 		}
-		v.raws = append(v.raws, slices.Clone(messages[i]))
+		v.raws = append(v.raws, messages[i])
 	}
 }
 
@@ -137,7 +138,12 @@ func (v *subagentTranscriptView) addBlock(component tui.Component, disposable in
 	if expandable, ok := component.(interface{ SetExpanded(bool) }); ok {
 		block.expandable = expandable
 	}
+	if _, user := component.(*tui.UserMessageComponent); user && !v.container.IsEmpty() {
+		v.container.Add(tui.NewSpacer(1))
+		block.spacerBefore = true
+	}
 	v.blocks = append(v.blocks, block)
+	v.container.Add(component)
 }
 
 func (v *subagentTranscriptView) appendMessage(index int, msg agent.AgentMessage) {
@@ -245,36 +251,20 @@ func (v *subagentTranscriptView) appendToolCall(messageIndex int, message *agent
 	v.addBlock(card, nil, messageIndex)
 }
 
-// render paints blocks in the root transcript's component form and then applies
-// the upstream Agent Hub transcript spacing rule: bare edge rows are trimmed and
-// visible blocks are separated by one blank row. It also reports the first row
-// of each source message so hub activity can reveal its exact transcript entry.
-func (v *subagentTranscriptView) render(width int) ([]string, map[int]int) {
-	var rows []string
+// messageRowMap reports the first rendered row of each source message so hub
+// activity can reveal its exact transcript entry. It renders blocks directly
+// only for that one-time seek; ordinary frames use container's per-component cache.
+func (v *subagentTranscriptView) messageRowMap(width int) map[int]int {
+	rows := 0
 	messageRows := map[int]int{}
 	for _, block := range v.blocks {
-		painted := block.component.Render(width)
-		start, end := 0, len(painted)
-		for start < end && bareTranscriptRow(painted[start]) {
-			start++
-		}
-		for end > start && bareTranscriptRow(painted[end-1]) {
-			end--
-		}
-		if start == end {
-			continue
-		}
-		if len(rows) > 0 {
-			rows = append(rows, "")
+		if block.spacerBefore {
+			rows++
 		}
 		if _, ok := messageRows[block.messageIndex]; !ok {
-			messageRows[block.messageIndex] = len(rows)
+			messageRows[block.messageIndex] = rows
 		}
-		rows = append(rows, painted[start:end]...)
+		rows += len(block.component.Render(width))
 	}
-	return rows, messageRows
-}
-
-func bareTranscriptRow(row string) bool {
-	return !strings.Contains(row, "\x1b[48") && strings.TrimSpace(widthx.StripTerminalSequences(row)) == ""
+	return messageRows
 }
