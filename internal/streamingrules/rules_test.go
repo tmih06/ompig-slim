@@ -124,7 +124,7 @@ func TestRuleParsing(t *testing.T) {
 		"condition: '['", "condition: 42", "condition: [ok, 42]", "condition: ''",
 		"condition: bad\nscope: text", "condition: bad\nscope: tool:write(**/*.go)",
 		"condition: bad\ninterruptMode: prose-only", "condition: bad\nrepeatMode: always",
-		"condition: bad\nastCondition: foo", "question: foo", "condition: bad\nglobs: '*.go'",
+		"condition: bad\nastCondition: foo", "astCondition: foo", "question: foo", "question:", "condition: bad\nglobs: '*.go'",
 		"condition: bad\nagents: scout", "enabled: not-a-bool",
 	} {
 		if _, _, err := parseRule("custom", "custom.md", "---\n"+header+"\n---\nFix it.", false); err == nil {
@@ -135,6 +135,8 @@ func TestRuleParsing(t *testing.T) {
 		"---\ncondition: bad\n---\nFix it.",
 		"---\nttsr_trigger: [bad, worse]\nscope: [tool:edit(*.go), tool:write(*.go)]\n---\nFix it.",
 		"---\ncondition: '(?i)bad'\nscope: tool\ninterruptMode: never\n---\nFix it.",
+		"---\ncondition: bad\nrepeatMode:\n---\nFix it.",
+		"---\ncondition: bad\nrepeatMode: once\n---\nFix it.",
 	} {
 		rule, disabled, err := parseRule("custom", "custom.md", source, false)
 		if err != nil || disabled || rule == nil || !rule.matches(snapshot{tool: "write", path: "a.go", text: "bad"}) {
@@ -144,8 +146,15 @@ func TestRuleParsing(t *testing.T) {
 	if rule, disabled, err := parseRule("disabled", "disabled.md", "---\nenabled: false\n---\n", false); err != nil || !disabled || rule != nil {
 		t.Fatal(rule, disabled, err)
 	}
-	if rule, _, err := parseRule("ordinary", "ordinary.md", "---\ndescription: ordinary rule\n---\nNot a streaming rule.", false); err != nil || rule != nil {
-		t.Fatal(rule, err)
+	for _, header := range []string{
+		"description: ordinary rule",
+		"globs: '*.go'",
+		"agents: scout",
+		"repeatMode: always",
+	} {
+		if rule, _, err := parseRule("ordinary", "ordinary.md", "---\n"+header+"\n---\nNot a streaming rule.", false); err != nil || rule != nil {
+			t.Fatalf("conditionless %q rule = %v, %v", header, rule, err)
+		}
 	}
 }
 

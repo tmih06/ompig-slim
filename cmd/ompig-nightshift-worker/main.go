@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"ompig-slim/internal/appinit"
 	"ompig-slim/internal/broker"
 	"ompig-slim/internal/nightshiftworker"
 	"ompig-slim/internal/workdesk"
@@ -38,7 +39,7 @@ func run(ctx context.Context, args []string) (err error) {
 	case "link":
 		return nightshiftworker.Link(ctx, args[1:], os.Stderr)
 	case "durable":
-		if len(args) > 1 && (args[1] == "run" || args[1] == "resume") {
+		if appinit.DurableRunsWork(args) {
 			finish, startErr := broker.Start(ctx, coding.DefaultAgentDir(), os.Stderr, nil)
 			if startErr != nil {
 				return startErr

@@ -57,9 +57,9 @@ func TestPathIsPerProcessUnderTheConfigurationRoot(t *testing.T) {
 		t.Fatalf("Path() = %q, want %q", path, want)
 	}
 
-	other, err := PathForPID(4242)
+	other, err := pathForPID(4242)
 	if err != nil {
-		t.Fatalf("PathForPID: %v", err)
+		t.Fatalf("pathForPID: %v", err)
 	}
 	if other == path {
 		t.Fatal("two processes must not share a document")
@@ -190,14 +190,12 @@ func TestPublishWithoutADestinationDoesNothing(t *testing.T) {
 	if disabled.Enabled() {
 		t.Fatal("an empty destination must be disabled")
 	}
-	if disabled.LastError() != nil {
-		t.Fatalf("a disabled publisher recorded %v", disabled.LastError())
-	}
 }
 
-func TestPublishReportsAWriteFailureWithoutFailing(t *testing.T) {
+func TestPublishToAnUnwritableDirWritesNothing(t *testing.T) {
 	// A directory path where a directory cannot be created: the parent is a
-	// regular file.
+	// regular file. Publish must stay silent (it returns nothing) and must
+	// not leave a document behind.
 	blocker := filepath.Join(t.TempDir(), "not-a-dir")
 	if err := os.WriteFile(blocker, []byte("x"), 0o644); err != nil {
 		t.Fatalf("write blocker: %v", err)
@@ -205,8 +203,8 @@ func TestPublishReportsAWriteFailureWithoutFailing(t *testing.T) {
 	publisher := NewPublisherAt(filepath.Join(blocker, "state"))
 	publisher.Publish(Document{State: Working})
 
-	if publisher.LastError() == nil {
-		t.Fatal("a failed write must be recorded")
+	if _, err := Read(filepath.Join(publisher.dir, "status.json")); err == nil {
+		t.Fatal("failed publish left a readable document behind")
 	}
 }
 
@@ -216,22 +214,22 @@ func TestRemoveDropsTheDocument(t *testing.T) {
 	publisher.Publish(Document{State: Idle, Agent: "ompig-slim"})
 	publisher.Remove()
 
-	if _, err := Read(filepath.Join(root, "status.json")); err != ErrNoState {
-		t.Fatalf("read after Remove = %v, want ErrNoState", err)
+	if _, err := Read(filepath.Join(root, "status.json")); !errors.Is(err, errNoState) {
+		t.Fatalf("read after Remove = %v, want errNoState", err)
 	}
 }
 
 func TestReadDistinguishesMissingFromCorrupt(t *testing.T) {
 	dir := t.TempDir()
-	if _, err := Read(filepath.Join(dir, "absent.json")); err != ErrNoState {
-		t.Fatalf("missing file = %v, want ErrNoState", err)
+	if _, err := Read(filepath.Join(dir, "absent.json")); !errors.Is(err, errNoState) {
+		t.Fatalf("missing file = %v, want errNoState", err)
 	}
 
 	corrupt := filepath.Join(dir, "corrupt.json")
 	if err := os.WriteFile(corrupt, []byte("{"), 0o644); err != nil {
 		t.Fatalf("write corrupt: %v", err)
 	}
-	if _, err := Read(corrupt); err == nil || err == ErrNoState {
+	if _, err := Read(corrupt); err == nil || errors.Is(err, errNoState) {
 		t.Fatalf("corrupt file = %v, want a decode error", err)
 	}
 }
@@ -358,102 +356,70 @@ func TestConcurrentSessionsKeepSeparateDocuments(t *testing.T) {
 	}
 }
 
-func TestListReturnsLiveProcessDocumentsOnly(t *testing.T) {
+func TestNewPublisherSweepsDeadProcessDirectories(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("PIG_HOME", root)
-	agentRoot := filepath.Join(root, "state", "agent")
+	deadDir := filepath.Join(root, "state", "agent", "2147483646")
+	NewPublisherAt(deadDir).Publish(Document{State: Working, Agent: "ompig-slim"})
 
-	// This process is alive; pid 0 is not a process List may report.
-	live := NewPublisherAt(filepath.Join(agentRoot, strconv.Itoa(os.Getpid())))
-	live.Publish(Document{State: Working, Agent: "ompig-slim", SessionID: "live"})
-	dead := NewPublisherAt(filepath.Join(agentRoot, "2147483646"))
-	dead.Publish(Document{State: Working, Agent: "ompig-slim", SessionID: "dead"})
+	preserved := map[string]func(t *testing.T) string{
+		"another live process": func(t *testing.T) string {
+			t.Helper()
+			dir := filepath.Join(root, "state", "agent", strconv.Itoa(os.Getppid()))
+			NewPublisherAt(dir).Publish(Document{State: Idle, Agent: "ompig-slim"})
+			return filepath.Join(dir, "status.json")
+		},
+		"missing document": func(t *testing.T) string {
+			t.Helper()
+			dir := filepath.Join(root, "state", "agent", "2147483645")
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			return dir
+		},
+		"malformed document": func(t *testing.T) string {
+			t.Helper()
+			dir := filepath.Join(root, "state", "agent", "2147483644")
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, "status.json")
+			if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return path
+		},
+		"non-process entry": func(t *testing.T) string {
+			t.Helper()
+			dir := filepath.Join(root, "state", "agent", "not-a-process")
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, "status.json")
+			if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return path
+		},
+	}
+	paths := map[string]string{}
+	for name, setup := range preserved {
+		paths[name] = setup(t)
+	}
 
-	documents, err := List()
-	if err != nil {
-		t.Fatalf("List: %v", err)
+	_ = NewPublisher()
+
+	if _, err := os.Stat(deadDir); !os.IsNotExist(err) {
+		t.Fatalf("dead process directory survived the sweep: %v", err)
 	}
-	if len(documents) != 1 || documents[0].SessionID != "live" {
-		t.Fatalf("List() = %+v, want only the live agent", documents)
-	}
-	// A dead writer's leftovers are cleaned up rather than reported forever.
-	if _, err := os.Stat(filepath.Join(agentRoot, "2147483646")); !os.IsNotExist(err) {
-		t.Fatalf("a stale document survived List: %v", err)
+	for name, path := range paths {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("%s was swept: %v", name, err)
+		}
 	}
 }
 
-func TestListOnAMachineWithNoAgents(t *testing.T) {
-	t.Setenv("PIG_HOME", t.TempDir())
-	documents, err := List()
-	if err != nil {
-		t.Fatalf("List on an empty root: %v", err)
-	}
-	if len(documents) != 0 {
-		t.Fatalf("List() = %+v", documents)
-	}
-}
-
-func TestListSkipsCorruptAndNonProcessDirectories(t *testing.T) {
-	root := t.TempDir()
-	t.Setenv("PIG_HOME", root)
-	agentRoot := filepath.Join(root, "state", "agent")
-
-	if err := os.MkdirAll(filepath.Join(agentRoot, "notapid"), 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	corrupt := filepath.Join(agentRoot, strconv.Itoa(os.Getpid()))
-	if err := os.MkdirAll(corrupt, 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(corrupt, "status.json"), []byte("{"), 0o644); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-
-	documents, err := List()
-	if err != nil {
-		t.Fatalf("List: %v", err)
-	}
-	if len(documents) != 0 {
-		t.Fatalf("List() = %+v, want nothing readable", documents)
-	}
-}
-
-func TestRemoveProcessClearsACrashedWritersLeftovers(t *testing.T) {
-	root := t.TempDir()
-	t.Setenv("PIG_HOME", root)
-	dir := filepath.Join(root, "state", "agent", "4242")
-	publisher := NewPublisherAt(dir)
-	publisher.Publish(Document{State: Working, Agent: "ompig-slim"})
-
-	if err := RemoveProcess(4242); err != nil {
-		t.Fatalf("RemoveProcess: %v", err)
-	}
-	if _, err := os.Stat(dir); !os.IsNotExist(err) {
-		t.Fatalf("directory survived RemoveProcess: %v", err)
-	}
-	// Removing an agent that never existed is not an error.
-	if err := RemoveProcess(4242); err != nil {
-		t.Fatalf("second RemoveProcess: %v", err)
-	}
-}
-
-func TestLiveReportsThisProcess(t *testing.T) {
-	publisher := NewPublisherAt(filepath.Join(t.TempDir(), strconv.Itoa(os.Getpid())))
-	publisher.Publish(Document{State: Idle, Agent: "ompig-slim"})
-	publisher.mu.Lock()
-	doc := *publisher.last
-	publisher.mu.Unlock()
-
-	if !Live(doc) {
-		t.Fatal("the running process must report live")
-	}
-	doc.ProcessID = 0
-	if Live(doc) {
-		t.Fatal("pid 0 must not report live")
-	}
-}
-
-// TestPublisherKeepsPIDAndDirectoryInAgreement pins the invariant List depends on:
+// TestPublisherKeepsPIDAndDirectoryInAgreement pins the invariant readers depend on:
 // the document's pid is the directory it lives in, whether the publisher was built
 // from the live process or for another one.
 func TestPublisherKeepsPIDAndDirectoryInAgreement(t *testing.T) {

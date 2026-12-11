@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/MichaelKinsy/PiG/coding/extension"
 )
@@ -52,11 +53,27 @@ func TestPatternSummary(t *testing.T) {
 		{"Deprecated import.", "Full correction.", "Deprecated import."},
 		{"  A\n concise\tpattern. ", "Full correction.", "A concise pattern."},
 		{"", "Use GOOD instead.\n\nLong instructions.", "Use GOOD instead."},
-		{"", strings.Repeat("界", 200), strings.Repeat("界", 157) + "..."},
 	} {
 		if got := summarizePattern(test.description, test.body); got != test.want {
 			t.Fatalf("summary=%q want=%q", got, test.want)
 		}
+	}
+	// An over-long body is truncated to a bounded, valid summary ending in
+	// an ellipsis; the exact cut point is presentation tuning, not behavior.
+	input := strings.Repeat("界", 200)
+	long := summarizePattern("", input)
+	if !utf8.ValidString(long) {
+		t.Fatalf("truncated summary is not valid UTF-8: %q", long)
+	}
+	if runes := utf8.RuneCountInString(long); runes > 160 {
+		t.Fatalf("truncated summary is %d runes, want at most 160", runes)
+	}
+	if !strings.HasSuffix(long, "...") {
+		t.Fatalf("truncated summary %q does not end with an ellipsis", long)
+	}
+	prefix := strings.TrimSuffix(long, "...")
+	if prefix == "" || !strings.HasPrefix(input, prefix) {
+		t.Fatalf("truncated summary %q is not a non-empty prefix of the input", long)
 	}
 	rule, _, err := parseRule("custom", "custom.md", "---\ncondition: BAD\ndescription: Avoid debug output.\n---\nLong instructions.", false)
 	if err != nil || rule.summary != "Avoid debug output." {

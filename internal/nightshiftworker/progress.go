@@ -23,9 +23,9 @@ const (
 	progressMaxRevision = 1_000_000
 )
 
-// ProgressCheckpoint is the latest committed report for one immutable assignment.
+// progressCheckpoint is the latest committed report for one immutable assignment.
 // CompletedWork is an agent claim; it does not imply acceptance or verified tests.
-type ProgressCheckpoint struct {
+type progressCheckpoint struct {
 	AssignmentRequestID string   `json:"assignmentRequestId"`
 	Revision            int      `json:"revision"`
 	Criteria            []string `json:"criteria"`
@@ -39,7 +39,7 @@ type ProgressCheckpoint struct {
 
 type ProgressView struct {
 	Present    bool                `json:"present"`
-	Checkpoint *ProgressCheckpoint `json:"checkpoint,omitempty"`
+	Checkpoint *progressCheckpoint `json:"checkpoint,omitempty"`
 }
 
 type progressUpdate struct {
@@ -55,12 +55,12 @@ type progressUpdate struct {
 // progressDocToken defines the document fresh at each use: the definition is a
 // pure value, and a package-level token would be a global variable the
 // gochecknoglobals debt ratchet counts against the gate.
-func progressDocToken() durable.DocToken[ProgressCheckpoint] {
-	return durable.DefineDoc(durable.DocDefinition[ProgressCheckpoint]{
+func progressDocToken() durable.DocToken[progressCheckpoint] {
+	return durable.DefineDoc(durable.DocDefinition[progressCheckpoint]{
 		Kind:    progressKind,
 		Version: 1,
-		Initial: func() ProgressCheckpoint {
-			return ProgressCheckpoint{Criteria: []string{}, CompletedWork: []string{}, Constraints: []string{}, Decisions: []string{}, Blockers: []string{}}
+		Initial: func() progressCheckpoint {
+			return progressCheckpoint{Criteria: []string{}, CompletedWork: []string{}, Constraints: []string{}, Decisions: []string{}, Blockers: []string{}}
 		},
 		CheckpointWhenRaw: func(durable.JsonObject, []durable.Op, durable.CheckpointInfo) bool { return true },
 		DocumentSemantics: durable.DocumentSemantics{Scope: durable.ScopeConversation, History: durable.HistoryLatest, Fork: durable.ForkCurrent},
@@ -107,7 +107,7 @@ func progressTool(requestID string) *durable.ToolRegistration {
 				if err != nil {
 					return nil, err
 				}
-				checkpoint, err := durable.DecodeDoc[ProgressCheckpoint](draft.Snapshot())
+				checkpoint, err := durable.DecodeDoc[progressCheckpoint](draft.Snapshot())
 				if err != nil {
 					return nil, err
 				}
@@ -146,7 +146,7 @@ func progressSection() *durable.PromptSection {
 	return &durable.PromptSection{
 		Key: "ompig_progress",
 		Render: func(ctx context.Context, input durable.PromptInput) (*string, error) {
-			checkpoint, err := durable.Snapshot[ProgressCheckpoint](ctx, input.Read, progressDocToken(), input.ConversationId)
+			checkpoint, err := durable.Snapshot[progressCheckpoint](ctx, input.Read, progressDocToken(), input.ConversationId)
 			if err != nil || checkpoint == nil {
 				if err != nil {
 					return nil, err
@@ -197,7 +197,7 @@ func readProgress(ctx context.Context, storage workdesk.CommittedReader, convers
 	if err != nil {
 		return ProgressView{}, err
 	}
-	checkpoint, err := durable.DecodeDoc[ProgressCheckpoint](value)
+	checkpoint, err := durable.DecodeDoc[progressCheckpoint](value)
 	if err != nil {
 		return ProgressView{}, err
 	}

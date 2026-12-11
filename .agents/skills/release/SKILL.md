@@ -24,8 +24,8 @@ tag names that exact commit; CI publishes from that tag.
 
 ## 1. Inspect
 
-- Read `AGENTS.md`, `CONTEXT.md` release guidance, the release workflow, and the build or
-  installer scripts that consume versions.
+- Read `AGENTS.md`, the release workflow, and the build or installer scripts that
+  consume versions.
 - Confirm the current branch, clean working tree, upstream tracking branch, latest stable
   tag, latest beta tag, and the requested version.
 - Use the repository's tag convention. In this repository stable tags are annotated

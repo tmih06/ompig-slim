@@ -7,10 +7,10 @@ import (
 	"path/filepath"
 )
 
-// SetupUsage is the help text for the setup command. It is kept beside the
+// setupUsage is the help text for the setup command. It is kept beside the
 // parser so a new flag cannot be documented in one place and forgotten in the
 // other.
-const SetupUsage = `Usage:
+const setupUsage = `Usage:
   ompig-slim broker setup --url <origin> [--token-file <path>] [--token-stdin] [--verify] [--force]
   ompig-slim broker migrate --from-local
   ompig-slim broker show
@@ -54,7 +54,7 @@ func HandleSetup(ctx context.Context, args []string, dir string, stdin io.Reader
 	}
 	rest := args[1:]
 	if len(rest) == 0 {
-		io.WriteString(stderr, SetupUsage)
+		io.WriteString(stderr, setupUsage)
 		return true, 2
 	}
 	switch rest[0] {
@@ -67,11 +67,11 @@ func HandleSetup(ctx context.Context, args []string, dir string, stdin io.Reader
 	case "clear":
 		return true, runClear(dir, stdout, stderr)
 	case "help", "-h", "--help":
-		io.WriteString(stdout, SetupUsage)
+		io.WriteString(stdout, setupUsage)
 		return true, 0
 	default:
 		fmt.Fprintf(stderr, "Unknown broker command %q\n\n", rest[0])
-		io.WriteString(stderr, SetupUsage)
+		io.WriteString(stderr, setupUsage)
 		return true, 2
 	}
 }
@@ -82,8 +82,7 @@ func HandleSetup(ctx context.Context, args []string, dir string, stdin io.Reader
 // owns the argument list, and a shared FlagSet would print its own errors in a
 // style the rest of this command does not use.
 func runSetup(ctx context.Context, args []string, dir string, stdin io.Reader, stdout, stderr io.Writer) int {
-	var options SetupOptions
-	options.Stdin = stdin
+	var options provisionOptions
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--url", "-url":
@@ -105,22 +104,21 @@ func runSetup(ctx context.Context, args []string, dir string, stdin io.Reader, s
 			i++
 			options.TokenFile = args[i]
 		case "--token-stdin", "-token-stdin":
-			// stdin is already the last fallback in [setupSecret]; the flag exists
-			// so a script can state that the secret arrives on stdin instead of
-			// relying on that ordering.
+			// Only an explicit flag earns a stdin read: without it an
+			// interactive setup must never block on the terminal.
 			options.Stdin = stdin
 		case "--verify", "-verify":
 			options.Verify = true
 		case "--force", "-force":
 			options.Force = true
 		case "--help", "-h", "-help":
-			io.WriteString(stdout, SetupUsage)
+			io.WriteString(stdout, setupUsage)
 			return 0
 		default:
 			return setupUsageError(stderr, fmt.Sprintf("unknown option %q", args[i]))
 		}
 	}
-	result, err := Setup(ctx, dir, options)
+	result, err := provision(ctx, dir, options)
 	if err != nil {
 		fmt.Fprintf(stderr, "broker setup: %v\n", err)
 		return 1
@@ -158,7 +156,7 @@ func runShow(dir string, stdout, stderr io.Writer) int {
 
 // runClear removes the saved connection.
 func runClear(dir string, stdout, stderr io.Writer) int {
-	result, err := Setup(context.Background(), dir, SetupOptions{Clear: true})
+	result, err := provision(context.Background(), dir, provisionOptions{Clear: true})
 	if err != nil {
 		fmt.Fprintf(stderr, "broker clear: %v\n", err)
 		return 1
@@ -175,6 +173,6 @@ func runClear(dir string, stdout, stderr io.Writer) int {
 // status for it.
 func setupUsageError(stderr io.Writer, message string) int {
 	fmt.Fprintf(stderr, "broker setup: %s\n\n", message)
-	io.WriteString(stderr, SetupUsage)
+	io.WriteString(stderr, setupUsage)
 	return 2
 }

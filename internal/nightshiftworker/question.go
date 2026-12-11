@@ -15,10 +15,6 @@ const (
 	questionMaxText      = 2000
 	questionStatus       = "question"
 	questionScanPageSize = 64
-	// inputEntryKind is the host's input entry kind, part of the committed wire
-	// contract the workdesk and its readers share. PiG writes pi.user when a
-	// submission supplies no override; both kinds are a lead's input.
-	inputEntryKind = "ompig.input"
 )
 
 // askLeadTool ends the turn as a terminate round: the tool result is the last
@@ -145,7 +141,7 @@ func questionPending(ctx context.Context, store workdesk.CommittedReader, conver
 			return false, err
 		}
 		for _, entry := range page.Items {
-			if entry.Kind == inputEntryKind || entry.Kind == durable.UserEntry.Kind {
+			if entry.Kind == workdesk.InputEntryKind || entry.Kind == durable.UserEntry.Kind {
 				// The lead's answer is placed: a confirmed question is consumed,
 				// and an unconfirmed call can no longer be confirmed.
 				return false, nil

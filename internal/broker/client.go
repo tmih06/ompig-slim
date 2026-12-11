@@ -25,23 +25,24 @@ import (
 
 // Client synchronizes local profile state, never model traffic. The mutex and
 // filesystem lock serialize sibling sessions sharing the same local profile.
-// Conflict describes one document whose local and hosted edits diverged.
+// conflict describes one document whose local and hosted edits diverged.
 // Resolve must be called with either "local" or "hosted"; it completes the
-// blocked synchronization attempt using a revision-checked write.
-type Conflict struct {
+// blocked synchronization attempt using a revision-checked write. "cancel"
+// leaves both copies intact and ends the wait with an error.
+type conflict struct {
 	Name    string
 	Local   []byte
 	Hosted  []byte
 	Resolve func(choice string) error
 }
 
-func (c Conflict) ConflictName() string                { return c.Name }
-func (c Conflict) ResolveConflict(choice string) error { return c.Resolve(choice) }
+func (c conflict) ConflictName() string                { return c.Name }
+func (c conflict) ResolveConflict(choice string) error { return c.Resolve(choice) }
 
 type Client struct {
 	base, token, dir string
 	http             *http.Client
-	conflicts        chan<- Conflict
+	conflicts        chan<- any
 	mu               sync.Mutex
 
 	snapshotMu   sync.Mutex
@@ -76,7 +77,7 @@ type fileState struct {
 	Local  string `json:"local"`
 }
 
-// Connect opts the existing local profile into hosted storage. First connection
+// openConnection loads the saved connection and opts the existing local profile into hosted storage. First connection
 // adopts existing remote preferences (backing up local differences), or seeds an
 // empty host. Provider configuration is copied unchanged: inference stays local.
 // A preference failure returns the configured client alongside the error so its
@@ -103,12 +104,15 @@ func openConnection(dir string) (*Client, error) {
 	return c, nil
 }
 
-func Connect(ctx context.Context, dir string) (*Client, error) {
+func connect(ctx context.Context, dir string) (*Client, error) {
 	c, err := openConnection(dir)
 	if err != nil || c == nil {
 		return c, err
 	}
-	return c, c.SyncFiles(ctx)
+	if err := c.syncFiles(ctx); err != nil {
+		return c, err
+	}
+	return c, nil
 }
 
 const snapshotCacheTTL = time.Second
@@ -345,8 +349,22 @@ func (c *Client) request(ctx context.Context, method, path, revision string, bod
 	return nil
 }
 
-// hashData fingerprints absent and present content for CAS/local dirty checks.
-func hashData(data []byte) string { sum := sha256.Sum256(data); return hex.EncodeToString(sum[:]) }
+// hashData is the revision for a document. A tombstone keeps the legacy hash
+// of empty bytes, while a present empty file needs a distinct revision: sync
+// must be able to tell deletion apart from zero-byte content.
+func hashData(data []byte) string {
+	if data != nil && len(data) == 0 {
+		sum := sha256.Sum256(nil)
+		return "empty:" + hex.EncodeToString(sum[:])
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+// sameDocument treats absence as distinct from a present empty file.
+func sameDocument(a, b []byte) bool {
+	return (a == nil) == (b == nil) && bytes.Equal(a, b)
+}
 
 // locked serializes profile operations across goroutines and local processes.
 func (c *Client) locked(ctx context.Context, run func() error) error {
@@ -439,7 +457,7 @@ func readLocal(path string) ([]byte, error) {
 	return data, err
 }
 
-// SyncFiles reconciles independent documents with CAS. Concurrent edits of the
+// syncFiles reconciles independent documents with CAS. Concurrent edits of the
 // same file fail explicitly and leave both copies intact; unrelated files still
 // reconcile. Deletions synchronize once a common ancestor has been recorded.
 // Documents run concurrently under the same profile lock: their ancestry and
@@ -447,22 +465,22 @@ func readLocal(path string) ([]byte, error) {
 // Theme discovery adds direct JSON files and remembered deletions to the fixed
 // allowlist. Discovery failures do not prevent fixed documents from syncing.
 // All failures are returned in file order after every document completes.
-func (c *Client) SyncFiles(ctx context.Context) error {
-	_, err := c.SyncFilesChanged(ctx)
+func (c *Client) syncFiles(ctx context.Context) error {
+	_, err := c.syncFilesChanged(ctx)
 	return err
 }
 
-// SyncFilesChanged is SyncFiles reporting whether this call replaced any local
+// syncFilesChanged is syncFiles reporting whether this call replaced any local
 // document, so a running session can re-read the configuration it already loaded.
 // An idle poll and a document this client just uploaded both report false, which
 // keeps a watcher from re-applying settings on every tick or echoing its own write.
 //
 // The documents are not named: a receiver re-reads every file it cares about from
 // disk, so carrying names would only invite a caller to trust a stale list.
-func (c *Client) SyncFilesChanged(ctx context.Context) (changed bool, err error) {
+func (c *Client) syncFilesChanged(ctx context.Context) (changed bool, err error) {
 	err = c.locked(ctx, func() error {
 		themes, themeErr := c.themeFiles(ctx)
-		names := append(append([]string(nil), SharedFiles...), themes...)
+		names := append(append([]string(nil), sharedFiles()...), themes...)
 		failures := make([]error, len(names)+1)
 		if themeErr != nil {
 			failures[len(names)] = fmt.Errorf("themes: %w", themeErr)
@@ -485,6 +503,24 @@ func (c *Client) SyncFilesChanged(ctx context.Context) (changed bool, err error)
 	return changed, err
 }
 
+// applyHostedDocument applies one hosted value locally; nil is a tombstone,
+// not zero-byte content.
+func applyHostedDocument(dir, name string, data []byte) error {
+	if data == nil {
+		path := filepath.Join(dir, name)
+		err := os.Remove(path)
+		if err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		parent := filepath.Dir(path)
+		if err := privatefs.SyncDir(parent); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return &privatefs.DirectorySyncError{Dir: parent, Err: err}
+		}
+		return nil
+	}
+	return publishDocument(dir, name, data)
+}
+
 // syncFile reconciles one allowlisted document and persists its ancestry only
 // after successful data writes. changed reports that the hosted document replaced
 // the local file, which a running session must re-read; an upload or an idle
@@ -499,7 +535,7 @@ func (c *Client) syncFile(ctx context.Context, name string, changed *bool) error
 	if err != nil {
 		return err
 	}
-	var remote Item
+	var remote item
 	if err = c.request(ctx, "GET", "/v1/items/"+url.PathEscape(name), "", nil, &remote); err != nil {
 		return err
 	}
@@ -510,79 +546,95 @@ func (c *Client) syncFile(ctx context.Context, name string, changed *bool) error
 		return nil
 	}
 	if !known {
-		if remote.Data != nil && !bytes.Equal(local, remote.Data) {
+		switch {
+		case remote.Data != nil && !sameDocument(local, remote.Data):
 			if local != nil {
 				if err = replaceFile(c.statePath(name+".backup"), local); err != nil {
 					return err
 				}
 			}
 			if err = publishDocument(c.dir, name, remote.Data); err != nil {
+				if privatefs.IsDirectorySyncError(err) {
+					*changed = true
+				}
 				return err
 			}
 			*changed = true
 			local = remote.Data
-		} else if remote.Data == nil && local != nil {
-			if err = c.request(ctx, "PUT", "/v1/items/"+url.PathEscape(name), remote.Revision, Item{Data: local}, nil); err != nil {
+		case remote.Data == nil && local != nil:
+			if err = c.request(ctx, "PUT", "/v1/items/"+url.PathEscape(name), remote.Revision, item{Data: local}, nil); err != nil {
 				return err
 			}
 			remote.Data = local
 			remote.Revision = localHash
+		case remote.Data != nil:
+			// Matching bytes can be the visible half of a prior write whose directory
+			// sync failed before ancestry was saved. Repeat that durability step before
+			// trusting the bytes as the first ancestor.
+			if err := privatefs.SyncDir(filepath.Dir(filepath.Join(c.dir, name))); err != nil {
+				return fmt.Errorf("sync adopted document directory: %w", err)
+			}
 		}
 	} else {
 		localChanged := localHash != state.Local
 		remoteChanged := remote.Revision != state.Remote
-		if localChanged && remoteChanged && !bytes.Equal(local, remote.Data) {
+		if localChanged && remoteChanged && !sameDocument(local, remote.Data) {
 			if c.conflicts == nil {
 				return errors.New("sync conflict: local and hosted copies retained; reconcile them before retrying")
 			}
 			choice := make(chan string, 1)
 			result := make(chan error, 1)
-			c.conflicts <- Conflict{Name: name, Local: append([]byte(nil), local...), Hosted: append([]byte(nil), remote.Data...), Resolve: func(value string) error {
+			select {
+			case c.conflicts <- conflict{Name: name, Local: append([]byte(nil), local...), Hosted: append([]byte(nil), remote.Data...), Resolve: func(value string) error {
 				select {
 				case choice <- value:
 				case <-ctx.Done():
 					return context.Cause(ctx)
 				}
 				return <-result
-			}}
+			}}:
+			case <-ctx.Done():
+				return fmt.Errorf("deliver sync conflict: %w", context.Cause(ctx))
+			}
 			select {
 			case value := <-choice:
-				if value != "local" && value != "hosted" {
-					return errors.New("invalid sync conflict choice")
-				}
-				if value == "local" {
-					err = c.request(ctx, "PUT", "/v1/items/"+url.PathEscape(name), remote.Revision, Item{Data: local}, nil)
-					if err == nil {
+				var resolutionErr error
+				switch value {
+				case "local":
+					resolutionErr = c.request(ctx, "PUT", "/v1/items/"+url.PathEscape(name), remote.Revision, item{Data: local}, nil)
+					if resolutionErr == nil {
 						remote.Data, remote.Revision = local, localHash
 					}
-				} else {
-					if err = publishDocument(c.dir, name, remote.Data); err == nil {
+				case "hosted":
+					resolutionErr = applyHostedDocument(c.dir, name, remote.Data)
+					if resolutionErr == nil || privatefs.IsDirectorySyncError(resolutionErr) {
 						local = remote.Data
 						*changed = true
 					}
+				case "cancel":
+					resolutionErr = errors.New("sync conflict resolution cancelled")
+				default:
+					resolutionErr = errors.New("invalid sync conflict choice")
 				}
-				result <- err
-				if err != nil {
-					return err
+				result <- resolutionErr
+				if resolutionErr != nil {
+					return resolutionErr
 				}
+				return c.saveState(name, fileState{Remote: remote.Revision, Local: hashData(local)})
 			case <-ctx.Done():
 				return context.Cause(ctx)
 			}
 		}
-		if localChanged && !bytes.Equal(local, remote.Data) {
-			if err = c.request(ctx, "PUT", "/v1/items/"+url.PathEscape(name), remote.Revision, Item{Data: local}, nil); err != nil {
+		if localChanged && !sameDocument(local, remote.Data) {
+			if err = c.request(ctx, "PUT", "/v1/items/"+url.PathEscape(name), remote.Revision, item{Data: local}, nil); err != nil {
 				return err
 			}
 			remote.Data = local
 			remote.Revision = localHash
 		} else if remoteChanged {
-			if remote.Data == nil {
-				err = os.Remove(filepath.Join(c.dir, name))
-				if os.IsNotExist(err) {
-					err = nil
-				}
-			} else {
-				err = publishDocument(c.dir, name, remote.Data)
+			err = applyHostedDocument(c.dir, name, remote.Data)
+			if privatefs.IsDirectorySyncError(err) {
+				*changed = true
 			}
 			if err != nil {
 				return err
@@ -594,7 +646,7 @@ func (c *Client) syncFile(ctx context.Context, name string, changed *bool) error
 	return c.saveState(name, fileState{Remote: remote.Revision, Local: hashData(local)})
 }
 
-// RunSyncChanged periodically reconciles preferences between local requests,
+// runSyncChanged periodically reconciles preferences between local requests,
 // reporting a poll that replaced documents on disk to notify before report sees
 // that poll's error. Only a poll that rewrote a local file notifies: an idle tick
 // and this client's own upload leave the bytes already what they were, and
@@ -604,7 +656,7 @@ func (c *Client) syncFile(ctx context.Context, name string, changed *bool) error
 // never called after return. Runtime settings/catalog reload behavior remains
 // PiG's own: a new session/startup always sees the synchronized files, and a
 // running session re-reads them through the notification.
-func (c *Client) RunSyncChanged(ctx context.Context, report func(error), notify func()) {
+func (c *Client) runSyncChanged(ctx context.Context, report func(error), notify func()) {
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -612,7 +664,7 @@ func (c *Client) RunSyncChanged(ctx context.Context, report func(error), notify 
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			changed, err := c.SyncFilesChanged(ctx)
+			changed, err := c.syncFilesChanged(ctx)
 			if notify != nil && changed {
 				notify()
 			}
@@ -656,7 +708,7 @@ func (c *Client) warmReadViews(ctx context.Context) {
 // re-reads from disk, so a coalesced signal costs one redundant read and never a
 // lost change. It must not block for long, because the poll that produced it is
 // still holding the profile lock. Nil leaves the worker with nothing to report.
-func Start(ctx context.Context, dir string, stderr io.Writer, notify func(), conflicts ...chan<- Conflict) (finish func() error, err error) {
+func Start(ctx context.Context, dir string, stderr io.Writer, notify func(), conflicts ...chan<- any) (finish func() error, err error) {
 	client, err := openConnection(dir)
 	if err != nil {
 		fmt.Fprintln(stderr, "profile sync inactive:", err)
@@ -683,23 +735,23 @@ func Start(ctx context.Context, dir string, stderr io.Writer, notify func(), con
 		// blocking process launch on one hosted round trip. A rewrite still uses
 		// the normal notification signal, whose buffered startup channel survives
 		// until the session installs its receiver.
-		changed, initialErr := client.SyncFilesChanged(background)
+		changed, initialErr := client.syncFilesChanged(background)
 		<-warmDone
 		// Startup and shutdown have no interactive owner that can answer a
 		// conflict. Resolution is armed only for the lifetime of background polls.
 		if len(conflicts) > 0 {
 			client.conflicts = conflicts[0]
 		}
+		if changed && notify != nil {
+			notify()
+		}
 		if initialErr == nil {
 			synced = true
-			if changed && notify != nil {
-				notify()
-			}
 		} else {
 			fmt.Fprintln(stderr, "profile sync pending (will retry):", initialErr)
 		}
 		last := ""
-		client.RunSyncChanged(background, func(err error) {
+		client.runSyncChanged(background, func(err error) {
 			if err == nil {
 				synced = true
 				last = ""
@@ -720,7 +772,7 @@ func Start(ctx context.Context, dir string, stderr io.Writer, notify func(), con
 			client.conflicts = nil
 			flush, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			if err := client.SyncFiles(flush); synced {
+			if err := client.syncFiles(flush); synced {
 				finalErr = err
 			}
 		})

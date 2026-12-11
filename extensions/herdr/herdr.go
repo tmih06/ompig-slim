@@ -89,7 +89,6 @@ func (e paneEnv) enabled() bool {
 	return e.marker == "1" && e.paneID != "" && e.binPath != ""
 }
 
-// reported is the part of the state document this adapter forwards.
 type reported struct {
 	state       string
 	detail      string
@@ -153,7 +152,6 @@ func (r *reporter) update(state reported) {
 	r.last = &stored
 }
 
-// finish reports the terminal state and stops further reporting.
 func (r *reporter) finish(state reported) {
 	if !r.env.enabled() {
 		return
@@ -267,8 +265,10 @@ func isControlRune(r rune) bool { return r < ' ' || r == '\u007f' }
 // agentRoot resolves the directory holding one document per running agent: PIG_HOME
 // with a leading ~ or ~/ expanded, else ~/.pi.
 //
-// This repeats internal/configroot.Dir rather than importing it because this
-// extension is built against PiG's staged SDK, not against the harness's module.
+// This repeats the shared config-root policy (vendor configroot.Resolve:
+// PIG_HOME with a leading ~ or ~/ expanded, else ~/.pi) rather than importing
+// it because this extension is built against PiG's staged SDK, not against
+// the harness's module.
 func agentRoot() (string, bool) {
 	root := os.Getenv("PIG_HOME")
 	if root == "" || root == "~" || strings.HasPrefix(root, "~/") {
@@ -344,7 +344,6 @@ func Extension() *sdk.Extension {
 	return ext
 }
 
-// session owns the poller for one session.
 type session struct {
 	env       paneEnv
 	agentRoot func() (string, bool)
@@ -371,9 +370,15 @@ func (s *session) start(ctx sdk.Context) {
 	if s.cancel != nil || s.stopped {
 		return
 	}
-	if id, err := ctx.GetSessionID(); err == nil {
-		s.sessionID = id
+	id, err := ctx.GetSessionID()
+	if err != nil || id == "" {
+		// Without an identity the poller can never match a document, and
+		// starting one here would also block the retry below: cancel would
+		// be set, so a later session_start could never recapture the ID.
+		// Leaving cancel nil lets the next session_start try again.
+		return
 	}
+	s.sessionID = id
 	watchCtx, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
 	go s.watch(watchCtx, s.sessionID, s.reporter)

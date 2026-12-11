@@ -2,10 +2,12 @@ package broker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -118,24 +120,83 @@ func TestPreferenceConflictDoesNotStopOtherFiles(t *testing.T) {
 	a, b, _ := testClients(t)
 	ctx := context.Background()
 	mustWrite(t, filepath.Join(a.dir, "settings.json"), `{"base":true}`)
-	if err := a.SyncFiles(ctx); err != nil {
+	if err := a.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.SyncFiles(ctx); err != nil {
+	if err := b.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
 	mustWrite(t, filepath.Join(a.dir, "settings.json"), `{"a":true}`)
 	mustWrite(t, filepath.Join(b.dir, "settings.json"), `{"b":true}`)
 	mustWrite(t, filepath.Join(a.dir, "keybindings.json"), `{"app.interrupt":"ctrl+x"}`)
-	if err := a.SyncFiles(ctx); err != nil {
+	if err := a.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.SyncFiles(ctx); err == nil {
+	if err := b.syncFiles(ctx); err == nil {
 		t.Fatal("conflict was hidden")
 	}
 	data, err := readLocal(filepath.Join(b.dir, "keybindings.json"))
 	if err != nil || string(data) != `{"app.interrupt":"ctrl+x"}` {
 		t.Fatalf("independent keybindings did not sync: %s, %v", data, err)
+	}
+}
+
+// TestEmptyHostedFileSurvivesReconciliation proves zero-byte content is not
+// collapsed into a deletion: hosted empty content can be restored by conflict
+// resolution, and a later local deletion remains a distinct syncable edit.
+func TestEmptyHostedFileSurvivesReconciliation(t *testing.T) {
+	a, b, _ := testClients(t)
+	ctx := context.Background()
+	name := "models.yml"
+	mustWrite(t, filepath.Join(a.dir, name), "model: base\n")
+	if err := a.syncFiles(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.syncFiles(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Join(a.dir, name), "")
+	if err := a.syncFiles(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(b.dir, name)); err != nil {
+		t.Fatal(err)
+	}
+
+	conflicts := make(chan any, 1)
+	b.conflicts = conflicts
+	done := make(chan error, 1)
+	go func() { done <- b.syncFiles(ctx) }()
+	conflictValue := <-conflicts
+	conflict, ok := conflictValue.(interface {
+		ResolveConflict(string) error
+	})
+	if !ok {
+		t.Fatalf("conflict payload type %T does not implement the consumer interface", conflictValue)
+	}
+	if err := conflict.ResolveConflict("hosted"); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(b.dir, name))
+	if err != nil || len(data) != 0 {
+		t.Fatalf("empty hosted file was not restored as an empty file: len=%d err=%v", len(data), err)
+	}
+
+	if err := os.Remove(filepath.Join(b.dir, name)); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.syncFiles(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var remote item
+	if err := b.request(ctx, "GET", "/v1/items/"+name, "", nil, &remote); err != nil {
+		t.Fatal(err)
+	}
+	if remote.Data != nil {
+		t.Fatalf("deleting the empty file did not propagate a tombstone: len=%d", len(remote.Data))
 	}
 }
 
@@ -145,36 +206,169 @@ func TestConflictChoiceCommitsTheSelectedCopy(t *testing.T) {
 	a, b, _ := testClients(t)
 	ctx := context.Background()
 	mustWrite(t, filepath.Join(a.dir, "settings.json"), `{"base":true}`)
-	if err := a.SyncFiles(ctx); err != nil {
+	if err := a.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.SyncFiles(ctx); err != nil {
+	if err := b.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
 	mustWrite(t, filepath.Join(a.dir, "settings.json"), `{"host":true}`)
 	mustWrite(t, filepath.Join(b.dir, "settings.json"), `{"local":true}`)
-	if err := a.SyncFiles(ctx); err != nil {
+	if err := a.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
-	conflicts := make(chan Conflict, 1)
+	conflicts := make(chan any, 1)
 	b.conflicts = conflicts
 	done := make(chan error, 1)
-	go func() { done <- b.SyncFiles(ctx) }()
-	conflict := <-conflicts
-	if conflict.Name != "settings.json" || string(conflict.Hosted) != `{"host":true}` {
-		t.Fatalf("wrong conflict payload: %+v", conflict)
+	go func() { done <- b.syncFiles(ctx) }()
+	conflictValue := <-conflicts
+	conflict, ok := conflictValue.(interface {
+		ConflictName() string
+		ResolveConflict(string) error
+	})
+	if !ok {
+		t.Fatalf("conflict payload type %T does not implement the consumer interface", conflictValue)
 	}
-	if err := conflict.Resolve("local"); err != nil {
+	if conflict.ConflictName() != "settings.json" {
+		t.Fatalf("wrong conflict document: %q", conflict.ConflictName())
+	}
+	if err := conflict.ResolveConflict("local"); err != nil {
 		t.Fatal(err)
 	}
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if err := a.SyncFiles(ctx); err != nil {
+	if err := a.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := readLocal(filepath.Join(a.dir, "settings.json")); err != nil || string(got) != `{"local":true}` {
 		t.Fatalf("local choice was not committed: %s, %v", got, err)
+	}
+}
+
+// TestHostedDeletionConflictRemovesTheLocalCopy proves a tombstone choice is
+// applied as a deletion rather than written back as zero-byte content.
+func TestHostedDeletionConflictRemovesTheLocalCopy(t *testing.T) {
+	a, b, _ := testClients(t)
+	ctx := context.Background()
+	name := "settings.json"
+	path := filepath.Join(b.dir, name)
+	mustWrite(t, filepath.Join(a.dir, name), `{"base":true}`)
+	if err := a.syncFiles(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.syncFiles(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(a.dir, name)); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.syncFiles(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, path, `{"local":true}`)
+
+	conflicts := make(chan any, 1)
+	b.conflicts = conflicts
+	done := make(chan error, 1)
+	go func() { done <- b.syncFiles(ctx) }()
+	conflictValue := <-conflicts
+	conflict, ok := conflictValue.(interface {
+		ResolveConflict(string) error
+	})
+	if !ok {
+		t.Fatalf("conflict payload type %T does not implement the consumer interface", conflictValue)
+	}
+	if err := conflict.ResolveConflict("hosted"); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("hosted tombstone left local file in place: %v", err)
+	}
+}
+
+// TestConflictCancelReleasesResolver proves dismissing the interactive choice
+// leaves both copies intact without trapping the UI caller inside Resolve.
+func TestConflictCancelReleasesResolver(t *testing.T) {
+	a, b, _ := testClients(t)
+	ctx := context.Background()
+	mustWrite(t, filepath.Join(a.dir, "settings.json"), `{"base":true}`)
+	if err := a.syncFiles(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.syncFiles(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Join(a.dir, "settings.json"), `{"host":true}`)
+	mustWrite(t, filepath.Join(b.dir, "settings.json"), `{"local":true}`)
+	if err := a.syncFiles(ctx); err != nil {
+		t.Fatal(err)
+	}
+	conflicts := make(chan any, 1)
+	b.conflicts = conflicts
+	done := make(chan error, 1)
+	go func() { done <- b.syncFiles(ctx) }()
+	conflictValue := <-conflicts
+	conflict, ok := conflictValue.(interface {
+		ResolveConflict(string) error
+	})
+	if !ok {
+		t.Fatalf("conflict payload type %T does not implement the consumer interface", conflictValue)
+	}
+	resolved := make(chan error, 1)
+	go func() { resolved <- conflict.ResolveConflict("cancel") }()
+	select {
+	case err := <-resolved:
+		if err == nil || !strings.Contains(err.Error(), "cancelled") {
+			t.Fatalf("cancel resolution err=%v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("cancel trapped the resolver")
+	}
+	if err := <-done; err == nil || !strings.Contains(err.Error(), "cancelled") {
+		t.Fatalf("sync after cancel err=%v", err)
+	}
+	if got, err := readLocal(filepath.Join(b.dir, "settings.json")); err != nil || string(got) != `{"local":true}` {
+		t.Fatalf("cancel changed the local copy: %s, %v", got, err)
+	}
+}
+
+// TestConflictDeliveryHonorsCancellation proves a full resolver queue cannot
+// keep shutdown waiting behind a poll that no interactive consumer will drain.
+func TestConflictDeliveryHonorsCancellation(t *testing.T) {
+	a, b, _ := testClients(t)
+	ctx := context.Background()
+	mustWrite(t, filepath.Join(a.dir, "settings.json"), `{"base":true}`)
+	if err := a.syncFiles(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.syncFiles(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Join(a.dir, "settings.json"), `{"host":true}`)
+	mustWrite(t, filepath.Join(b.dir, "settings.json"), `{"local":true}`)
+	if err := a.syncFiles(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	conflicts := make(chan any, 1)
+	conflicts <- struct{}{}
+	b.conflicts = conflicts
+	blocked, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- b.syncFiles(blocked) }()
+	time.Sleep(50 * time.Millisecond)
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("sync err=%v, want context cancellation", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("a full conflict queue blocked cancellation")
 	}
 }
 
@@ -184,21 +378,21 @@ func TestStartReportsConflictWithoutInteractiveResolver(t *testing.T) {
 	a, b, server := testClients(t)
 	ctx := context.Background()
 	mustWrite(t, filepath.Join(a.dir, "settings.json"), `{"base":true}`)
-	if err := a.SyncFiles(ctx); err != nil {
+	if err := a.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.SyncFiles(ctx); err != nil {
+	if err := b.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
 	mustWrite(t, filepath.Join(a.dir, "settings.json"), `{"host":true}`)
 	mustWrite(t, filepath.Join(b.dir, "settings.json"), `{"local":true}`)
-	if err := a.SyncFiles(ctx); err != nil {
+	if err := a.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv(EnvURL, server.URL)
 	t.Setenv(EnvToken, "sync-secret")
 	var report lockedReport
-	conflicts := make(chan Conflict, 1)
+	conflicts := make(chan any, 1)
 	finish, err := Start(context.Background(), b.dir, &report, nil, conflicts)
 	if err != nil || finish == nil {
 		t.Fatalf("conflicted startup did not stay usable: %v", err)
@@ -223,7 +417,7 @@ func TestStartReportsConflictWithoutInteractiveResolver(t *testing.T) {
 }
 
 // TestStartRecoversAfterBrokerOutage exercises the owned five-second worker,
-// not just a manual SyncFiles call or shutdown flush. Reconnection must not open
+// not just a manual syncFiles call or shutdown flush. Reconnection must not open
 // a local credential mirror while the host is unavailable.
 func TestStartRecoversAfterBrokerOutage(t *testing.T) {
 	a, b, host := testClients(t)
@@ -254,7 +448,7 @@ func TestStartRecoversAfterBrokerOutage(t *testing.T) {
 	}
 	pending.Stop()
 	mustWrite(t, filepath.Join(a.dir, "settings.json"), `{"recovered":true}`)
-	if err := a.SyncFiles(context.Background()); err != nil {
+	if err := a.syncFiles(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	available.Store(true)
@@ -287,15 +481,15 @@ func TestStartRetriesPreferenceFailure(t *testing.T) {
 	a, b, _ := testClients(t)
 	ctx := context.Background()
 	mustWrite(t, filepath.Join(a.dir, "settings.json"), `{"base":true}`)
-	if err := a.SyncFiles(ctx); err != nil {
+	if err := a.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.SyncFiles(ctx); err != nil {
+	if err := b.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
 	mustWrite(t, filepath.Join(a.dir, "settings.json"), `{"a":true}`)
 	mustWrite(t, filepath.Join(b.dir, "settings.json"), `{"b":true}`)
-	if err := a.SyncFiles(ctx); err != nil {
+	if err := a.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("OMPIG_BROKER_URL", b.base)

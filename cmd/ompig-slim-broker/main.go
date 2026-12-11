@@ -48,9 +48,9 @@ func run() error {
 	}
 	// Validate configuration before touching the filesystem: a missing secret is an
 	// operator mistake, and failing here leaves no data directory or lock behind.
-	token := os.Getenv("OMPIG_BROKER_TOKEN")
+	token := os.Getenv(broker.EnvToken)
 	if strings.TrimSpace(token) == "" {
-		return errors.New("OMPIG_BROKER_TOKEN is required: set it to a long random secret and keep it out of committed files")
+		return errors.New(broker.EnvToken + " is required: set it to a long random secret and keep it out of committed files")
 	}
 	if err := privatefs.EnsurePrivateDir(*dir); err != nil {
 		return err

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"ompig-slim/internal/acp"
 	"ompig-slim/internal/agentstate"
+	"ompig-slim/internal/appinit"
 	"ompig-slim/internal/broker"
 	"ompig-slim/internal/contextprune"
 	"ompig-slim/internal/loopguard"
@@ -17,7 +18,6 @@ import (
 	"ompig-slim/prompts"
 	"os"
 	"os/signal"
-	"slices"
 	"syscall"
 
 	_ "github.com/MichaelKinsy/PiG/ai/all" // Register bundled providers, including Amazon Bedrock.
@@ -34,41 +34,18 @@ import (
 	goalext "ompig-slim/internal/goalext"
 )
 
-// isDurableFastPath identifies durable subcommands that neither run turns nor
-// touch provider credentials (anything other than `durable run` and `durable resume`).
-func isDurableFastPath(args []string) bool {
-	return len(args) > 0 && args[0] == "durable" && (len(args) < 2 || (args[1] != "run" && args[1] != "resume"))
-}
-
-// brokerStartupNeeded reports whether normal CLI execution can use broker-backed
-// credentials. These fast paths are handled without opening the configured broker.
-func brokerStartupNeeded(args []string) bool {
-	if isDurableFastPath(args) {
-		return false
-	}
-	if slices.Contains(args, "--offline") || slices.Contains(args, "--version") || slices.Contains(args, "-v") || slices.Contains(args, "--help") || slices.Contains(args, "-h") {
-		return false
-	}
-	return len(args) == 0 || args[0] != "diagnose"
-}
-
-// artifactMaintenanceNeeded reports whether startup may inspect local credentials
-// to collect machine-local artifacts. Version, help, and non-run durable fast paths
-// never pay for credential storage.
-func artifactMaintenanceNeeded(args []string) bool {
-	if isDurableFastPath(args) {
-		return false
-	}
-	return !slices.Contains(args, "--version") && !slices.Contains(args, "-v") && !slices.Contains(args, "--help") && !slices.Contains(args, "-h")
-}
-
 func main() {
 	args := os.Args[1:]
 	// The updater runs the replacement binary with this private command before
 	// swapping it into place. It must happen before normal CLI startup, because
 	// loading extensions would otherwise observe the old staged SDK.
 	if len(args) == 1 && args[0] == selfupdate.StageReplacementArg {
-		if _, _, err := pigsdk.Sync(coding.ConfigRoot(), false); err != nil {
+		root, err := coding.ResolveConfigRoot()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "stage extension SDKs:", err)
+			os.Exit(1)
+		}
+		if _, _, err := pigsdk.Sync(root, false); err != nil {
 			fmt.Fprintln(os.Stderr, "stage extension SDKs:", err)
 			os.Exit(1)
 		}
@@ -92,7 +69,7 @@ func main() {
 		os.Exit(code)
 	}
 	agentDir := coding.DefaultAgentDir()
-	if artifactMaintenanceNeeded(args) && !broker.HasConfiguredConnection(agentDir) {
+	if appinit.ArtifactMaintenanceNeeded(args) && !broker.HasConfiguredConnection(agentDir) {
 		// A crash can sit exactly between a local credential commit and profile
 		// cleanup. Without a broker there is no later authoritative snapshot, so
 		// startup performs that reconciliation before the first harness launch.
@@ -113,7 +90,7 @@ func main() {
 	var finishSync func() error
 	var syncedDocuments <-chan struct{}
 	var syncConflicts <-chan any
-	if brokerStartupNeeded(args) {
+	if appinit.BrokerStartupNeeded(args) {
 		// The first broker snapshot is authoritative for accounts removed while
 		// this client was offline. Install file-only ACP artifact cleanup before
 		// it runs; no harness has launched yet, and Manager construction later
@@ -123,20 +100,18 @@ func main() {
 		// from disk, so a second signal for the same files says nothing new, and a
 		// full slot must never stall the worker holding the profile lock.
 		documents := make(chan struct{}, 1)
-		conflicts := make(chan broker.Conflict, 8)
-		conflictEvents := make(chan any, 8)
-		go func() {
-			for conflict := range conflicts {
-				conflictEvents <- conflict
-			}
-		}()
+		// Durable execution has no interactive owner that can answer a conflict.
+		var conflictEvents chan any
+		if !appinit.DurableRunsWork(args) {
+			conflictEvents = make(chan any, 8)
+		}
 		var err error
 		finishSync, err = broker.Start(context.Background(), agentDir, os.Stderr, func() {
 			select {
 			case documents <- struct{}{}:
 			default:
 			}
-		}, conflicts)
+		}, conflictEvents)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)

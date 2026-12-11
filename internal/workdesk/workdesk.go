@@ -38,10 +38,18 @@ const (
 	cmdEnable  = "enable"
 	statusDone = "done"
 
-	eventInput          = "input"
-	eventToolCall       = "tool_call"
-	eventToolResult     = "tool_result"
-	inputEntryKind      = "ompig.input"
+	eventInput      = "input"
+	eventToolCall   = "tool_call"
+	eventToolResult = "tool_result"
+	InputEntryKind  = "ompig.input"
+	// State filenames are the on-disk contract shared by the workdesk host,
+	// the link, and inspection: renaming one is a protocol change, so every
+	// reader goes through these names.
+	JobFile             = "job.json"
+	SessionFile         = "session.sqlite"
+	OwnerLockFile       = "owner.lock"
+	DefaultEventsFile   = "events.jsonl"
+	DefaultControlFile  = "control.jsonl"
 	eventScanPageSize   = 256
 	modelRefreshTimeout = 15 * time.Second
 )
@@ -71,6 +79,7 @@ func (a assignment) sameAssignment(other assignment) bool {
 		a.Model == other.Model &&
 		a.MaxTurns == other.MaxTurns &&
 		a.Resident == other.Resident &&
+		a.EventsFile == other.EventsFile &&
 		a.Extension == other.Extension
 }
 
@@ -278,7 +287,7 @@ func RunWithExtension(ctx context.Context, args []string, out io.Writer, ext Ext
 	if err = privatefs.EnsurePrivateDir(opts.statePath); err != nil {
 		return err
 	}
-	lock := flock.New(filepath.Join(opts.statePath, "owner.lock"))
+	lock := flock.New(filepath.Join(opts.statePath, OwnerLockFile))
 	owned, err := lock.TryLock()
 	if err != nil {
 		return err
@@ -346,7 +355,7 @@ func enableExtension(opts runOptions, ext Extension) (runErr error) {
 	if err := privatefs.EnsurePrivateDir(opts.statePath); err != nil {
 		return err
 	}
-	lock := flock.New(filepath.Join(opts.statePath, "owner.lock"))
+	lock := flock.New(filepath.Join(opts.statePath, OwnerLockFile))
 	owned, err := lock.TryLock()
 	if err != nil {
 		return fmt.Errorf("lock workdesk for enable: %w", err)
@@ -471,7 +480,7 @@ func executeWorkdesk(ctx context.Context, opts runOptions, job assignment, ext E
 	if job.Resident {
 		controlPath := opts.controlPath
 		if controlPath == "" {
-			controlPath = filepath.Join(opts.statePath, defaultControlFile)
+			controlPath = filepath.Join(opts.statePath, DefaultControlFile)
 		}
 		stopCtx, stop := context.WithCancelCause(ctx)
 		defer stop(nil)
@@ -531,7 +540,10 @@ func runOneShot(
 		return err
 	}
 	summary := summarizeSubmissions(records, job)
-	offset := eventsFileOffset(statePath, eventsPath, job)
+	offset, offsetErr := eventsFileOffset(statePath, eventsPath, job)
+	if offsetErr != nil {
+		return offsetErr
+	}
 	// The projection sees the settled record of the turn this receipt reports,
 	// never a global latest document: a receipt cannot carry a later turn's
 	// question.
@@ -558,36 +570,40 @@ func runOneShot(
 	return nil
 }
 
-type controlMessage struct {
+type ControlMessage struct {
 	Seq     int64  `json:"seq,omitempty"`
-	ID      string `json:"id,omitempty"`
 	Content string `json:"content"`
 	Text    string `json:"text,omitempty"`
 	Stop    bool   `json:"stop,omitempty"` // end a resident worker
 	offset  int64  // byte position of the line in the control file
 }
 
-func (m controlMessage) messageText() string {
+func (m ControlMessage) messageText() string {
 	if strings.TrimSpace(m.Content) != "" {
 		return m.Content
 	}
 	return m.Text
 }
 
-func decodeControlMessages(data []byte, base int64) ([]controlMessage, int64) {
+func decodeControlMessages(data []byte, base int64) ([]ControlMessage, int64, []string) {
 	last := bytes.LastIndexByte(data, '\n')
 	if last < 0 {
-		return nil, 0
+		return nil, 0, nil
 	}
 	consumed := int64(last + 1)
-	var messages []controlMessage
+	var messages []ControlMessage
+	var problems []string
 	next := base
 	for _, line := range strings.Split(string(data[:last]), "\n") {
 		offset := next
 		next += int64(len(line)) + 1
 		line = strings.TrimSuffix(line, "\r")
-		var message controlMessage
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var message ControlMessage
 		if json.Unmarshal([]byte(line), &message) != nil {
+			problems = append(problems, fmt.Sprintf("control line at byte %d is not valid JSON", offset))
 			continue
 		}
 		text := message.messageText()
@@ -598,13 +614,13 @@ func decodeControlMessages(data []byte, base int64) ([]controlMessage, int64) {
 		message.offset = offset
 		messages = append(messages, message)
 	}
-	return messages, consumed
+	return messages, consumed, problems
 }
 
 // openStorage opens PiG's canonical SQLite journal with FULL synchronization.
 // Power-loss guarantees still depend on the volume honoring SQLite's fsyncs.
 func openStorage(state string) (*durablesqlite.SqliteStorage, error) {
-	path := filepath.Join(state, "session.sqlite")
+	path := filepath.Join(state, SessionFile)
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
@@ -633,7 +649,7 @@ func openStorage(state string) (*durablesqlite.SqliteStorage, error) {
 // pin and version 2 requires one; anything else never ran a supported host.
 func loadAssignment(state string) (assignment, error) {
 	var job assignment
-	raw, err := os.ReadFile(filepath.Join(state, "job.json"))
+	raw, err := os.ReadFile(filepath.Join(state, JobFile))
 	if err != nil {
 		return job, err
 	}
@@ -658,37 +674,19 @@ func saveAssignment(state string, job assignment) error {
 	if err != nil {
 		return err
 	}
-	file, err := os.CreateTemp(state, ".job-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(file.Name())
-	if err = file.Chmod(0o600); err == nil {
-		_, err = file.Write(raw)
-	}
-	if err == nil {
-		err = file.Sync()
-	}
-	err = errors.Join(err, file.Close())
-	if err != nil {
-		return err
-	}
-	if err = os.Rename(file.Name(), filepath.Join(state, "job.json")); err != nil {
-		return err
-	}
-	return privatefs.SyncDir(state)
+	return privatefs.WriteFileAtomic(filepath.Join(state, JobFile), raw, 0o600, nil)
 }
-
-// status reads committed records through the legacy plain projection. The
-// link owns this signature until its replacement is verified on a real worker.
 
 // status reads committed records without opening a scheduler or using
 // model credentials. An admission intent without a database is still pending
 // work. The store opens read-only, so inspection never writes the journal.
 func status(ctx context.Context, state, eventsPath string, job assignment, ext Extension) (result Result, err error) {
-	offset := eventsFileOffset(state, eventsPath, job)
+	offset, offsetErr := eventsFileOffset(state, eventsPath, job)
 	result = Result{RequestID: job.RequestID, Status: "pending", EventsOffset: offset}
-	if _, statErr := os.Stat(filepath.Join(state, "session.sqlite")); errors.Is(statErr, os.ErrNotExist) {
+	if offsetErr != nil {
+		return result, offsetErr
+	}
+	if _, statErr := os.Stat(filepath.Join(state, SessionFile)); errors.Is(statErr, os.ErrNotExist) {
 		return result, nil
 	} else if statErr != nil {
 		return result, statErr
@@ -890,14 +888,13 @@ func (w *workerEventWriter) Close(ctx context.Context) error {
 // message to the inbox seq that carried it.
 func inputEntry(requestID string) *durable.InputEntry {
 	return &durable.InputEntry{
-		Kind: inputEntryKind,
+		Kind: InputEntryKind,
 		Data: map[string]any{"request_id": requestID},
 	}
 }
 
-// inputRequestID is the request ID an input entry carries, or "".
 func inputRequestID(entry durable.EntryRecord) string {
-	if entry.Kind != inputEntryKind {
+	if entry.Kind != InputEntryKind {
 		return ""
 	}
 	data, err := durable.FromJsonValue[struct {
@@ -913,7 +910,7 @@ func inputRequestID(entry durable.EntryRecord) string {
 // on an input entry: compaction summaries and reset handoffs are also stored as
 // user messages, and no lead sent them.
 func workerEventsFromEntry(entry durable.EntryRecord) []WorkerEvent {
-	isInput := entry.Kind == inputEntryKind || entry.Kind == durable.UserEntry.Kind
+	isInput := entry.Kind == InputEntryKind || entry.Kind == durable.UserEntry.Kind
 	var events []WorkerEvent
 	for messageIndex, message := range entry.Model {
 		for eventIndex, event := range workerEventsFromMessage(message) {
