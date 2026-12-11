@@ -80,7 +80,10 @@ func (p *proseColoredMarkdown) Render(width int) []string {
 // context's messageId and timestamp (Pi #11270 messageMeta). It is the zero value for a live message.
 type messageMeta struct{ ID, Timestamp string }
 
-func (m *InteractiveMode) newUserMessageBlock(text string, meta messageMeta) *tui.UserMessageComponent {
+// makeUserMessageBlock builds the transcript's user bubble without joining the
+// main transcript's replacement/disposal lists; detached transcript viewers use
+// the same component and transformers as the root conversation.
+func (m *InteractiveMode) makeUserMessageBlock(text string, meta messageMeta) *tui.UserMessageComponent {
 	block := tui.NewUserMessageComponent(text, m.markdownThemeWithSettings(), m.outputPad, nil, meta.ID, meta.Timestamp)
 	retry := &markdownRetry{m: m}
 	block.SetMarkdownTransform(func(markdown string, width int) string {
@@ -94,12 +97,12 @@ func (m *InteractiveMode) newUserMessageBlock(text string, meta messageMeta) *tu
 		return state
 	})
 	block.SetAsyncMarkdownTransform(m.asyncMarkdownTransform(nil, extension.MarkdownMessageUser, retry, meta))
-	m.userBlocks = append(m.userBlocks, block)
-	m.markdownBlocks = append(m.markdownBlocks, block)
 	return block
 }
 
-func (m *InteractiveMode) newAssistantMessageBlock(meta messageMeta) *tui.AssistantMessageComponent {
+// makeAssistantMessageBlock builds the transcript's assistant block without
+// joining the main transcript's replacement/disposal lists.
+func (m *InteractiveMode) makeAssistantMessageBlock(meta messageMeta) *tui.AssistantMessageComponent {
 	block := tui.NewAssistantMessageComponent(nil, m.hideThinking, m.markdownThemeWithSettings(), "", nil, nil, meta.ID, meta.Timestamp)
 	if m.hiddenThinkingLabel != nil {
 		block.SetHiddenThinkingLabel(*m.hiddenThinkingLabel)
@@ -113,6 +116,11 @@ func (m *InteractiveMode) newAssistantMessageBlock(meta messageMeta) *tui.Assist
 	if m.hasAsyncMarkdownTransformers() {
 		block.SetAsyncMarkdownTransforms(m.asyncMarkdownTransform(block, extension.MarkdownMessageAssistant, retry, meta), m.asyncMarkdownTransform(block, extension.MarkdownMessageAssistantThinking, retry, meta))
 	}
+	return block
+}
+
+func (m *InteractiveMode) newAssistantMessageBlock(meta messageMeta) *tui.AssistantMessageComponent {
+	block := m.makeAssistantMessageBlock(meta)
 	m.markdownBlocks = append(m.markdownBlocks, block)
 	return block
 }

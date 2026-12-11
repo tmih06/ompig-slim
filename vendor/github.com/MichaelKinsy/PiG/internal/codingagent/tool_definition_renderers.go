@@ -17,6 +17,13 @@ var toolCardSeq atomic.Uint64
 
 // applyToolPresentation binds definition renderers and their retained call arguments. Core read/write cards use the same built-in definitions as extension overrides, so presentation never depends on private tool-result metadata.
 func (m *InteractiveMode) applyToolPresentation(comp *tui.ToolExecutionComponent, toolCallID, name string, args json.RawMessage) {
+	m.applyTranscriptToolPresentation(comp, toolCallID, name, args, true)
+}
+
+// applyTranscriptToolPresentation binds a card's renderers. Only the main
+// transcript records the card for later re-resolution; detached transcript
+// viewers own their cards and must not replace the main registry entry.
+func (m *InteractiveMode) applyTranscriptToolPresentation(comp *tui.ToolExecutionComponent, toolCallID, name string, args json.RawMessage, record bool) {
 	if comp == nil {
 		return
 	}
@@ -24,7 +31,11 @@ func (m *InteractiveMode) applyToolPresentation(comp *tui.ToolExecutionComponent
 		comp.SetDefinitionArgs(args)
 		return
 	}
-	m.presentToolCard(comp, toolCallID, name, args)
+	if record {
+		m.presentToolCard(comp, toolCallID, name, args)
+		return
+	}
+	m.bindToolCard(comp, toolCallID, name, args)
 }
 
 // toolCardRecord is a tool card drawn through resolved renderers, kept weakly so a resolution an extension process
@@ -117,9 +128,10 @@ func (d *toolCardDefinition) ToolRenderers() *tui.ToolDefinitionRenderers {
 	return d.m.toolDefinitionRenderers(d.renderers, func() *tui.ToolExecutionComponent { return d.card }, d.toolCallID)
 }
 
-// newToolCard returns the card of one tool call, built with the registered definition that draws it (nil when the tool
-// has none), and records it for a later renderer resolution.
-func (m *InteractiveMode) newToolCard(name, toolCallID string, args json.RawMessage) *tui.ToolExecutionComponent {
+// makeToolCard returns the card of one tool call, built with the registered
+// definition that draws it (nil when the tool has none), without joining the
+// main transcript's weak re-resolution registry.
+func (m *InteractiveMode) makeToolCard(name, toolCallID string, args json.RawMessage) *tui.ToolExecutionComponent {
 	var source tui.ToolDefinitionSource
 	var definition *toolCardDefinition
 	if name != "todo" {
@@ -135,6 +147,13 @@ func (m *InteractiveMode) newToolCard(name, toolCallID string, args json.RawMess
 	if name == "todo" {
 		comp.SetDefinition(todoTranscriptRenderers(comp), args)
 	}
+	return comp
+}
+
+// newToolCard returns the card of one tool call and records it for a later
+// renderer resolution.
+func (m *InteractiveMode) newToolCard(name, toolCallID string, args json.RawMessage) *tui.ToolExecutionComponent {
+	comp := m.makeToolCard(name, toolCallID, args)
 	m.recordToolCard(comp, toolCallID, name)
 	return comp
 }

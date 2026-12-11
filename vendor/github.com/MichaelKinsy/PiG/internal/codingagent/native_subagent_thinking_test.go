@@ -43,17 +43,33 @@ func (c *thinkingChild) Subscribe(fn func(agent.AgentEvent)) func() {
 	return func() {}
 }
 
+func (c *thinkingChild) emitEvent(event agent.AgentEvent) {
+	c.mu.Lock()
+	listener := c.listener
+	c.mu.Unlock()
+	if listener != nil {
+		listener(event)
+	}
+}
+
 func thinkingUpdate(thinking string, redacted bool, signature string) agent.MessageUpdateEvent {
 	return agent.MessageUpdateEvent{Message: agent.AgentMessage{Assistant: &agent.AssistantMessage{Role: "assistant", Content: []ai.AssistantContentBlock{ai.ThinkingContent{Thinking: thinking, Redacted: redacted, ThinkingSignature: signature}}}}}
 }
 
 func liveThinkingFixture(t *testing.T, updates ...agent.MessageUpdateEvent) (*InteractiveMode, *subagents.Manager) {
 	t.Helper()
+	m, manager, _ := liveThinkingFixtureWithChild(t, updates...)
+	return m, manager
+}
+
+func liveThinkingFixtureWithChild(t *testing.T, updates ...agent.MessageUpdateEvent) (*InteractiveMode, *subagents.Manager, *thinkingChild) {
+	t.Helper()
 	created := make(chan struct{})
+	child := &thinkingChild{}
 	manager := subagents.New(subagents.Host{
 		CWD: t.TempDir(), AgentDir: t.TempDir(), SessionID: "thinking-test",
 		Create: func(context.Context, subagents.Invocation) (subagents.Child, error) {
-			return &thinkingChild{emit: func(listener func(agent.AgentEvent)) {
+			child.emit = func(listener func(agent.AgentEvent)) {
 				if listener == nil {
 					return
 				}
@@ -62,7 +78,8 @@ func liveThinkingFixture(t *testing.T, updates ...agent.MessageUpdateEvent) (*In
 					listener(update)
 				}
 				close(created)
-			}}, nil
+			}
+			return child, nil
 		},
 	})
 	if err := manager.Update(map[string]any{"enabled": true}); err != nil {
@@ -87,7 +104,7 @@ func liveThinkingFixture(t *testing.T, updates ...agent.MessageUpdateEvent) (*In
 			m.subagentUI.viewer.close()
 		}
 	})
-	return m, manager
+	return m, manager, child
 }
 
 func TestSubagentThinkingPreviewFollowsStreamTail(t *testing.T) {
@@ -186,18 +203,30 @@ func TestSubagentThinkingHidesRedactedAndSignatures(t *testing.T) {
 	}
 }
 
-func TestSubagentViewerShowsThinkingInEveryMarkdownMode(t *testing.T) {
-	m, manager := liveThinkingFixture(t, thinkingUpdate("# THOUGHT_VIEWER", false, ""))
-	for _, markdown := range []string{"assistant", "all", "off"} {
-		m.openSubagentViewer("named-ui-worker", false)
-		v := m.subagentUI.viewer
-		v.markdown = markdown
-		rendered := widthx.StripTerminalSequences(strings.Join(v.Render(100), "\n"))
-		if !strings.Contains(rendered, "THOUGHT_VIEWER") {
-			t.Fatalf("viewer dropped thinking in markdown mode %q: %q", markdown, rendered)
-		}
-		v.close()
+func TestSubagentViewerRepaintsIncrementalTranscriptUpdates(t *testing.T) {
+	m, _, child := liveThinkingFixtureWithChild(t)
+	m.openSubagentViewer("named-ui-worker", false)
+	v := m.subagentUI.viewer
+	first := widthx.StripTerminalSequences(strings.Join(v.Render(100), "\n"))
+	if strings.Contains(first, "THOUGHT_INCREMENTAL") {
+		t.Fatalf("fixture thought arrived before the first frame: %q", first)
 	}
+	child.emitEvent(thinkingUpdate("THOUGHT_INCREMENTAL", false, ""))
+	second := widthx.StripTerminalSequences(strings.Join(v.Render(100), "\n"))
+	if !strings.Contains(second, "THOUGHT_INCREMENTAL") {
+		t.Fatalf("viewer cached a stale transcript frame: %q", second)
+	}
+}
+
+func TestSubagentViewerShowsThinking(t *testing.T) {
+	m, manager := liveThinkingFixture(t, thinkingUpdate("# THOUGHT_VIEWER", false, ""))
+	m.openSubagentViewer("named-ui-worker", false)
+	v := m.subagentUI.viewer
+	rendered := widthx.StripTerminalSequences(strings.Join(v.Render(100), "\n"))
+	if !strings.Contains(rendered, "THOUGHT_VIEWER") {
+		t.Fatalf("viewer dropped thinking: %q", rendered)
+	}
+	v.close()
 	record, ok := manager.Find("named-ui-worker")
 	if !ok || !record.Active() {
 		t.Fatal("fixture child is not still running")

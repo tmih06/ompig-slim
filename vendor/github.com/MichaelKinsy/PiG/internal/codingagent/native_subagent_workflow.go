@@ -94,7 +94,6 @@ func (v *subagentViewer) renderWorkflowInspector(width int) []string {
 	if v.confirmStop {
 		footer = "Press x again to stop · esc cancel"
 	}
-	v.footerRow = len(lines)
 	lines = append(lines, theme.Fg("dim", clampAgentLine(footer, width)))
 	return lines
 }

@@ -154,14 +154,12 @@ func (m *InteractiveMode) renderSessionEntriesWithHistory(populateHistory bool) 
 	m.renderSessionEntryListWithHistory(entries, true, populateHistory, nil)
 }
 
-// addUserMessageToChat mounts one user bubble per submission, shared by live
-// message_start and transcript rebuild. Expanded skill bodies stay hidden behind
-// inline composer badges; the retained source prompt preserves their positions.
-// Older sessions lack source tokens, so their skills precede the trailing prose.
-func (m *InteractiveMode) addUserMessageToChat(msg agent.AgentMessage, text string, meta messageMeta) {
-	if !m.chatContainer.IsEmpty() {
-		m.chatContainer.Add(tui.NewSpacer(1))
-	}
+// makeTranscriptUserMessageBlock builds one user bubble exactly as the root
+// transcript does, without mounting it. Expanded skill bodies stay hidden
+// behind inline composer badges; the retained source prompt preserves their
+// positions. Older sessions lack source tokens, so their skills precede the
+// trailing prose.
+func (m *InteractiveMode) makeTranscriptUserMessageBlock(msg agent.AgentMessage, text string, meta messageMeta, expanded bool) (*tui.UserMessageComponent, []FileMention) {
 	blocks, userMessage := ParseExpandedSkillMessage(text)
 	var skills []tui.ParsedSkillBlock
 	var missing []string
@@ -182,17 +180,29 @@ func (m *InteractiveMode) addUserMessageToChat(msg agent.AgentMessage, text stri
 	if len(missing) > 0 {
 		userMessage = strings.Join(missing, " ") + " " + userMessage
 	}
-	block := m.newUserMessageBlock(userMessage, meta)
+	block := m.makeUserMessageBlock(userMessage, meta)
 	block.SetSkills(skills)
-	block.SetExpanded(m.toolsExpanded)
+	block.SetExpanded(expanded)
 	block.SetImages(userMessageImages(msg))
+	return block, skillReadRows(blocks, m.opts.CWD)
+}
+
+// addUserMessageToChat mounts one user bubble per submission, shared by live
+// message_start and transcript rebuild.
+func (m *InteractiveMode) addUserMessageToChat(msg agent.AgentMessage, text string, meta messageMeta) {
+	if !m.chatContainer.IsEmpty() {
+		m.chatContainer.Add(tui.NewSpacer(1))
+	}
+	block, mentionRows := m.makeTranscriptUserMessageBlock(msg, text, meta, m.toolsExpanded)
+	m.userBlocks = append(m.userBlocks, block)
+	m.markdownBlocks = append(m.markdownBlocks, block)
 	m.chatContainer.Add(block)
 	// A skill invoked in the prompt was read at submission, so its load is
 	// reported the same way an `@path` auto-read is: one Read tree directly
 	// under the prompt. The bodies stay behind the badges above; this row is the
 	// receipt for the read that produced them.
-	if rows := skillReadRows(blocks, m.opts.CWD); len(rows) > 0 {
-		m.chatContainer.Add(&fileMentionCard{mentions: rows, outputPad: m.outputPad})
+	if len(mentionRows) > 0 {
+		m.chatContainer.Add(&fileMentionCard{mentions: mentionRows, outputPad: m.outputPad})
 	}
 }
 

@@ -173,6 +173,7 @@ type run struct {
 	budget        bool
 	transcript    []json.RawMessage
 	partial       json.RawMessage
+	transcriptRev uint64
 	worktree      *worktree
 	evictionTimer *time.Timer
 	group         int
@@ -352,10 +353,34 @@ func (m *Manager) findLocked(ref, owner string) *run {
 	}
 	return nil
 }
+func (m *Manager) findRunLocked(ref string) *run {
+	if r := m.findLocked(ref, ""); r != nil {
+		return r
+	}
+	for _, candidate := range m.runs {
+		if candidate.ID == ref {
+			return candidate
+		}
+	}
+	return nil
+}
+
 func (m *Manager) Find(ref string) (Record, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	r := m.findLocked(ref, "")
+	if r == nil {
+		return Record{}, false
+	}
+	return cloneRecord(r.Record), true
+}
+
+// FindTranscript resolves the exact run a transcript viewer displays, including
+// workflow-owned runs that the human-facing Find boundary intentionally hides.
+func (m *Manager) FindTranscript(ref string) (Record, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r := m.findRunLocked(ref)
 	if r == nil {
 		return Record{}, false
 	}
@@ -879,6 +904,7 @@ func (m *Manager) execute(ctx context.Context, r *run) {
 	}
 	m.mu.Lock()
 	r.transcript = nil
+	r.transcriptRev++
 	for _, msg := range child.Messages() {
 		b, _ := json.Marshal(msg)
 		r.transcript = append(r.transcript, b)
@@ -1013,6 +1039,7 @@ func (m *Manager) onEvent(r *run, event agent.AgentEvent) {
 	case agent.MessageUpdateEvent:
 		b, _ := json.Marshal(e.Message)
 		r.partial = b
+		r.transcriptRev++
 		if a := e.Message.Assistant; a != nil {
 			r.Activity = clip(assistantText(a), 120)
 		}
@@ -1020,6 +1047,7 @@ func (m *Manager) onEvent(r *run, event agent.AgentEvent) {
 		r.partial = nil
 		b, _ := json.Marshal(e.Message)
 		r.transcript = append(r.transcript, b)
+		r.transcriptRev++
 		if e.Message.Assistant != nil {
 			r.Requests++
 		}
@@ -1149,7 +1177,10 @@ func (m *Manager) finish(r *run, status, text string, err error) {
 		r.Error = err.Error()
 	}
 	r.Activity = ""
-	r.partial = nil
+	if r.partial != nil {
+		r.partial = nil
+		r.transcriptRev++
+	}
 	completedAt := r.CompletedAt
 	if r.evictionTimer != nil {
 		r.evictionTimer.Stop()
@@ -1163,6 +1194,9 @@ func (m *Manager) finish(r *run, status, text string, err error) {
 			}
 			child := r.child
 			r.child = nil
+			if r.transcript != nil {
+				r.transcriptRev++
+			}
 			r.transcript = nil
 			r.history = nil
 			m.wg.Add(1)
@@ -1603,17 +1637,23 @@ func (m *Manager) Background(ref string) bool {
 	m.admitLocked()
 	return changed
 }
+
+// TranscriptRevision changes whenever the live transcript visible through
+// Transcript changes. Viewers compare it instead of re-rendering history on
+// every frame; restored transcript files are immutable and keep revision zero.
+func (m *Manager) TranscriptRevision(ref string) uint64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r := m.findRunLocked(ref)
+	if r == nil {
+		return 0
+	}
+	return r.transcriptRev
+}
+
 func (m *Manager) Transcript(ref string) ([]json.RawMessage, error) {
 	m.mu.Lock()
-	r := m.findLocked(ref, "")
-	if r == nil {
-		for _, candidate := range m.runs {
-			if candidate.ID == ref {
-				r = candidate
-				break
-			}
-		}
-	}
+	r := m.findRunLocked(ref)
 	if r == nil {
 		m.mu.Unlock()
 		return nil, fmt.Errorf("agent not found: %s", ref)
@@ -1638,15 +1678,7 @@ func (m *Manager) Transcript(ref string) ([]json.RawMessage, error) {
 func (m *Manager) NewestAssistantMessage(ref string) *agent.AssistantMessage {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	r := m.findLocked(ref, "")
-	if r == nil {
-		for _, candidate := range m.runs {
-			if candidate.ID == ref {
-				r = candidate
-				break
-			}
-		}
-	}
+	r := m.findRunLocked(ref)
 	if r == nil {
 		return nil
 	}
