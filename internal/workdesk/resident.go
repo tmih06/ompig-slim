@@ -129,14 +129,22 @@ func resolveEventsPath(statePath, flagPath string, job assignment) string {
 
 // ResolveEventsPath resolves the events file for a state directory without a
 // loaded assignment: the flag wins, then the job's recorded events file,
-// then <state>/events.jsonl. A missing or unreadable job falls back to the
-// flag/default, so callers (the link) can resolve before admission exists.
-func ResolveEventsPath(statePath, flagPath string) string {
+// then <state>/events.jsonl. A missing job falls back to the flag/default so
+// callers can resolve before admission exists; an unreadable or invalid job is
+// an error because guessing a default can switch an established reader to the
+// wrong file.
+func ResolveEventsPath(statePath, flagPath string) (string, error) {
+	if flagPath != "" {
+		return flagPath, nil
+	}
 	job, err := loadAssignment(statePath)
 	if err != nil {
-		job = assignment{}
+		if errors.Is(err, os.ErrNotExist) {
+			return filepath.Join(statePath, DefaultEventsFile), nil
+		}
+		return "", fmt.Errorf("load workdesk assignment: %w", err)
 	}
-	return resolveEventsPath(statePath, flagPath, job)
+	return resolveEventsPath(statePath, flagPath, job), nil
 }
 
 // eventsFileOffset reports the events file size, or 0 when it does not exist
@@ -223,17 +231,17 @@ func readNewControlMessages(path string, offset int64) ([]ControlMessage, int64,
 }
 
 type controlWatcher struct {
-	conversation  harness.Conversation
-	path          string
-	baseRequestID string
-	admittedSeqs  map[int64]struct{}
-	notify        chan<- struct{}
-	diagnostics   io.Writer
-	lastFailure   string
-	lastProblem   string
-	offset        int64
-	stopper       *residentStopper // nil outside resident mode
-	stopping      bool
+	conversation     harness.Conversation
+	path             string
+	baseRequestID    string
+	admittedSeqs     map[int64]struct{}
+	notify           chan<- struct{}
+	diagnostics      io.Writer
+	lastFailure      string
+	reportedProblems map[string]struct{}
+	offset           int64
+	stopper          *residentStopper // nil outside resident mode
+	stopping         bool
 }
 
 var errStopRequested = errors.New("the controller asked the worker to stop")
@@ -345,6 +353,7 @@ func (w *controlWatcher) poll(ctx context.Context) {
 	} else {
 		w.offset = nextOffset
 		w.lastFailure = ""
+		clear(w.reportedProblems)
 	}
 	if admittedAny && w.notify != nil {
 		select {
@@ -364,14 +373,20 @@ func (w *controlWatcher) report(ctx context.Context, failure error) {
 	w.encodeDiagnostic(w.lastFailure)
 }
 
-// reportProblem is report for decode problems, with its own dedup slot: a
-// failing admission between two polls must not re-arm the same decode
-// problem every tick (and vice versa).
+// reportProblem reports each decode problem in the unconsumed control range
+// once. When admission fails before the offset advances, the same lines are
+// decoded again on the retry and must not produce another diagnostic every tick.
 func (w *controlWatcher) reportProblem(ctx context.Context, problem string) {
-	if ctx.Err() != nil || problem == w.lastProblem {
+	if ctx.Err() != nil {
 		return
 	}
-	w.lastProblem = problem
+	if w.reportedProblems == nil {
+		w.reportedProblems = map[string]struct{}{}
+	}
+	if _, reported := w.reportedProblems[problem]; reported {
+		return
+	}
+	w.reportedProblems[problem] = struct{}{}
 	w.encodeDiagnostic(problem)
 }
 

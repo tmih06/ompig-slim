@@ -90,9 +90,16 @@ func newLinker(opts linkOptions, diagnostics io.Writer) *linker {
 	if control == "" {
 		control = filepath.Join(opts.statePath, workdesk.DefaultControlFile)
 	}
+	// Construction has no established reader yet, so a missing admission uses the
+	// default. An invalid admission is reported by refresh, which never replaces
+	// an established path after that resolution fails.
+	eventsPath, err := workdesk.ResolveEventsPath(opts.statePath, opts.eventsPath)
+	if err != nil {
+		eventsPath = filepath.Join(opts.statePath, workdesk.DefaultEventsFile)
+	}
 	return &linker{
 		statePath: opts.statePath, controlPath: control,
-		eventsFlag: opts.eventsPath, eventsPath: workdesk.ResolveEventsPath(opts.statePath, opts.eventsPath),
+		eventsFlag: opts.eventsPath, eventsPath: eventsPath,
 		url: opts.url, tokenPath: opts.tokenPath,
 		// The URL is the link's only peer, so a redirect is not followed.
 		client: &http.Client{
@@ -169,7 +176,9 @@ func (l *linker) report(failure error) {
 func (l *linker) exchange(ctx context.Context) (stop bool, err error) {
 	// Each request rereads, so a change no file shows waits one hold at most.
 	l.seen = ""
-	l.refresh(ctx)
+	if _, err := l.refresh(ctx); err != nil {
+		return false, err
+	}
 	source := l.eventsPath
 	events, err := l.readEvents()
 	if err != nil {
@@ -220,7 +229,8 @@ func (l *linker) exchange(ctx context.Context) (stop bool, err error) {
 
 // changed is whether the worker has news since status was sent.
 func (l *linker) changed(ctx context.Context, status []byte) bool {
-	if !l.refresh(ctx) {
+	refreshed, err := l.refresh(ctx)
+	if err != nil || !refreshed {
 		return false
 	}
 	if events, err := l.readEvents(); err == nil && len(events) > 0 {
@@ -253,17 +263,21 @@ func (l *linker) signature() string {
 
 // refresh rereads the status if the signature changed since the last read, so an
 // idle link does nothing but stat.
-func (l *linker) refresh(ctx context.Context) bool {
+func (l *linker) refresh(ctx context.Context) (bool, error) {
 	// Re-resolve on every look: admission may have landed since the last one
 	// naming a different events file, and job.json is in the signature below,
 	// so a switch is caught here rather than as a side effect of a read that
 	// may fail. The old file's acknowledged offset cannot apply to the new one.
-	if resolved := workdesk.ResolveEventsPath(l.statePath, l.eventsFlag); resolved != l.eventsPath {
+	resolved, err := workdesk.ResolveEventsPath(l.statePath, l.eventsFlag)
+	if err != nil {
+		return false, fmt.Errorf("resolve events file: %w", err)
+	}
+	if resolved != l.eventsPath {
 		l.eventsPath, l.acked = resolved, 0
 	}
 	signature := l.signature()
 	if l.status != nil && signature == l.seen {
-		return false
+		return false, nil
 	}
 	status, err := l.readStatus(ctx)
 	if err != nil {
@@ -272,10 +286,10 @@ func (l *linker) refresh(ctx context.Context) bool {
 		if l.status == nil {
 			l.status = map[string]any{}
 		}
-		return false
+		return false, nil
 	}
 	l.status, l.seen = status, signature
-	return true
+	return true, nil
 }
 
 // readStatus is the host's inspection plus the clone's branch and diff
@@ -516,7 +530,10 @@ func (l *linker) flush(ctx context.Context) {
 	defer cancel()
 	for ctx.Err() == nil {
 		l.seen = ""
-		l.refresh(ctx)
+		if _, err := l.refresh(ctx); err != nil {
+			l.report(err)
+			return
+		}
 		events, err := l.readEvents()
 		if err != nil {
 			l.report(err)

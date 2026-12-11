@@ -1,6 +1,7 @@
 package privatefs
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -52,7 +53,29 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode, rename func(tem
 		return fmt.Errorf("rename temporary file over %s: %w", path, err)
 	}
 	if err := SyncDir(dir); err != nil {
-		return fmt.Errorf("sync directory %s: %w", dir, err)
+		return &DirectorySyncError{Dir: dir, Err: err}
 	}
 	return nil
+}
+
+// DirectorySyncError reports that the destination was already replaced but
+// syncing its directory entry failed. The write is therefore visible to readers
+// even though the durability step failed, and callers that notify on publication
+// must treat those facts separately.
+type DirectorySyncError struct {
+	Dir string
+	Err error
+}
+
+func (e *DirectorySyncError) Error() string {
+	return fmt.Sprintf("sync directory %s: %v", e.Dir, e.Err)
+}
+
+func (e *DirectorySyncError) Unwrap() error { return e.Err }
+
+// IsDirectorySyncError reports whether err is a post-publication directory
+// durability failure from WriteFileAtomic.
+func IsDirectorySyncError(err error) bool {
+	var target *DirectorySyncError
+	return errors.As(err, &target)
 }

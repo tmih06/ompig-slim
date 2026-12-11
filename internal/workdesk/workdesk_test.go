@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -76,6 +77,11 @@ func TestRunAcceptsControlFileWhileActive(t *testing.T) {
 		answer(w, "handled")
 	}))
 	defer server.Close()
+	var releaseOnce sync.Once
+	releaseFirstResponse := func() {
+		releaseOnce.Do(func() { close(release) })
+	}
+	defer releaseFirstResponse()
 	raw, _ := json.Marshal(map[string]any{"providers": map[string]any{"desk-fixture": map[string]any{
 		"api": "openai-completions", "baseUrl": server.URL + "/v1", "apiKey": "fixture-key",
 		"models": []any{map[string]any{"id": "fixture", "name": "fixture", "contextWindow": 128000, "maxTokens": 1024}},
@@ -111,7 +117,7 @@ func TestRunAcceptsControlFileWhileActive(t *testing.T) {
 	if !admitted {
 		t.Fatal("control input was not admitted while the run was active")
 	}
-	close(release)
+	releaseFirstResponse()
 	select {
 	case err := <-result:
 		if err != nil {

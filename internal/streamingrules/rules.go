@@ -80,6 +80,15 @@ func parseRule(name, file, source string, builtin bool) (*rule, bool, error) {
 	if len(meta.Condition) == 0 {
 		meta.Condition = meta.LegacyTrigger
 	}
+	var raw map[string]any
+	if err := yaml.Unmarshal([]byte(header), &raw); err != nil {
+		return nil, false, fmt.Errorf("invalid frontmatter: %w", err)
+	}
+	_, hasASTCondition := raw["astCondition"]
+	_, hasQuestion := raw["question"]
+	if len(meta.Condition) == 0 && !hasASTCondition && !hasQuestion {
+		return nil, false, nil
+	}
 	if unsupportedRuleMetadata(header) {
 		return nil, false, errors.New("unsupported streaming rule metadata")
 	}
@@ -149,11 +158,13 @@ func unsupportedRuleMetadata(header string) bool {
 		// scan rejects is exotic enough to fail loudly as unsupported.
 		return true
 	}
-	if raw["astCondition"] != nil || raw["question"] != nil || raw["globs"] != nil || raw["agents"] != nil {
-		return true
+	for _, key := range []string{"astCondition", "question", "globs", "agents"} {
+		if _, present := raw[key]; present {
+			return true
+		}
 	}
 	mode, present := raw["repeatMode"]
-	if !present {
+	if !present || mode == nil {
 		return false
 	}
 	text, ok := mode.(string)

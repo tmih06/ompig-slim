@@ -254,7 +254,11 @@ func TestAnIdleLinkStopsRereadingItsOwnWorkdesk(t *testing.T) {
 	l := testLinker(t, state, "http://127.0.0.1:1")
 	reads := make([]bool, 0, 8)
 	for range 8 {
-		reads = append(reads, l.refresh(t.Context()))
+		refreshed, err := l.refresh(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		reads = append(reads, refreshed)
 		time.Sleep(20 * time.Millisecond) // past the file system's mtime grain
 	}
 	if slices.Contains(reads[3:], true) {

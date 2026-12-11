@@ -2,6 +2,7 @@ package broker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -161,14 +162,17 @@ func TestConflictChoiceCommitsTheSelectedCopy(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- b.syncFiles(ctx) }()
 	conflictValue := <-conflicts
-	conflict, ok := conflictValue.(conflict)
+	conflict, ok := conflictValue.(interface {
+		ConflictName() string
+		ResolveConflict(string) error
+	})
 	if !ok {
-		t.Fatalf("conflict payload type %T, want conflict", conflictValue)
+		t.Fatalf("conflict payload type %T does not implement the consumer interface", conflictValue)
 	}
-	if conflict.Name != "settings.json" || string(conflict.Hosted) != `{"host":true}` {
-		t.Fatalf("wrong conflict payload: %+v", conflict)
+	if conflict.ConflictName() != "settings.json" {
+		t.Fatalf("wrong conflict document: %q", conflict.ConflictName())
 	}
-	if err := conflict.Resolve("local"); err != nil {
+	if err := conflict.ResolveConflict("local"); err != nil {
 		t.Fatal(err)
 	}
 	if err := <-done; err != nil {
@@ -179,6 +183,88 @@ func TestConflictChoiceCommitsTheSelectedCopy(t *testing.T) {
 	}
 	if got, err := readLocal(filepath.Join(a.dir, "settings.json")); err != nil || string(got) != `{"local":true}` {
 		t.Fatalf("local choice was not committed: %s, %v", got, err)
+	}
+}
+
+// TestConflictCancelReleasesResolver proves dismissing the interactive choice
+// leaves both copies intact without trapping the UI caller inside Resolve.
+func TestConflictCancelReleasesResolver(t *testing.T) {
+	a, b, _ := testClients(t)
+	ctx := context.Background()
+	mustWrite(t, filepath.Join(a.dir, "settings.json"), `{"base":true}`)
+	if err := a.syncFiles(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.syncFiles(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Join(a.dir, "settings.json"), `{"host":true}`)
+	mustWrite(t, filepath.Join(b.dir, "settings.json"), `{"local":true}`)
+	if err := a.syncFiles(ctx); err != nil {
+		t.Fatal(err)
+	}
+	conflicts := make(chan any, 1)
+	b.conflicts = conflicts
+	done := make(chan error, 1)
+	go func() { done <- b.syncFiles(ctx) }()
+	conflictValue := <-conflicts
+	conflict, ok := conflictValue.(interface {
+		ResolveConflict(string) error
+	})
+	if !ok {
+		t.Fatalf("conflict payload type %T does not implement the consumer interface", conflictValue)
+	}
+	resolved := make(chan error, 1)
+	go func() { resolved <- conflict.ResolveConflict("cancel") }()
+	select {
+	case err := <-resolved:
+		if err == nil || !strings.Contains(err.Error(), "cancelled") {
+			t.Fatalf("cancel resolution err=%v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("cancel trapped the resolver")
+	}
+	if err := <-done; err == nil || !strings.Contains(err.Error(), "cancelled") {
+		t.Fatalf("sync after cancel err=%v", err)
+	}
+	if got, err := readLocal(filepath.Join(b.dir, "settings.json")); err != nil || string(got) != `{"local":true}` {
+		t.Fatalf("cancel changed the local copy: %s, %v", got, err)
+	}
+}
+
+// TestConflictDeliveryHonorsCancellation proves a full resolver queue cannot
+// keep shutdown waiting behind a poll that no interactive consumer will drain.
+func TestConflictDeliveryHonorsCancellation(t *testing.T) {
+	a, b, _ := testClients(t)
+	ctx := context.Background()
+	mustWrite(t, filepath.Join(a.dir, "settings.json"), `{"base":true}`)
+	if err := a.syncFiles(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.syncFiles(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Join(a.dir, "settings.json"), `{"host":true}`)
+	mustWrite(t, filepath.Join(b.dir, "settings.json"), `{"local":true}`)
+	if err := a.syncFiles(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	conflicts := make(chan any, 1)
+	conflicts <- struct{}{}
+	b.conflicts = conflicts
+	blocked, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- b.syncFiles(blocked) }()
+	time.Sleep(50 * time.Millisecond)
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("sync err=%v, want context cancellation", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("a full conflict queue blocked cancellation")
 	}
 }
 

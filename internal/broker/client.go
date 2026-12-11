@@ -27,7 +27,8 @@ import (
 // filesystem lock serialize sibling sessions sharing the same local profile.
 // conflict describes one document whose local and hosted edits diverged.
 // Resolve must be called with either "local" or "hosted"; it completes the
-// blocked synchronization attempt using a revision-checked write.
+// blocked synchronization attempt using a revision-checked write. "cancel"
+// leaves both copies intact and ends the wait with an error.
 type conflict struct {
 	Name    string
 	Local   []byte
@@ -455,6 +456,9 @@ func (c *Client) syncFile(ctx context.Context, name string, changed *bool) error
 				}
 			}
 			if err = publishDocument(c.dir, name, remote.Data); err != nil {
+				if privatefs.IsDirectorySyncError(err) {
+					*changed = true
+				}
 				return err
 			}
 			*changed = true
@@ -475,33 +479,41 @@ func (c *Client) syncFile(ctx context.Context, name string, changed *bool) error
 			}
 			choice := make(chan string, 1)
 			result := make(chan error, 1)
-			c.conflicts <- conflict{Name: name, Local: append([]byte(nil), local...), Hosted: append([]byte(nil), remote.Data...), Resolve: func(value string) error {
+			select {
+			case c.conflicts <- conflict{Name: name, Local: append([]byte(nil), local...), Hosted: append([]byte(nil), remote.Data...), Resolve: func(value string) error {
 				select {
 				case choice <- value:
 				case <-ctx.Done():
 					return context.Cause(ctx)
 				}
 				return <-result
-			}}
+			}}:
+			case <-ctx.Done():
+				return fmt.Errorf("deliver sync conflict: %w", context.Cause(ctx))
+			}
 			select {
 			case value := <-choice:
-				if value != "local" && value != "hosted" {
-					return errors.New("invalid sync conflict choice")
-				}
-				if value == "local" {
-					err = c.request(ctx, "PUT", "/v1/items/"+url.PathEscape(name), remote.Revision, item{Data: local}, nil)
-					if err == nil {
+				var resolutionErr error
+				switch value {
+				case "local":
+					resolutionErr = c.request(ctx, "PUT", "/v1/items/"+url.PathEscape(name), remote.Revision, item{Data: local}, nil)
+					if resolutionErr == nil {
 						remote.Data, remote.Revision = local, localHash
 					}
-				} else {
-					if err = publishDocument(c.dir, name, remote.Data); err == nil {
+				case "hosted":
+					resolutionErr = publishDocument(c.dir, name, remote.Data)
+					if resolutionErr == nil || privatefs.IsDirectorySyncError(resolutionErr) {
 						local = remote.Data
 						*changed = true
 					}
+				case "cancel":
+					resolutionErr = errors.New("sync conflict resolution cancelled")
+				default:
+					resolutionErr = errors.New("invalid sync conflict choice")
 				}
-				result <- err
-				if err != nil {
-					return err
+				result <- resolutionErr
+				if resolutionErr != nil {
+					return resolutionErr
 				}
 			case <-ctx.Done():
 				return context.Cause(ctx)
@@ -514,19 +526,25 @@ func (c *Client) syncFile(ctx context.Context, name string, changed *bool) error
 			remote.Data = local
 			remote.Revision = localHash
 		} else if remoteChanged {
-			if remote.Data == nil {
-				err = os.Remove(filepath.Join(c.dir, name))
-				if os.IsNotExist(err) {
-					err = nil
+			converged := (remote.Data == nil && local == nil) || (remote.Data != nil && bytes.Equal(local, remote.Data))
+			if !converged {
+				if remote.Data == nil {
+					err = os.Remove(filepath.Join(c.dir, name))
+					if os.IsNotExist(err) {
+						err = nil
+					}
+				} else {
+					err = publishDocument(c.dir, name, remote.Data)
+					if privatefs.IsDirectorySyncError(err) {
+						*changed = true
+					}
 				}
-			} else {
-				err = publishDocument(c.dir, name, remote.Data)
+				if err != nil {
+					return err
+				}
+				*changed = true
+				local = remote.Data
 			}
-			if err != nil {
-				return err
-			}
-			*changed = true
-			local = remote.Data
 		}
 	}
 	return c.saveState(name, fileState{Remote: remote.Revision, Local: hashData(local)})
@@ -628,11 +646,11 @@ func Start(ctx context.Context, dir string, stderr io.Writer, notify func(), con
 		if len(conflicts) > 0 {
 			client.conflicts = conflicts[0]
 		}
+		if changed && notify != nil {
+			notify()
+		}
 		if initialErr == nil {
 			synced = true
-			if changed && notify != nil {
-				notify()
-			}
 		} else {
 			fmt.Fprintln(stderr, "profile sync pending (will retry):", initialErr)
 		}

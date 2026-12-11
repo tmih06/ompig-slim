@@ -361,16 +361,61 @@ func TestNewPublisherSweepsDeadProcessDirectories(t *testing.T) {
 	t.Setenv("PIG_HOME", root)
 	deadDir := filepath.Join(root, "state", "agent", "2147483646")
 	NewPublisherAt(deadDir).Publish(Document{State: Working, Agent: "ompig-slim"})
-	livePath := filepath.Join(root, "state", "agent", strconv.Itoa(os.Getpid()), "status.json")
-	NewPublisherAt(filepath.Dir(livePath)).Publish(Document{State: Idle, Agent: "ompig-slim"})
+
+	preserved := map[string]func(t *testing.T) string{
+		"another live process": func(t *testing.T) string {
+			t.Helper()
+			dir := filepath.Join(root, "state", "agent", strconv.Itoa(os.Getppid()))
+			NewPublisherAt(dir).Publish(Document{State: Idle, Agent: "ompig-slim"})
+			return filepath.Join(dir, "status.json")
+		},
+		"missing document": func(t *testing.T) string {
+			t.Helper()
+			dir := filepath.Join(root, "state", "agent", "2147483645")
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			return dir
+		},
+		"malformed document": func(t *testing.T) string {
+			t.Helper()
+			dir := filepath.Join(root, "state", "agent", "2147483644")
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, "status.json")
+			if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return path
+		},
+		"non-process entry": func(t *testing.T) string {
+			t.Helper()
+			dir := filepath.Join(root, "state", "agent", "not-a-process")
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, "status.json")
+			if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return path
+		},
+	}
+	paths := map[string]string{}
+	for name, setup := range preserved {
+		paths[name] = setup(t)
+	}
 
 	_ = NewPublisher()
 
 	if _, err := os.Stat(deadDir); !os.IsNotExist(err) {
 		t.Fatalf("dead process directory survived the sweep: %v", err)
 	}
-	if _, err := os.Stat(livePath); err != nil {
-		t.Fatalf("live process document was swept: %v", err)
+	for name, path := range paths {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("%s was swept: %v", name, err)
+		}
 	}
 }
 

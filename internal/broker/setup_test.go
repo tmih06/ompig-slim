@@ -1,13 +1,26 @@
 package broker
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+// countingReader proves whether a command boundary actually consumed stdin.
+type countingReader struct {
+	reader io.Reader
+	reads  int
+}
+
+func (r *countingReader) Read(p []byte) (int, error) {
+	r.reads++
+	return r.reader.Read(p)
+}
 
 // setupEnv clears every environment source so a case only sees what it sets.
 // A test that forgot this would read the developer's own connection.
@@ -30,6 +43,57 @@ func savedConnection(t *testing.T, dir string) connection {
 		t.Fatalf("decode connection: %v", err)
 	}
 	return saved
+}
+
+func TestHandleSetupReadsStdinOnlyWhenOptedIn(t *testing.T) {
+	for _, testCase := range []struct {
+		name       string
+		args       []string
+		stdin      string
+		wantCode   int
+		wantRead   bool
+		wantSecret string
+		wantError  string
+	}{
+		{
+			name:      "stdin not requested",
+			args:      []string{"broker", "setup", "--url", "https://sync.example.com"},
+			stdin:     "must-not-be-read\n",
+			wantCode:  1,
+			wantRead:  false,
+			wantError: "a broker secret is required",
+		},
+		{
+			name:       "stdin requested",
+			args:       []string{"broker", "setup", "--url", "https://sync.example.com", "--token-stdin"},
+			stdin:      "from-stdin\n",
+			wantCode:   0,
+			wantRead:   true,
+			wantSecret: "from-stdin",
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			setupEnv(t)
+			dir := t.TempDir()
+			stdin := &countingReader{reader: strings.NewReader(testCase.stdin)}
+			var stdout, stderr bytes.Buffer
+			handled, code := HandleSetup(context.Background(), testCase.args, dir, stdin, &stdout, &stderr)
+			if !handled || code != testCase.wantCode {
+				t.Fatalf("handled=%v code=%d, want handled code %d: %s", handled, code, testCase.wantCode, stderr.String())
+			}
+			if (stdin.reads > 0) != testCase.wantRead {
+				t.Fatalf("stdin reads=%d, want read %v", stdin.reads, testCase.wantRead)
+			}
+			if testCase.wantError != "" && !strings.Contains(stderr.String(), testCase.wantError) {
+				t.Fatalf("stderr=%q, want %q", stderr.String(), testCase.wantError)
+			}
+			if testCase.wantSecret != "" {
+				if got := savedConnection(t, dir).Secret; got != testCase.wantSecret {
+					t.Fatalf("secret=%q, want %q", got, testCase.wantSecret)
+				}
+			}
+		})
+	}
 }
 
 // TestSetupProvisionsWithoutATerminal is the point of the command: a script that

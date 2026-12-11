@@ -64,6 +64,28 @@ func TestControlWatcherReportsSubmitFailureAndRetriesWithSameID(t *testing.T) {
 	}
 }
 
+func TestControlWatcherDeduplicatesAllProblemsWhileAdmissionRetries(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "control.jsonl")
+	input := "not json\nalso not json\n{\"content\":\"second\"}\n"
+	if err := os.WriteFile(path, []byte(input), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	conversation := &flakyConversation{failures: 2}
+	var diagnostics bytes.Buffer
+	watcher := &controlWatcher{conversation: conversation, path: path, baseRequestID: "job", diagnostics: &diagnostics}
+
+	watcher.poll(context.Background())
+	watcher.poll(context.Background())
+	if n := strings.Count(diagnostics.String(), "\n"); n != 3 {
+		t.Fatalf("diagnostics=%d want two decode problems and one admission failure without repeats: %s", n, diagnostics.String())
+	}
+	for _, token := range []string{"byte 0", "byte 9", "journal unavailable"} {
+		if !strings.Contains(diagnostics.String(), token) {
+			t.Fatalf("diagnostics missing %q: %s", token, diagnostics.String())
+		}
+	}
+}
+
 func TestControlWatcherReportsUnreadableFileButNotMissingFile(t *testing.T) {
 	var diagnostics bytes.Buffer
 	watcher := &controlWatcher{path: filepath.Join(t.TempDir(), "absent.jsonl"), diagnostics: &diagnostics}
@@ -119,30 +141,30 @@ not json
 
 func TestResolveEventsPathUsesRecordedFile(t *testing.T) {
 	state := t.TempDir()
-	if got, want := ResolveEventsPath(state, ""), filepath.Join(state, DefaultEventsFile); got != want {
-		t.Fatalf("no job: ResolveEventsPath = %q, want %q", got, want)
+	if got, err := ResolveEventsPath(state, ""); err != nil || got != filepath.Join(state, DefaultEventsFile) {
+		t.Fatalf("no job: ResolveEventsPath = %q, %v", got, err)
 	}
-	if got := ResolveEventsPath(state, "flag.jsonl"); got != "flag.jsonl" {
-		t.Fatalf("flag did not win without a job: %q", got)
+	if got, err := ResolveEventsPath(state, "flag.jsonl"); err != nil || got != "flag.jsonl" {
+		t.Fatalf("flag did not win without a job: %q, %v", got, err)
 	}
 	job := assignment{Version: 1, RequestID: "resolve-test", EventsFile: filepath.Join(state, "recorded.jsonl")}
 	if err := saveAssignment(state, job); err != nil {
 		t.Fatal(err)
 	}
-	if got := ResolveEventsPath(state, ""); got != job.EventsFile {
-		t.Fatalf("recorded events file ignored: %q, want %q", got, job.EventsFile)
+	if got, err := ResolveEventsPath(state, ""); err != nil || got != job.EventsFile {
+		t.Fatalf("recorded events file ignored: %q, %v, want %q", got, err, job.EventsFile)
 	}
-	if got := ResolveEventsPath(state, "flag.jsonl"); got != "flag.jsonl" {
-		t.Fatalf("flag did not win over the recorded file: %q", got)
+	if got, err := ResolveEventsPath(state, "flag.jsonl"); err != nil || got != "flag.jsonl" {
+		t.Fatalf("flag did not win over the recorded file: %q, %v", got, err)
 	}
-	// A corrupt job must fall back to the default, never to partially
-	// decoded fields: guessing here would send the link to the wrong file
-	// while Inspect hard-fails on the same job.
+	// A corrupt job must not fall back to partially decoded fields or the
+	// default: guessing here would send the link to the wrong file while
+	// Inspect hard-fails on the same job.
 	if err := os.WriteFile(filepath.Join(state, JobFile), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := ResolveEventsPath(state, ""), filepath.Join(state, DefaultEventsFile); got != want {
-		t.Fatalf("corrupt job: ResolveEventsPath = %q, want fallback %q", got, want)
+	if got, err := ResolveEventsPath(state, ""); err == nil || got != "" {
+		t.Fatalf("corrupt job: ResolveEventsPath = %q, %v, want an error", got, err)
 	}
 }
 

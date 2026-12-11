@@ -60,14 +60,13 @@ func TestRetryTransientFile(t *testing.T) {
 		if !errors.Is(err, errTransient) {
 			t.Fatalf("err=%v, want %v", err, errTransient)
 		}
-		// Behavior, not the tuned budget: a permanently transient fault is
-		// retried some bounded number of times and then given up on, never
-		// spun forever and never abandoned after a single attempt.
+		// A permanently transient fault is retried until the configured budget
+		// is exhausted, never spun forever and never abandoned after a single attempt.
 		if attempts < 2 || attempts > 10000 {
 			t.Fatalf("attempts=%d, want a bounded retry count above one", attempts)
 		}
-		if total <= 0 {
-			t.Fatalf("total wait=%v, want waits between attempts", total)
+		if total != transientFileBudget {
+			t.Fatalf("total wait=%v, want the full retry budget %v", total, transientFileBudget)
 		}
 	})
 }

@@ -84,7 +84,11 @@ func main() {
 		// from disk, so a second signal for the same files says nothing new, and a
 		// full slot must never stall the worker holding the profile lock.
 		documents := make(chan struct{}, 1)
-		conflictEvents := make(chan any, 8)
+		// Durable execution has no interactive owner that can answer a conflict.
+		var conflictEvents chan any
+		if !appinit.DurableRunsWork(args) {
+			conflictEvents = make(chan any, 8)
+		}
 		var err error
 		finishSync, err = broker.Start(context.Background(), coding.DefaultAgentDir(), os.Stderr, func() {
 			select {
