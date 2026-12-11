@@ -30,7 +30,7 @@ case "${1:-check}" in
         # Bash 3.2 (macOS) treats an empty array as unset under nounset.
         # Keep the command nonempty, including when no flags are requested.
         test_command=(test)
-        if [[ "${1:-check}" == race ]]; then test_command+=(-race); fi
+        if [[ "${1:-check}" == race ]]; then test_command+=(-race -shuffle=on -count=1); fi
         "$compiler" "${test_command[@]}" -mod=vendor ./...
         # Resolve patterns in module mode: GOPATH wildcard discovery ignores
         # symlinked trees, while explicit canonical imports resolve them.

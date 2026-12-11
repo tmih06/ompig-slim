@@ -155,6 +155,14 @@ A fix PR with no guardrail must say why (for example, "one-off typo").
   relative-link resolution; manual before release for upstream-only targets
   because their existence is outside this repository.
 
+- **Rule**: Give provider fixture models explicit `ModelMetadata` when catalog
+  capabilities are not the behavior under test.
+  **Why**: the Codex transport race test parsed the full model catalog inside
+  its stream deadline and timed out under loaded macOS CI (#198).
+  **Enforced by**: `TestOMPCodexFreeTokenTransports` for the originating case;
+  manual for new provider fixtures because a checker cannot know whether the
+  catalog lookup is behavior under test.
+
 Maintenance: remove prose that no longer carries a human decision. If this
 file grows past ~200 lines, move detail to `docs/rules/` and link it.
 

@@ -67,8 +67,8 @@ class CheckGoTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = self.calls()
         self.assertEqual(calls[0]["args"][0], "test")
-        self.assertCountEqual(calls[0]["args"][1:], ["-race", "-mod=vendor", "./..."])
-        self.assertEqual(calls[2]["args"], ["test", "-race", "example.org/core", "example.org/core/tools"])
+        self.assertCountEqual(calls[0]["args"][1:], ["-race", "-shuffle=on", "-count=1", "-mod=vendor", "./..."])
+        self.assertEqual(calls[2]["args"], ["test", "-race", "-shuffle=on", "-count=1", "example.org/core", "example.org/core/tools"])
         self.assertEqual(len(calls), 3)
 
     def test_vet_does_not_run_tests(self):
