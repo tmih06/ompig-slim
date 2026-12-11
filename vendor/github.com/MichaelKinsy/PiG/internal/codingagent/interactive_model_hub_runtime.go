@@ -3,6 +3,7 @@ package codingagent
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"slices"
 	"sync"
 	"time"
@@ -44,16 +45,49 @@ func hubCatalogItem(model ai.AnyModel) tui.ModelSelectorItem {
 // resolving credentials or contacting endpoints. All retains locked-provider
 // rows for login previews; available retains account filters for chat but not
 // other kinds. Both lists share immutable model data, not mutable slice storage.
-func (r *ModelRegistry) hubCatalogItems(disabled []string) (available, all []tui.ModelSelectorItem) {
+func (r *ModelRegistry) hubCatalogItems(ctx context.Context, disabled []string) (available, all []tui.ModelSelectorItem) {
+	providers := []string{}
+	for _, provider := range r.BrowserProviderIDs() {
+		if !slices.Contains(disabled, provider) {
+			providers = append(providers, provider)
+		}
+	}
+	rows := make([][]ai.AnyModel, len(providers))
+	// Catalog decoding is CPU-bound but allocation-heavy; cap fan-out so a wide
+	// machine cannot multiply the transient heap faster than the parse time falls.
+	workerCount := min(len(providers), max(1, min(runtime.GOMAXPROCS(0), 8)))
+	jobs := make(chan int)
+	var wg sync.WaitGroup
+	for range workerCount {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for index := range jobs {
+				if ctx.Err() == nil {
+					rows[index] = r.GetProviderAllModelData(providers[index])
+				}
+			}
+		}()
+	}
+send:
+	for index := range providers {
+		select {
+		case jobs <- index:
+		case <-ctx.Done():
+			break send
+		}
+	}
+	close(jobs)
+	wg.Wait()
+	if ctx.Err() != nil {
+		return nil, nil
+	}
 	available = []tui.ModelSelectorItem{}
 	all = []tui.ModelSelectorItem{}
-	for _, provider := range r.BrowserProviderIDs() {
-		if slices.Contains(disabled, provider) {
-			continue
-		}
+	for providerIndex, provider := range providers {
 		configured := r.HasConfiguredAuthSnapshot(provider)
 		var filter func(string) bool
-		for _, model := range r.GetProviderAllModelData(provider) {
+		for _, model := range rows[providerIndex] {
 			item := hubCatalogItem(model)
 			all = append(all, item)
 			if tui.ModelItemKind(item) == "chat" {
@@ -105,12 +139,14 @@ type hubRefreshQueue struct {
 	ctx            context.Context
 	registry       *ModelRegistry
 	available, all func() []tui.ModelSelectorItem
+	compose        func() ([]tui.ModelSelectorItem, []tui.ModelSelectorItem)
+	publish        func([]tui.ModelSelectorItem, []tui.ModelSelectorItem)
 	jobs           map[string]*hubRefreshJob
 }
 
 // newHubRefreshQueue binds cached snapshots without starting I/O during rendering.
-func newHubRefreshQueue(m *InteractiveMode, ctx context.Context, r *ModelRegistry, available, all func() []tui.ModelSelectorItem) *hubRefreshQueue {
-	return &hubRefreshQueue{m: m, ctx: ctx, registry: r, available: available, all: all, jobs: map[string]*hubRefreshJob{}}
+func newHubRefreshQueue(m *InteractiveMode, ctx context.Context, r *ModelRegistry, available, all func() []tui.ModelSelectorItem, compose func() ([]tui.ModelSelectorItem, []tui.ModelSelectorItem), publish func([]tui.ModelSelectorItem, []tui.ModelSelectorItem)) *hubRefreshQueue {
+	return &hubRefreshQueue{m: m, ctx: ctx, registry: r, available: available, all: all, compose: compose, publish: publish, jobs: map[string]*hubRefreshJob{}}
 }
 
 // request debounces hover for 120 ms, deduplicates once-per-process automatic
@@ -224,14 +260,14 @@ func (q *hubRefreshQueue) start(provider string, job *hubRefreshJob, force bool)
 		if warning := modelCatalogRefreshError(result, ctx.Err()); warning != "" {
 			err = fmt.Errorf("%s", warning)
 		}
+		models, all := q.compose()
 		q.m.runOnMain(q.ctx, func() {
 			if job.force {
 				q.start(provider, job, true)
 				return
 			}
 			delete(q.jobs, provider)
-			all := q.all()
-			models := q.available()
+			q.publish(models, all)
 			for _, finish := range job.callbacks {
 				finish(models, all, err)
 			}

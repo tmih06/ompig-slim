@@ -26,6 +26,8 @@ type ModelBrowser struct {
 	roleConfig    modelroles.Config
 	contextTokens int
 	hideProvider  bool
+	rankValid     bool
+	rankSearch    bool
 }
 
 // NewModelBrowser builds an empty browser with no asynchronous work or terminal ownership.
@@ -108,14 +110,25 @@ func (b *ModelBrowser) SetItems(items []ModelSelectorItem) {
 		selected = item.FQ()
 	}
 	b.items = slices.Clone(items)
+	b.rankValid = false
 	b.filter()
 	if selected != "" {
 		b.Select(selected)
 	}
 }
 
-// SetRoles supplies resolved role selectors for the selected model's detail line.
-func (b *ModelBrowser) SetRoles(roles map[string]string) { b.roles = roles }
+// SetRoles supplies resolved role selectors for ordering and the selected model's detail line.
+func (b *ModelBrowser) SetRoles(roles map[string]string) {
+	b.roles = roles
+	b.rankValid = false
+}
+
+// setRecent replaces MRU ordering state. Production mutations go through this
+// helper because recent membership participates in catalog row ranking.
+func (b *ModelBrowser) setRecent(recent []string) {
+	b.recent = recent
+	b.rankValid = false
+}
 
 // Query returns the shared query retained across provider scope changes.
 func (b *ModelBrowser) Query() string { return b.search.Text() }
@@ -124,8 +137,15 @@ func (b *ModelBrowser) Query() string { return b.search.Text() }
 func (b *ModelBrowser) SetQuery(query string) { b.search.SetText(query); b.filter() }
 
 // filter ranks a fixed haystack and resets selection only after a query/data change.
+// Catalog ordering is independent of the query's characters: only the empty/search
+// mode changes role and separator placement, so changing "g" to "gp" does not sort again.
 func (b *ModelBrowser) filter() {
-	b.rankBrowserItems()
+	search := strings.TrimSpace(b.Query()) != ""
+	if !b.rankValid || b.rankSearch != search {
+		b.rankBrowserItems()
+		b.rankValid = true
+		b.rankSearch = search
+	}
 	indices := make([]int, 0, len(b.items))
 	for i, item := range b.items {
 		if item.Kind != "separator" || b.Query() == "" {
