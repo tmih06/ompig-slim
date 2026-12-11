@@ -58,10 +58,10 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode, rename func(tem
 	return nil
 }
 
-// DirectorySyncError reports that the destination was already replaced but
-// syncing its directory entry failed. The write is therefore visible to readers
-// even though the durability step failed, and callers that notify on publication
-// must treat those facts separately.
+// DirectorySyncError reports that the destination was already published but
+// syncing its directory entry failed. The write or removal is therefore visible
+// to readers even though the durability step failed, and callers that notify on
+// publication must treat those facts separately.
 type DirectorySyncError struct {
 	Dir string
 	Err error

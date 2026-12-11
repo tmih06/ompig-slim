@@ -442,11 +442,16 @@ func (c *Client) syncFilesChanged(ctx context.Context) (changed bool, err error)
 // not zero-byte content.
 func applyHostedDocument(dir, name string, data []byte) error {
 	if data == nil {
-		err := os.Remove(filepath.Join(dir, name))
-		if os.IsNotExist(err) {
-			return nil
+		path := filepath.Join(dir, name)
+		err := os.Remove(path)
+		if err != nil && !os.IsNotExist(err) {
+			return err
 		}
-		return err
+		parent := filepath.Dir(path)
+		if err := privatefs.SyncDir(parent); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return &privatefs.DirectorySyncError{Dir: parent, Err: err}
+		}
+		return nil
 	}
 	return publishDocument(dir, name, data)
 }
