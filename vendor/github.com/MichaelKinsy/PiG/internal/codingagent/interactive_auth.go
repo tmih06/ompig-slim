@@ -867,6 +867,7 @@ func (m *InteractiveMode) newFooter() *FooterComponent {
 	footer := NewFooterComponentForSession(m, NewFooterDataProvider())
 	footer.SetSubscriptionResolver(m.footerUsingSubscription)
 	footer.agents = m.subagentCounts
+	footer.jobs = m.backgroundJobCounts
 	footer.SetModel(m.opts.Model)
 	footer.SetThinkingLevel(m.sessionThinkingLevel())
 	return footer

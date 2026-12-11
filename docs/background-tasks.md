@@ -24,6 +24,19 @@ In the interactive TUI, background receipts, task notifications, and `background
 compact cards rather than machine envelopes. Long output previews are folded;
 use the normal tool expansion key (`ctrl+o`) to expand them.
 
+While jobs exist, the footer counts them and points to the tree with `↓`. Press
+Down on an empty prompt to open the combined tree. Running subagents and
+background jobs can appear in their own sections at the same time; Up/Down move
+one selection across both sections. A job row shows its id, tool, state, elapsed
+time, and command summary. Press Enter on a job, or press `alt+j` at any time,
+to open the Background Jobs hub.
+
+The hub is the detailed jobs view. It keeps session history after rows expire
+from the tree, ranks running jobs first, and shows each job's command, timing,
+state, and a sanitized output preview. Use `j`/`k` or the arrow keys to move,
+`x` to cancel the selected running job, and Escape to close. Enter deliberately
+does not open another inspector.
+
 The `background_task` tool is registered in sessions that allow built-in tools:
 
 - `{"action":"list"}` lists session tasks and their states.

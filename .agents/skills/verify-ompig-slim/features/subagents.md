@@ -5,7 +5,7 @@ Subagents let the user watch child agents work live: a footer count while a chil
 ## Sub-features
 
 - `subagent-footer` counts live children (`N subagent · M working ↓`) while the tree stays hidden.
-- `subagent-tree` opens below the footer with Down on an empty prompt; rows show role, name, task, and usage in that order.
+- `subagent-tree` opens below the footer with Down on an empty prompt; rows show role, name, task, and usage in that order, and the tree can share the dock with a Background jobs section.
 - `subagent-hub` shows the Agent Hub (Alt+A) with the child's configured role color matching the main view.
 - `subagent-thinking` updates thinking text under the row, in the hub inspector, and in the child transcript while the child runs.
 - `subagent-expiry` drops the child from tree and footer 30 seconds after it finishes.
@@ -13,7 +13,7 @@ Subagents let the user watch child agents work live: a footer count while a chil
 ## How to get to it (user POV)
 
 - With subagents enabled for the project (`/subagents on`), start a prompt that spawns a child.
-- Press Down on an empty prompt to open the tree below the footer; Up/Down select, Enter opens the child's focused transcript, Esc closes.
+- Press Down on an empty prompt to open the tree below the footer; Up/Down select across subagent and job rows, Enter opens the child's focused transcript (or the Jobs hub for a job), Esc closes.
 - Press Alt+A to open the Agent Hub.
 
 ## Driving it with the repository PTY harness

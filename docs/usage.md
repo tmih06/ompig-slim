@@ -52,7 +52,8 @@ appended to the conversation rather than rewriting its cached prefix.
 | `Alt+Q` | restore queued messages to the editor |
 | `Alt+W` | fold the task/quota widget to its border control |
 | `Alt+A` | Agent Hub (live subagents) |
-| `↓` on an empty prompt | open the subagent tree below the status line; `↑`/`↓` select, `Enter` inspect, `Esc` close |
+| `Alt+J` | Background Jobs hub (running and finished session jobs) |
+| `↓` on an empty prompt | open the subagent/background-job tree below the status line; `↑`/`↓` select, `Enter` inspect or open the matching hub, `Esc` close |
 | `Esc` twice quickly | interrupt active work; the first press shows the guide in the working status |
 | `Ctrl+C` while working | clear a non-empty prompt; press again quickly with an empty prompt to interrupt |
 | `Ctrl+C` while idle | clear a non-empty prompt; press again quickly to exit |

@@ -49,6 +49,7 @@ type appKeybindingRow struct {
 
 var appKeybindingRows = [...]appKeybindingRow{
 	{id: "app.agents.hub", description: "Open Agent Hub", keys: []KeyID{"alt+a"}},
+	{id: "app.jobs.hub", description: "Open Background Jobs Hub", keys: []KeyID{"alt+j"}},
 	{id: "app.session.observe", description: "Open Agent Hub (legacy)", keys: []KeyID{"ctrl+s"}},
 	{id: "app.interrupt", description: "Cancel or abort", keys: []KeyID{"escape"}},
 	{id: "app.clear", description: "Clear editor", keys: []KeyID{"ctrl+c"}},
@@ -134,7 +135,7 @@ func keybindingDefinitions() map[string]tui.TUIKeybindingDef {
 
 var appKeybindingOrder = []string{
 	"app.interrupt", "app.clear", "app.exit", "app.suspend", "app.thinking.cycle", "app.thinking.save",
-	"app.model.cycleForward", "app.model.cycleBackward", "app.model.select",
+	"app.jobs.hub", "app.model.cycleForward", "app.model.cycleBackward", "app.model.select",
 	"app.usage.toggleView", "app.usage.refresh", "app.sessionStats.refresh", "app.tools.expand",
 	"app.thinking.toggle", "app.session.toggleNamedFilter", "app.editor.external", "app.message.copy",
 	"app.message.steer", "app.message.followUp", "app.message.dequeue", "app.clipboard.pasteImage", "app.session.new", "app.session.tree",

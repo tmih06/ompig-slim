@@ -61,6 +61,7 @@ type FooterComponent struct {
 	// changing (fallback restoration, a cycle onto another role that shares the model), so no single setter call would keep it current.
 	activeRole func() (role, color string)
 	agents     func() (total, working int)
+	jobs       func() (total, running int)
 
 	// subscriptionFor decides the "(sub)" marker for a newly bound model.
 	subscriptionFor func(*ai.Model) bool
@@ -340,7 +341,7 @@ func (s *FooterComponent) Render(width int) []string {
 // the session's locks, without holding s.mu.
 func (s *FooterComponent) footerSources() (footerUsageTotals, *RoutedModelSelection, footerSnapshot) {
 	s.mu.RLock()
-	source, routedSource, roleSource, agentSource := s.usageTotals, s.routedModel, s.activeRole, s.agents
+	source, routedSource, roleSource, agentSource, jobSource := s.usageTotals, s.routedModel, s.activeRole, s.agents, s.jobs
 	s.mu.RUnlock()
 	var totals footerUsageTotals
 	if source != nil {
@@ -359,7 +360,11 @@ func (s *FooterComponent) footerSources() (footerUsageTotals, *RoutedModelSelect
 	if agentSource != nil {
 		agents, working = agentSource()
 	}
-	return totals, routed, footerSnapshot{cwd: cwd, gitBranch: gitBranch, gitStatus: gitStatus, pullRequest: pullRequest, providerCount: providerCount, extensionStatuses: extensionStatuses, role: role, roleColor: roleColor, agents: agents, agentsWorking: working}
+	jobs, running := 0, 0
+	if jobSource != nil {
+		jobs, running = jobSource()
+	}
+	return totals, routed, footerSnapshot{cwd: cwd, gitBranch: gitBranch, gitStatus: gitStatus, pullRequest: pullRequest, providerCount: providerCount, extensionStatuses: extensionStatuses, role: role, roleColor: roleColor, agents: agents, agentsWorking: working, jobs: jobs, jobsRunning: running}
 }
 
 // footerSnapshot is the footer data provider's state, read together without holding s.mu.
@@ -375,6 +380,8 @@ type footerSnapshot struct {
 	roleColor     string
 	agents        int
 	agentsWorking int
+	jobs          int
+	jobsRunning   int
 }
 
 // footerDataLocked snapshots the footer's inputs; the caller holds s.mu.
@@ -404,6 +411,8 @@ func (s *FooterComponent) footerDataLocked(totals footerUsageTotals, routed *Rou
 		idleCompaction:         s.idleCompaction,
 		agents:                 snap.agents,
 		agentsWorking:          snap.agentsWorking,
+		jobs:                   snap.jobs,
+		jobsRunning:            snap.jobsRunning,
 	}
 }
 
@@ -451,6 +460,8 @@ type footerData struct {
 	idleCompaction string
 	agents         int
 	agentsWorking  int
+	jobs           int
+	jobsRunning    int
 }
 
 // footerUsageTotals is upstream footer.ts's usageTotals over every session
@@ -837,6 +848,13 @@ func footerStats(d footerData) string {
 			label = "subagent"
 		}
 		parts = append([]string{footerToken(tui.ThemeColorStatusLineSubagents, fmt.Sprintf("%d %s · %d working ↓", d.agents, label, d.agentsWorking))}, parts...)
+	}
+	if d.jobs > 0 {
+		label := "jobs"
+		if d.jobs == 1 {
+			label = "job"
+		}
+		parts = append([]string{footerToken(tui.ThemeColorStatusLineSubagents, fmt.Sprintf("%d background %s · %d running ↓", d.jobs, label, d.jobsRunning))}, parts...)
 	}
 
 	// Context usage: context%/window (auto). The percentage takes over the

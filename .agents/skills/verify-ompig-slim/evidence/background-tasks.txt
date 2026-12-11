@@ -3,3 +3,7 @@ background codemode: immediate receipt, completion notification follow-up, print
 interactive TUI: polished background start receipt, list, output, cancellation, and completion/cancelled notification cards
 interactive TUI objective capture: raw task_id count 0; XML envelope/task-id/closing tag count 0/0/0
 interactive TUI cancellation: cancellation notification arrived; cancel-proof.txt absent; no sleep 100 process remained
+interactive TUI work tree: footer job count with down-arrow guidance; Agents and Background jobs sections visible together; job rows show id/tool/state/elapsed/summary
+interactive TUI jobs hub: alt+j opens detailed full-screen job history; running jobs rank first; old completed job remains; j/k and arrows navigate; enter opens no nested inspector
+interactive TUI jobs hub cancellation: x cancelled selected running job, hub showed cancelled and Command aborted; side-effect file absent; no sleep 1000 process remained
+interactive TUI live job rows: elapsed advanced without input; tree spinner advanced through 7 glyphs and hub spinner through 6 glyphs; selected-job detail showed wrapped command and expanded output
