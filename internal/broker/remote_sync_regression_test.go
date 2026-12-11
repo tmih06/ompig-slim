@@ -246,6 +246,50 @@ func TestConflictChoiceCommitsTheSelectedCopy(t *testing.T) {
 	}
 }
 
+// TestHostedDeletionConflictRemovesTheLocalCopy proves a tombstone choice is
+// applied as a deletion rather than written back as zero-byte content.
+func TestHostedDeletionConflictRemovesTheLocalCopy(t *testing.T) {
+	a, b, _ := testClients(t)
+	ctx := context.Background()
+	name := "settings.json"
+	path := filepath.Join(b.dir, name)
+	mustWrite(t, filepath.Join(a.dir, name), `{"base":true}`)
+	if err := a.syncFiles(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.syncFiles(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(a.dir, name)); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.syncFiles(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, path, `{"local":true}`)
+
+	conflicts := make(chan any, 1)
+	b.conflicts = conflicts
+	done := make(chan error, 1)
+	go func() { done <- b.syncFiles(ctx) }()
+	conflictValue := <-conflicts
+	conflict, ok := conflictValue.(interface {
+		ResolveConflict(string) error
+	})
+	if !ok {
+		t.Fatalf("conflict payload type %T does not implement the consumer interface", conflictValue)
+	}
+	if err := conflict.ResolveConflict("hosted"); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("hosted tombstone left local file in place: %v", err)
+	}
+}
+
 // TestConflictCancelReleasesResolver proves dismissing the interactive choice
 // leaves both copies intact without trapping the UI caller inside Resolve.
 func TestConflictCancelReleasesResolver(t *testing.T) {

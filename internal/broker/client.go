@@ -438,6 +438,19 @@ func (c *Client) syncFilesChanged(ctx context.Context) (changed bool, err error)
 	return changed, err
 }
 
+// applyHostedDocument applies one hosted value locally; nil is a tombstone,
+// not zero-byte content.
+func applyHostedDocument(dir, name string, data []byte) error {
+	if data == nil {
+		err := os.Remove(filepath.Join(dir, name))
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	return publishDocument(dir, name, data)
+}
+
 // syncFile reconciles one allowlisted document and persists its ancestry only
 // after successful data writes. changed reports that the hosted document replaced
 // the local file, which a running session must re-read; an upload or an idle
@@ -523,7 +536,7 @@ func (c *Client) syncFile(ctx context.Context, name string, changed *bool) error
 						remote.Data, remote.Revision = local, localHash
 					}
 				case "hosted":
-					resolutionErr = publishDocument(c.dir, name, remote.Data)
+					resolutionErr = applyHostedDocument(c.dir, name, remote.Data)
 					if resolutionErr == nil || privatefs.IsDirectorySyncError(resolutionErr) {
 						local = remote.Data
 						*changed = true
@@ -537,6 +550,7 @@ func (c *Client) syncFile(ctx context.Context, name string, changed *bool) error
 				if resolutionErr != nil {
 					return resolutionErr
 				}
+				return c.saveState(name, fileState{Remote: remote.Revision, Local: hashData(local)})
 			case <-ctx.Done():
 				return context.Cause(ctx)
 			}
@@ -548,16 +562,9 @@ func (c *Client) syncFile(ctx context.Context, name string, changed *bool) error
 			remote.Data = local
 			remote.Revision = localHash
 		} else if remoteChanged {
-			if remote.Data == nil {
-				err = os.Remove(filepath.Join(c.dir, name))
-				if os.IsNotExist(err) {
-					err = nil
-				}
-			} else {
-				err = publishDocument(c.dir, name, remote.Data)
-				if privatefs.IsDirectorySyncError(err) {
-					*changed = true
-				}
+			err = applyHostedDocument(c.dir, name, remote.Data)
+			if privatefs.IsDirectorySyncError(err) {
+				*changed = true
 			}
 			if err != nil {
 				return err
