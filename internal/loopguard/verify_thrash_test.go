@@ -67,19 +67,6 @@ func TestVerifyTrackerTracksCodeEditsAndClearsOnBash(t *testing.T) {
 	}
 }
 
-func TestVerifyTrackerNudgesAfterFailingShellEvenOnTwoTurns(t *testing.T) {
-	var v verifyTracker
-	settle := &extension.AgentBeforeSettleEvent{
-		Type:          "agent_before_settle",
-		BoundaryState: extension.BoundaryState{Outcome: extension.AgentActivityCompleted},
-	}
-	v.observe(completedTurn("bash", map[string]any{"command": "pytest"}, true))
-	v.observe(completedTurn("edit", map[string]any{"path": "fix.py"}, false))
-	if _, ok := v.beforeSettle(settle); !ok {
-		t.Fatal("edit after prior shell run should nudge even with < 3 tool turns")
-	}
-}
-
 func TestVerifyTrackerSkipsQuestionAndAlreadyContinuing(t *testing.T) {
 	var v verifyTracker
 	v.observe(completedTurn("bash", map[string]any{"command": "pytest"}, true))

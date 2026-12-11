@@ -513,8 +513,12 @@ func TestCredentialCleanupStopsHarnessProcess(t *testing.T) {
 	}
 	waitCtx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 30*time.Second)
 	defer cancel()
-	if _, err := stream.ResultContext(waitCtx); err != nil {
+	first, err := stream.ResultContext(waitCtx)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if !strings.Contains(textOf(first), "[s1 ") {
+		t.Fatalf("first harness reply = %q, want its first session", textOf(first))
 	}
 	credential := ai.Credential{
 		Type:      ai.CredentialOAuth,
@@ -530,11 +534,16 @@ func TestCredentialCleanupStopsHarnessProcess(t *testing.T) {
 	if err := ai.CleanupCredentialArtifacts(t.Context(), agentDir, ai.ACPProviderPrefix+harnessClaude, credential); err != nil {
 		t.Fatal(err)
 	}
-	b.mu.Lock()
-	processes := len(b.procs)
-	b.mu.Unlock()
-	if processes != 0 {
-		t.Fatalf("harness processes after cleanup = %d, want 0", processes)
+	secondStream, err := b.stream(t.Context(), model, ai.NormalizeContext(ai.Context{Messages: []ai.Message{user("again", 2)}}), ai.StreamOptions{Env: testAccountEnv(b, accountKey, profile.dir)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := secondStream.ResultContext(waitCtx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(textOf(second), "[s1 ") {
+		t.Fatalf("cleanup did not restart the harness process: %q", textOf(second))
 	}
 	if _, err := os.Stat(profile.dir); !os.IsNotExist(err) {
 		t.Fatalf("profile survived cleanup: %v", err)

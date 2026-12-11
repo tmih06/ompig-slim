@@ -13,7 +13,6 @@ import (
 // credential-snapshot horizon, expires it, and invalidates it for local mutations.
 func TestRemoteLatencyAccountMetadataSharesOneBoundedView(t *testing.T) {
 	client, host, traffic := delayedBroker(t, 50*time.Millisecond)
-	clock := installManualClock(client)
 	ctx := t.Context()
 	if _, err := host.vault.SaveAccount(ctx, "fixture", new("fixture"), ai.Credential{Type: ai.CredentialAPIKey, Key: "fixture-key"}); err != nil {
 		t.Fatal(err)
@@ -72,7 +71,7 @@ func TestRemoteLatencyAccountMetadataSharesOneBoundedView(t *testing.T) {
 	if err != nil || len(accounts) != 1 {
 		t.Fatalf("bounded metadata view should initially retain sibling state: %+v %v", accounts, err)
 	}
-	clock.Advance(2 * snapshotCacheTTL)
+	time.Sleep(1200 * time.Millisecond)
 	accounts, err = store.ListAccounts(ctx)
 	if err != nil || len(accounts) != 2 {
 		t.Fatalf("expired metadata view did not observe live host state: %+v %v", accounts, err)
@@ -97,9 +96,13 @@ func TestRemoteLatencyAccountMetadataSharesOneBoundedView(t *testing.T) {
 // off startup's serial critical path: metadata and credentials overlap rather
 // than costing one RTT each before document reconciliation completes.
 func TestRemoteLatencyStartupWarmsReadViewsTogether(t *testing.T) {
-	client, _, traffic := delayedBroker(t, 50*time.Millisecond)
+	client, host, traffic := delayedBroker(t, 50*time.Millisecond)
+	ctx := t.Context()
+	if _, err := host.vault.SaveAccount(ctx, "fixture", nil, ai.Credential{Type: ai.CredentialAPIKey, Key: "fixture-key"}); err != nil {
+		t.Fatal(err)
+	}
 	start := time.Now()
-	client.warmReadViews(t.Context())
+	client.warmReadViews(ctx)
 	t.Logf("warm read views: %s, requests=%d, peak=%d", time.Since(start), traffic.requests.Load(), traffic.peak.Load())
 	if got := traffic.requests.Load(); got != 2 {
 		t.Fatalf("warm read views used %d requests, want 2", got)
@@ -107,13 +110,16 @@ func TestRemoteLatencyStartupWarmsReadViewsTogether(t *testing.T) {
 	if traffic.peak.Load() < 2 {
 		t.Fatal("credential and metadata warming paid serial remote round trips")
 	}
-	client.accountsMu.Lock()
-	metadata := client.accountsLoad
-	client.accountsMu.Unlock()
-	client.snapshotMu.Lock()
-	credentials := client.snapshotLoad
-	client.snapshotMu.Unlock()
-	if !metadata || !credentials {
-		t.Fatalf("warm views incomplete: metadata=%v credentials=%v", metadata, credentials)
+
+	store := &remoteStore{client: client}
+	before := traffic.requests.Load()
+	if _, err := store.ListAccounts(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Read(ctx, "fixture"); err != nil {
+		t.Fatal(err)
+	}
+	if got := traffic.requests.Load() - before; got != 0 {
+		t.Fatalf("warm metadata and credential reads used %d more broker round trips", got)
 	}
 }

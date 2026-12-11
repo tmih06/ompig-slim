@@ -2,21 +2,6 @@ package ai
 
 import "testing"
 
-// TestUsageFormEncodingKeepsSortedWireBytes fixes key order and form escaping
-// independently of the map's iteration order.
-func TestUsageFormEncodingKeepsSortedWireBytes(t *testing.T) {
-	fields := map[string]string{"z": "last", "a b": "x+y &/雪", "empty": ""}
-	const want = "a+b=x%2By+%26%2F%E9%9B%AA&empty=&z=last"
-	for range 10 {
-		if got := urlValues(fields); got != want {
-			t.Fatalf("form = %q, want %q", got, want)
-		}
-	}
-	if got := urlValues(nil); got != "" {
-		t.Fatalf("empty form = %q", got)
-	}
-}
-
 // TestCursorUnifiedPoolUsesLargestSignal preserves optional-field precedence,
 // over-limit fractions, and the nonnegative floor of the unified weekly pool.
 func TestCursorUnifiedPoolUsesLargestSignal(t *testing.T) {

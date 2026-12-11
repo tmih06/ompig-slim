@@ -100,8 +100,7 @@ type Publisher struct {
 	// enumerates can never disagree; [NewPublisher] reads the live process, and
 	// [NewPublisherAt] takes it from the directory name so a supervisor can write
 	// or read another process's document.
-	pid   int
-	clock func() time.Time
+	pid int
 
 	mu   sync.Mutex
 	last *Document
@@ -159,7 +158,7 @@ func removeDeadDir(dir string) {
 // the process the directory is named for. An empty dir returns a disabled
 // Publisher; a directory whose name is not a process id describes this process.
 func NewPublisherAt(dir string) *Publisher {
-	return &Publisher{dir: dir, pid: pidFromDir(dir), clock: time.Now}
+	return &Publisher{dir: dir, pid: pidFromDir(dir)}
 }
 
 // pidFromDir reads the process id a per-agent directory is named for, falling
@@ -191,7 +190,7 @@ func (p *Publisher) Refresh() {
 	doc := *p.last
 	doc.Version = Version
 	doc.ProcessID = p.pid
-	doc.UpdatedAt = p.clock().Format(time.RFC3339Nano)
+	doc.UpdatedAt = time.Now().Format(time.RFC3339Nano)
 	p.last = &doc
 	p.write(doc)
 }
@@ -213,7 +212,7 @@ func (p *Publisher) Publish(doc Document) {
 	}
 	doc.Version = Version
 	doc.ProcessID = p.pid
-	doc.UpdatedAt = p.clock().Format(time.RFC3339Nano)
+	doc.UpdatedAt = time.Now().Format(time.RFC3339Nano)
 
 	p.mu.Lock()
 	defer p.mu.Unlock()

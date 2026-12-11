@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -37,28 +36,16 @@ func testClients(t testing.TB) (*Client, *Client, *httptest.Server) {
 	return client(), client(), server
 }
 
-// manualClock separates cache invalidation assertions from host scheduling speed.
-type manualClock struct {
-	mu      sync.Mutex
-	current time.Time
-}
-
-func installManualClock(client *Client) *manualClock {
-	clock := &manualClock{current: time.Now()}
-	client.clock = clock.Now
-	return clock
-}
-
-func (c *manualClock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.current
-}
-
-func (c *manualClock) Advance(d time.Duration) {
-	c.mu.Lock()
-	c.current = c.current.Add(d)
-	c.mu.Unlock()
+// connectForTest composes the production startup steps tests need synchronously.
+func connectForTest(ctx context.Context, dir string) (*Client, error) {
+	client, err := openConnection(dir)
+	if err != nil || client == nil {
+		return client, err
+	}
+	if err := client.syncFiles(ctx); err != nil {
+		return client, err
+	}
+	return client, nil
 }
 
 // openStore gives tests real SQLite credentials while preserving the user's DB.

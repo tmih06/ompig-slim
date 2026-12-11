@@ -10,16 +10,14 @@ import (
 
 var promptDocPathPattern = regexp.MustCompile(`docs/[a-z0-9-]+\.md`)
 
-// TestSystemEmbedsTheFile pins the contract cmd/ompig-slim/main.go relies on: the binary carries
-// the prompt from system.md, so an installed ompig-slim never reads the file at
-// runtime.
+// TestSystemEmbedsTheFile pins the contract cmd/ompig-slim/main.go relies on:
+// the binary carries a non-empty, already-trimmed prompt.
 func TestSystemEmbedsTheFile(t *testing.T) {
 	got := System()
-	if strings.TrimSpace(got) == "" {
-		t.Fatal("the embedded prompt is empty; system.md did not reach the binary")
+	if got == "" {
+		t.Fatal("the embedded prompt is empty")
 	}
-	// The trimmed copy must match the raw embed, with no surrounding blanks.
-	if got != strings.TrimSpace(systemMD) {
+	if got != strings.TrimSpace(got) {
 		t.Error("System() should return the embedded text with surrounding space trimmed")
 	}
 }

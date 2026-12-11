@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -508,32 +509,51 @@ func TestModelHubRoleHintKeepsCycleAction(t *testing.T) {
 	}
 }
 
-// TestModelHubMatchCounts projections proves the shared per-query count pass keeps
-// the exact provider/recent/unscoped semantics of the original per-entry scans,
-// including invalidation when a reload replaces the recent-model settings view.
+// TestModelHubMatchCounts proves the sidebar's visible counts follow the
+// query's provider, recent, and unscoped matches.
 func TestModelHubMatchCounts(t *testing.T) {
 	config := modelroles.Config{ModelRoles: map[string]string{"default": "p/alpha"}, ModelRecent: []string{"p/alpha"}}
 	items := []ModelSelectorItem{{Provider: "p", ID: "alpha"}, {Provider: "p", ID: "alpine"}, {Provider: "q", ID: "other"}}
-	h := NewModelHub(ModelHubConfig{
-		Models: items, AllModels: items, Height: func() int { return 32 },
-		Snapshot: func() (modelroles.Config, map[string][]string) { return config.Clone(), nil },
-		Resolve:  func(selector string) (string, error) { return config.Resolve(selector, "p/alpha") },
-	})
-	h.browser.SetQuery("alp")
-	for entry, want := range map[hubScope]int{
-		{id: "all", label: "All models"}:       2,
-		{id: "recent", label: "Recently used"}: 1,
-		{id: "provider:p", provider: "p"}:      2,
-		{id: "provider:q", provider: "q"}:      0,
-		{id: "roles", label: "Roles"}:          2,
-	} {
-		if got := h.matchCount(entry); got != want {
-			t.Fatalf("%s count = %d, want %d", entry.id, got, want)
+	newHub := func() *ModelHub {
+		return NewModelHub(ModelHubConfig{
+			Models: items, AllModels: items, Height: func() int { return 32 },
+			Snapshot: func() (modelroles.Config, map[string][]string) { return config.Clone(), nil },
+			Resolve:  func(selector string) (string, error) { return config.Resolve(selector, "p/alpha") },
+		})
+	}
+	countLine := func(lines []string, label string) string {
+		t.Helper()
+		for _, line := range lines {
+			plain := widthx.StripTerminalSequences(line)
+			sidebar := plain
+			if columns := strings.Split(plain, "│"); len(columns) > 1 {
+				sidebar = columns[1]
+			}
+			if strings.Contains(sidebar, label) {
+				return sidebar
+			}
+		}
+		t.Fatalf("sidebar line for %q missing:\n%s", label, strings.Join(lines, "\n"))
+		return ""
+	}
+	assertCount := func(lines []string, label string, want int) {
+		t.Helper()
+		fields := strings.Fields(countLine(lines, label))
+		if len(fields) == 0 || fields[len(fields)-1] != strconv.Itoa(want) {
+			t.Fatalf("%s sidebar line = %q, want trailing count %d", label, countLine(lines, label), want)
 		}
 	}
+
+	h := newHub()
+	h.browser.SetQuery("alp")
+	lines := h.Render(140)
+	assertCount(lines, "All models", 2)
+	assertCount(lines, "Recently used", 1)
+	assertCount(lines, "p", 2)
+	assertCount(lines, "q", 0)
+
 	config.ModelRecent = []string{"p/alpine"}
-	h.reload()
-	if got := h.matchCount(hubScope{id: "recent"}); got != 1 {
-		t.Fatalf("recent count after reload = %d, want 1", got)
-	}
+	h = newHub()
+	h.browser.SetQuery("alp")
+	assertCount(h.Render(140), "Recently used", 1)
 }

@@ -6,6 +6,10 @@ import (
 	"testing"
 )
 
+func overlayCells(cells int) overlaySize {
+	return overlaySize{value: float64(cells), set: true}
+}
+
 type overlayImageFixture struct{ lines []string }
 
 func (c overlayImageFixture) Render(int) []string { return c.lines }

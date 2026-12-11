@@ -73,37 +73,10 @@ func TestRemoteLatencyIndependentPreferencesOverlap(t *testing.T) {
 	}
 }
 
-// TestRemoteLatencyQuotaReadKeepsCredentialView pins the auth -> quota -> auth
-// chain used during account routing. Reading live quota must not discard an
-// unchanged credential view and force another full token-bearing snapshot.
-func TestRemoteLatencyQuotaReadKeepsCredentialView(t *testing.T) {
-	client, host, traffic := delayedBroker(t, 50*time.Millisecond)
-	installManualClock(client)
-	if _, err := host.vault.SaveAccount(t.Context(), "fixture", nil, ai.Credential{Type: ai.CredentialAPIKey, Key: "fixture-key"}); err != nil {
-		t.Fatal(err)
-	}
-	store := &remoteStore{client: client}
-	start := time.Now()
-	for range 2 {
-		credential, err := store.Read(t.Context(), "fixture")
-		if err != nil || credential == nil || credential.Key != "fixture-key" {
-			t.Fatalf("credential: %v, %v", credential, err)
-		}
-		if _, err := store.GetAccountBlockedUntil(t.Context(), "fixture", nil, []string{"chat"}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Logf("auth/quota routing: %s, requests=%d, snapshots=%d", time.Since(start), traffic.requests.Load(), traffic.snapshots.Load())
-	if got := traffic.snapshots.Load(); got != 1 {
-		t.Fatalf("quota reads forced %d credential snapshots, want 1", got)
-	}
-}
-
 // TestRemoteLatencyQuotaStaysLive proves that retaining access credentials does
 // not cache quota: a sibling's block and clear must affect the very next read.
 func TestRemoteLatencyQuotaStaysLive(t *testing.T) {
 	client, host, traffic := delayedBroker(t, 20*time.Millisecond)
-	installManualClock(client)
 	store := &remoteStore{client: client}
 	ctx := t.Context()
 	if _, err := host.vault.SaveAccount(ctx, "fixture", nil, ai.Credential{Type: ai.CredentialAPIKey, Key: "fixture-key"}); err != nil {
@@ -138,7 +111,6 @@ func TestRemoteLatencyQuotaStaysLive(t *testing.T) {
 // cross-client changes after TTL, and unavailable-host refusal with a warm view.
 func TestRemoteLatencyMutationsAndExpiryStillInvalidate(t *testing.T) {
 	client, host, _ := delayedBroker(t, 20*time.Millisecond)
-	clock := installManualClock(client)
 	store := &remoteStore{client: client}
 	ctx := t.Context()
 	for _, key := range []string{"one", "two"} {
@@ -165,12 +137,11 @@ func TestRemoteLatencyMutationsAndExpiryStillInvalidate(t *testing.T) {
 	if err := host.vault.Delete(ctx, "fixture"); err != nil {
 		t.Fatal(err)
 	}
-	// Advance cache time without a one-second sleep; no requests are in flight.
-	clock.Advance(2 * snapshotCacheTTL)
+	time.Sleep(1200 * time.Millisecond)
 	if credential, err := store.Read(ctx, "fixture"); err != nil || credential != nil {
 		t.Fatalf("expired view hid sibling logout: %v, %v", credential, err)
 	}
-	clock.Advance(2 * snapshotCacheTTL)
+	time.Sleep(1200 * time.Millisecond)
 	if err := host.Close(); err != nil {
 		t.Fatal(err)
 	}

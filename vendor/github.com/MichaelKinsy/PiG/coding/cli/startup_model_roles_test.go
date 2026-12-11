@@ -30,5 +30,8 @@ func TestStartupModelRoles(t *testing.T) {
 		if result.Role != tc.role || result.Model.ID != tc.model || result.Thinking != "off" {
 			t.Fatalf("%s: role=%s model=%s effort=%s", tc.selector, result.Role, result.Model.ID, result.Thinking)
 		}
+		if provider := result.Model.ProviderMeta.ProviderID; provider != "openai" {
+			t.Fatalf("%s: provider=%q, want openai", tc.selector, provider)
+		}
 	}
 }

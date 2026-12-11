@@ -1,7 +1,11 @@
 package ai
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -144,24 +148,56 @@ func TestResponsesCompatDecodesPromptCacheKeyMode(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"promptCacheKeyMode":"disabled"}`), &compat); err != nil {
 		t.Fatal(err)
 	}
-	if got := getResponsesCompat(&compat, false).PromptCacheKeyMode; got != "disabled" {
-		t.Fatalf("prompt cache key mode = %q", got)
+
+	bodies := make(chan map[string]any, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("request body decode: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		bodies <- body
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(w, `data: {"type":"response.output_item.added","output_index":0,"item":{"id":"fixture-message","type":"message","role":"assistant","content":[]}}
+
+data: {"type":"response.output_text.delta","output_index":0,"delta":"answer"}
+
+data: {"type":"response.completed","response":{"id":"fixture","status":"completed","output":[],"usage":{"input_tokens":1,"output_tokens":2,"total_tokens":3}}}
+
+`)
+	}))
+	defer server.Close()
+
+	provider := NewOpenAIResponsesProvider(OpenAIResponsesConfig{BaseURL: server.URL + "/v1", APIKey: "fixture", Model: "fixture", ProviderID: "openai", Compat: &compat})
+	defer provider.Close()
+	stream, err := provider.Stream(context.Background(), NormalizeContext(Context{Messages: []Message{UserMessage{Content: UserText("hello"), Timestamp: 1}}}), StreamOptions{SessionID: "session", MaxRetries: new(0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := stream.Result(); result == nil || result.ErrorMessage != "" {
+		t.Fatalf("stream result: %+v", result)
+	}
+	if _, present := (<-bodies)["prompt_cache_key"]; present {
+		t.Fatal("disabled prompt cache key mode still sent prompt_cache_key")
 	}
 }
 
 func TestTransientNetworkRetryPatternsIncludeNodeErrors(t *testing.T) {
+	classified := func(message string) bool {
+		return IsRetryableAssistantError(AssistantMessage{StopReason: StopReasonError, ErrorMessage: message})
+	}
 	for _, message := range []string{
 		"connection closed", "read ECONNRESET", "write EPIPE", "connect ETIMEDOUT 10.0.0.1:443",
 		"Connection reset by peer", "Responses websocket connection limit reached",
 		"Claude Code's stream from Anthropic was cut short after the reply had begun",
 	} {
-		if !retryableProviderErrorPattern.MatchString(message) {
-			t.Errorf("retry pattern did not match %q", message)
+		if !classified(message) {
+			t.Errorf("transient network error was not retryable: %q", message)
 		}
 	}
-	// The bare-code pattern must not match an identifier that merely contains the code.
-	if retryableProviderErrorPattern.MatchString("SOMEECONNRESETX") {
-		t.Error("retry pattern matched an embedded error code")
+	if classified("SOMEECONNRESETX") {
+		t.Error("an embedded error code was treated as transient")
 	}
 }
 

@@ -2,7 +2,6 @@ package tui
 
 import (
 	"math"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -10,10 +9,6 @@ import (
 	"github.com/MichaelKinsy/PiG/internal/jsstring/localecompare"
 	"github.com/MichaelKinsy/PiG/internal/modelroles"
 )
-
-// Kept for the frozen ordering oracle in model_browser_order_reference_test.go;
-// production ranking uses browserDate below to avoid per-row regex work.
-var browserDatePattern = regexp.MustCompile(`-([0-9]{8})$`)
 
 // browserVersion follows OMP's dot, short-dash, then integer precedence.
 // The boundary scan is equivalent to the three source regexes but avoids

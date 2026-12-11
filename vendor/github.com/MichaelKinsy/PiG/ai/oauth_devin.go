@@ -58,7 +58,6 @@ type devinOAuthProvider struct {
 	identityBaseURL string
 	// acceptedHosts overrides the api_server_url allowlist (tests).
 	acceptedHosts map[string]bool
-	now           func() time.Time
 }
 
 func newDevinOAuthProvider() *devinOAuthProvider {
@@ -328,11 +327,7 @@ func (p *devinOAuthProvider) credentialFromToken(token string) OAuthCredentials 
 	if expires, ok := devinJWTExpiry(token); ok {
 		credentials.SetExpiresMillis(float64(expires))
 	} else {
-		now := time.Now()
-		if p.now != nil {
-			now = p.now()
-		}
-		credentials.SetExpiresMillis(float64(now.Add(devinFallbackExpiryMillis * time.Millisecond).UnixMilli()))
+		credentials.SetExpiresMillis(float64(time.Now().Add(devinFallbackExpiryMillis * time.Millisecond).UnixMilli()))
 	}
 	return credentials
 }

@@ -341,7 +341,7 @@ func TestLocalMigrationIsExplicit(t *testing.T) {
 	}
 	t.Setenv(EnvURL, server.URL)
 	t.Setenv(EnvToken, "sync-secret")
-	if _, err := connect(ctx, a.dir); err != nil {
+	if _, err := connectForTest(ctx, a.dir); err != nil {
 		t.Fatal(err)
 	}
 	remote := &remoteStore{client: a}

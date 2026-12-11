@@ -3,6 +3,7 @@ package tui
 import (
 	"math"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +12,8 @@ import (
 	"github.com/MichaelKinsy/PiG/internal/jsstring/localecompare"
 	"github.com/MichaelKinsy/PiG/internal/modelroles"
 )
+
+var browserDatePattern = regexp.MustCompile(`-([0-9]{8})$`)
 
 // Frozen pre-optimization ordering oracle: preserve the source comparator and
 // separator rules so precomputed keys cannot silently change tie precedence.

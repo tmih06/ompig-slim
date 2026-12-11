@@ -834,16 +834,16 @@ func TestCCAAccountWireProfilesAreIsolated(t *testing.T) {
 
 func TestCCAImageCapsForClaudeOnAntigravity(t *testing.T) {
 	claude := ccaImageCapsFor(ccaIdentityAnthropic, true, 1)
-	if claude.payload != int(float64(ccaAntigravityImagePayload)*ccaImagePayloadHeadroom) || claude.maxDimension != ccaMaxImageDimension {
+	if claude.payload != 4718592 || claude.maxDimension != 8000 {
 		t.Fatalf("claude antigravity caps = %+v", claude)
 	}
-	many := ccaImageCapsFor(ccaIdentityAnthropic, true, ccaManyImageThreshold+1)
-	if many.maxDimension != ccaManyImageMaxDimension {
+	many := ccaImageCapsFor(ccaIdentityAnthropic, true, 21)
+	if many.maxDimension != 2000 {
 		t.Fatalf("many-image caps = %+v", many)
 	}
 	// Gemini on the same gateway keeps the larger contract.
 	gemini := ccaImageCapsFor(ccaIdentityGemini, true, 1)
-	if gemini.payload != int(float64(ccaMaxImagePayloadBytes)*ccaImagePayloadHeadroom) {
+	if gemini.payload != 9437184 {
 		t.Fatalf("gemini caps = %+v", gemini)
 	}
 }
