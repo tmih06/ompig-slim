@@ -752,11 +752,15 @@ type subagentViewer struct {
 	follow          bool
 	expanded        bool
 	confirmStop     bool
-	notice          string
 	composer        *tui.Editor
 	maxScroll       int
 	viewport        int
 	transcript      *subagentTranscriptView
+	document        *subagentTranscriptDocument
+	layoutRoot      tui.Component
+	scrollView      *tui.ScrollView
+	messageRows     map[int]int
+	layoutFrame     *tui.LayoutFrame
 	selectedAgent   int
 	showWorkflowLog bool
 	previous        *subagentViewer
@@ -772,6 +776,10 @@ func (v *subagentViewer) close() {
 	if v.transcript != nil {
 		v.transcript.dispose()
 		v.transcript = nil
+	}
+	if v.scrollView != nil {
+		v.scrollView.Dispose()
+		v.scrollView = nil
 	}
 	if v.m.subagentUI != nil {
 		v.m.subagentUI.viewer = v.previous
@@ -789,7 +797,9 @@ func (m *InteractiveMode) openSubagentViewer(id string, workflow bool, focus ...
 	v := &subagentViewer{m: m, manager: manager, id: id, workflow: workflow, follow: true}
 	if len(focus) > 0 && focus[0] {
 		v.focusSession = true
-		v.composer = tui.NewEditor()
+	}
+	if !workflow {
+		v.composer = m.editor
 	}
 	if m.subagentUI != nil {
 		v.previous = m.subagentUI.viewer
@@ -819,269 +829,215 @@ func (v *subagentViewer) transcriptView() *subagentTranscriptView {
 	return v.transcript
 }
 
-func subagentViewerStatusColor(status string) string {
-	switch status {
-	case "running":
-		return "success"
-	case "queued", "idle":
-		return "accent"
-	case "completed", "steered":
-		return "muted"
-	case "stopped", "aborted":
-		return "error"
-	}
-	return "muted"
+// subagentTranscriptDocument is the scroll document behind the focused child
+// view. It deliberately has no inspector chrome: the main screen's layout owns
+// all spacing, the editor, widgets, and status rows.
+type subagentTranscriptDocument struct {
+	tui.BaseComponent
+	viewer   *subagentViewer
+	revision uint64
 }
 
-func (v *subagentViewer) transcriptPlaceholder(record subagents.Record, ok bool, err error, count int) string {
+func (d *subagentTranscriptDocument) IsDirty() bool {
+	if d.BaseComponent.IsDirty() {
+		return true
+	}
+	return d.viewer.manager.TranscriptRevision(d.viewer.id) != d.revision
+}
+
+func (d *subagentTranscriptDocument) NeedsRedraw() bool {
+	redraw := d.BaseComponent.NeedsRedraw()
+	revision := d.viewer.manager.TranscriptRevision(d.viewer.id)
+	if revision != d.revision {
+		d.revision = revision
+		redraw = true
+	}
+	return redraw
+}
+
+func (d *subagentTranscriptDocument) Render(width int) []string {
+	v := d.viewer
+	messages, err := v.manager.Transcript(v.id)
 	if err != nil {
-		return err.Error()
+		v.messageRows = map[int]int{}
+		return []string{tui.ActiveTheme().Fg("dim", tui.SanitizeDisplayLine(err.Error()))}
 	}
-	if count > 0 {
-		return ""
-	}
-	if ok && record.SessionFile == "" {
-		return "No transcript recorded for this agent."
-	}
-	return "No messages yet."
+	v.transcriptView().sync(messages, v.expanded)
+	rows, messageRows := v.transcriptView().render(width)
+	v.messageRows = messageRows
+	return rows
 }
 
-// Render mirrors upstream Agent Hub's transcript chrome: one terminal-filling
-// card, rules around the header and footer, the same transcript components as
-// the root conversation, the composer in the editor frame, stats, key hints,
-// and a scrollbar in the final column when the transcript overflows.
+func (m *InteractiveMode) newSubagentComposer() *tui.Editor {
+	paddingX := m.opts.Settings.GetEditorPaddingX()
+	autocompleteMaxVisible := m.opts.Settings.GetAutocompleteMaxVisible()
+	return NewEditorWithOptions(CustomEditorOptions{UI: m.tuiInst, PaddingX: &paddingX, AutocompleteMaxVisible: &autocompleteMaxVisible, EmbedWorkingStatus: true})
+}
+
+func subagentLayoutContainer(component *tui.Container) tui.Component {
+	if component != nil {
+		return component
+	}
+	return tui.NewContainer()
+}
+
+func (v *subagentViewer) mainScreenLayout() tui.Component {
+	if v.layoutRoot != nil {
+		return v.layoutRoot
+	}
+	v.document = &subagentTranscriptDocument{viewer: v}
+	var editorComponent tui.Component
+	if v.m.editorContainer != nil {
+		editorComponent = v.m.editorContainer
+	} else {
+		host := tui.NewContainer()
+		if v.composer != nil {
+			host.Add(v.composer)
+		}
+		editorComponent = host
+	}
+	v.m.ensureLoadedResourcesContainer()
+	documentChildren := []tui.Component{}
+	if v.m.startupHeaderPending || v.m.extHeader != nil {
+		documentChildren = append(documentChildren, v.m.headerContainer())
+	}
+	documentChildren = append(documentChildren, v.m.loadedResourcesContainer, v.document)
+	document := tui.NewContainer(documentChildren...)
+	footerChildren := []tui.Component{}
+	if v.m.extFooter != nil {
+		footerChildren = append(footerChildren, v.m.extFooter)
+	}
+	if v.m.statusLine != nil {
+		footerChildren = append(footerChildren, v.m.statusLine)
+	}
+	footerChildren = append(footerChildren, &nativeAgentTree{m: v.m})
+	viewport := CreateChatViewport(ChatViewportOptions{
+		Document:            document,
+		PendingMessages:     subagentLayoutContainer(v.m.pendingMessagesContainer),
+		Status:              subagentLayoutContainer(v.m.statusContainer),
+		WidgetsAbove:        subagentLayoutContainer(v.m.widgetContainer),
+		Editor:              editorComponent,
+		WidgetsBelow:        subagentLayoutContainer(v.m.widgetContainerBelow),
+		Footer:              tui.NewContainer(footerChildren...),
+		InfoWidgets:         v.m.ensureInfoWidgets(),
+		Scrollbar:           (&SettingsManager{merged: v.m.opts.Settings}).GetFullscreenScrollbar(),
+		ScrollbarTrackStyle: themedScrollbarTrackStyle,
+		ScrollbarThumbStyle: themedScrollbarThumbStyle,
+	})
+	v.m.bindInfoWidgetControl()
+	v.scrollView = viewport.Transcript
+	v.layoutRoot = viewport.Root
+	return v.layoutRoot
+}
+
+// Render puts the child transcript in the main screen's transcript viewport
+// and keeps the main screen's dock shape: no inspector title, rules, keyhint
+// rows, or separate status chrome.
 func (v *subagentViewer) Render(width int) []string {
 	if v.workflow {
 		return v.renderWorkflowInspector(width)
 	}
-	height := v.renderHeight()
-	theme := tui.ActiveTheme()
 	width = max(1, width)
-	contentWidth := max(1, width-1)
-	chromeWidth := max(1, width-2)
-	chrome := func(line string) string {
-		return " " + widthx.TruncateToWidth(line, max(0, width-1), "", false)
-	}
-
-	record, ok := v.manager.Observe(v.id)
-	header := []string{theme.Fg("accent", "Agent Hub · "+v.id)}
-	if ok {
-		kind := record.Type
-		if kind == "" {
-			kind = "agent"
-		}
-		if record.ParentID != "" {
-			kind += " · of " + record.ParentID
-		}
-		model := ""
-		if record.ModelName != "" {
-			model = theme.Fg("muted", "·"+record.ModelName)
-		}
-		header = append(header, tui.ChalkBold(v.id)+" "+theme.Fg(subagentViewerStatusColor(record.Status), record.Status)+theme.Fg("dim", " "+kind)+model)
-	}
-
-	messages, transcriptErr := v.manager.Transcript(v.id)
-	var body []string
-	messageRows := map[int]int{}
-	if transcriptErr == nil {
-		v.transcriptView().sync(messages, v.expanded)
-		body, messageRows = v.transcriptView().render(contentWidth)
-	}
-	if len(body) == 0 {
-		body = []string{" " + theme.Fg("dim", widthx.TruncateToWidth(v.transcriptPlaceholder(record, ok, transcriptErr, len(messages)), max(10, contentWidth-1), "…", false))}
-	}
-	if v.seekAnchor {
-		if row, ok := messageRows[v.anchorMessage]; ok {
-			v.scroll = row
+	height := v.renderHeight()
+	root := v.mainScreenLayout()
+	if v.seekAnchor && v.scrollView != nil {
+		v.document.Render(v.scrollView.GetContentWidth(width))
+		if row, ok := v.messageRows[v.anchorMessage]; ok {
+			v.scrollView.ScrollTo(row, tui.ScrollViewScrollToOptions{DisableFollow: true})
 		}
 		v.seekAnchor = false
-		v.follow = false
 	}
-
-	footer := []string{}
-	if v.notice != "" {
-		footer = append(footer, theme.Fg("error", widthx.TruncateToWidth(tui.SanitizeDisplayLine(v.notice), chromeWidth, "…", false)))
-	}
-	if v.composer != nil {
-		for _, row := range v.composer.Render(chromeWidth) {
-			footer = append(footer, row)
-		}
-	}
-	if ok {
-		footer = append(footer, theme.Fg("dim", subagentStats(record, v.manager.Settings())))
-	}
-	hints := "esc:close  ctrl+o:expand  j/k:scroll  g/G:top/bottom"
-	if v.composer != nil {
-		hints = "enter:send  " + hints
-	} else {
-		hints += "  enter:steer"
-	}
-	if !v.focusSession {
-		hints += "  x:stop"
-	}
-	if v.confirmStop {
-		hints = "Press x again to stop · esc cancel"
-	}
-	footer = append(footer, theme.Fg("dim", hints))
-
-	bodyHeight := max(3, height-len(header)-len(footer)-3)
-	maxScroll := max(0, len(body)-bodyHeight)
-	v.maxScroll = maxScroll
-	v.viewport = bodyHeight
-	if v.follow {
-		v.scroll = maxScroll
-	}
-	v.scroll = min(max(0, v.scroll), maxScroll)
-	if v.scroll == maxScroll {
-		v.follow = true
-	}
-
-	window := make([]string, 0, bodyHeight)
-	if maxScroll == 0 {
-		for row := 0; row < bodyHeight; row++ {
-			line := ""
-			if row < len(body) {
-				line = body[row]
-			}
-			window = append(window, widthx.TruncateToWidth(line, width, "", false))
-		}
-	} else {
-		inner := max(0, width-1)
-		thumbHeight := max(1, min(bodyHeight, bodyHeight*bodyHeight/max(1, len(body))))
-		thumbStart := 0
-		if maxScroll > 0 {
-			thumbStart = int(float64(v.scroll) / float64(maxScroll) * float64(bodyHeight-thumbHeight))
-		}
-		for row := 0; row < bodyHeight; row++ {
-			line := ""
-			if idx := v.scroll + row; idx < len(body) {
-				line = body[idx]
-			}
-			line = widthx.TruncateToWidth(line, inner, "", false)
-			line += strings.Repeat(" ", max(0, inner-widthx.VisibleWidth(line)))
-			bar := theme.Fg("dim", "│")
-			if row >= thumbStart && row < thumbStart+thumbHeight {
-				bar = theme.Fg("accent", "█")
-			}
-			window = append(window, line+bar)
-		}
-	}
-
-	rule := theme.Fg("border", strings.Repeat("─", width))
-	lines := []string{rule}
-	for _, line := range header {
-		lines = append(lines, chrome(line))
-	}
-	lines = append(lines, rule)
-	lines = append(lines, window...)
-	for _, line := range footer {
-		lines = append(lines, chrome(line))
-	}
-	lines = append(lines, rule)
-	return lines
+	frame := tui.RenderLayoutFrame(root, width, height, v.m.requestRender)
+	v.layoutFrame = &frame
+	return frame.Lines
 }
 
-func (v *subagentViewer) HandleInput(data string) {
-	if v.focusSession {
-		if v.composer == nil {
-			v.composer = tui.NewEditor()
-		}
-		if tui.MatchesKeyID(data, "alt+a") || tui.MatchesKeyID(data, "ctrl+s") {
-			v.close()
-			v.m.toggleAgentHub()
-			return
-		}
-		if tui.MatchesKeyID(data, "ctrl+o") {
-			v.expanded = !v.expanded
-			v.m.requestRender()
-			return
-		}
-		if (tui.MatchesKeyID(data, "pageUp") || tui.MatchesKeyID(data, "pageDown")) && v.composer.Text() == "" {
-			direction := 1
-			if tui.MatchesKeyID(data, "pageUp") {
-				direction = -1
-			}
-			v.follow = false
-			v.scroll = max(0, v.scroll+direction*max(1, v.viewport))
-			v.m.requestRender()
-			return
-		}
-		if v.composer.Text() == "" && tui.MatchesKeyID(data, "escape") {
-			v.close()
-			return
-		}
-		if v.composer.Text() == "" && tui.MatchesKeyID(data, "left") {
-			now := time.Now()
-			if !v.lastLeftTap.IsZero() && now.Sub(v.lastLeftTap) < 500*time.Millisecond {
-				v.close()
-				return
-			}
-			v.lastLeftTap = now
-			return
-		}
-		if v.composer.Text() == "" {
-			switch {
-			case tui.MatchesKeyID(data, "up") || data == "k":
-				v.follow = false
-				v.scroll--
-				v.m.requestRender()
-				return
-			case tui.MatchesKeyID(data, "down") || data == "j":
-				v.follow = false
-				v.scroll++
-				v.m.requestRender()
-				return
-			case tui.MatchesKeyID(data, "shift+up"):
-				v.follow = false
-				v.scroll -= 5
-				v.m.requestRender()
-				return
-			case tui.MatchesKeyID(data, "shift+down"):
-				v.follow = false
-				v.scroll += 5
-				v.m.requestRender()
-				return
-			case tui.MatchesKeyID(data, "home") || data == "g":
-				v.follow = false
-				v.scroll = 0
-				v.m.requestRender()
-				return
-			case tui.MatchesKeyID(data, "end") || data == "G":
-				v.follow = true
-				v.m.requestRender()
-				return
-			}
-		}
-		v.lastLeftTap = time.Time{}
+func (v *subagentViewer) submitComposer() {
+	message := strings.TrimSpace(v.composer.Text())
+	if message == "" {
+		return
 	}
+	var err error
+	if v.focusSession {
+		err = v.manager.PromptObserved(v.id, message)
+	} else {
+		err = v.manager.SteerObserved(v.id, message)
+	}
+	if err != nil {
+		v.m.showWarning(err.Error())
+		return
+	}
+	v.composer.Clear()
+	if v.scrollView != nil {
+		v.scrollView.ScrollToEnd()
+	}
+}
+
+func (v *subagentViewer) scrollToPrompt(direction int) {
+	if v.layoutFrame == nil || v.scrollView == nil {
+		return
+	}
+	box := tui.GetScrollViewBox(*v.layoutFrame, v.scrollView)
+	if box == nil {
+		return
+	}
+	for row := v.scrollView.ScrollTop() + direction; row >= 0 && row < len(box.ScrollContentLines); row += direction {
+		if strings.HasPrefix(box.ScrollContentLines[row], "\x1b]133;A") {
+			v.scrollView.ScrollTo(row)
+			return
+		}
+	}
+}
+
+func (v *subagentViewer) handleViewportKey(data string) bool {
+	if v.scrollView == nil {
+		return false
+	}
+	keys := tui.GetKeybindings()
+	viewportHeight := max(1, v.scrollView.ViewportHeight())
+	match := func(action tui.TUIKeybinding, fallback string) bool {
+		return tui.ActionMatches(keys, data, action, fallback)
+	}
+	switch {
+	case match(tui.KBAltScreenPageUp, "pageUp"):
+		v.scrollView.ScrollBy(-max(1, viewportHeight-4))
+	case match(tui.KBAltScreenPageDown, "pageDown"):
+		v.scrollView.ScrollBy(max(1, viewportHeight-4))
+	case match(tui.KBAltScreenHalfPageUp, ""):
+		v.scrollView.ScrollBy(-max(1, viewportHeight/2))
+	case match(tui.KBAltScreenHalfPageDown, ""):
+		v.scrollView.ScrollBy(max(1, viewportHeight/2))
+	case match(tui.KBAltScreenLineUp, ""):
+		v.scrollView.ScrollBy(-1)
+	case match(tui.KBAltScreenLineDown, ""):
+		v.scrollView.ScrollBy(1)
+	case match(tui.KBAltScreenPreviousPrompt, "ctrl+up"):
+		v.scrollToPrompt(-1)
+	case match(tui.KBAltScreenNextPrompt, "ctrl+down"):
+		v.scrollToPrompt(1)
+	case match(tui.KBAltScreenTop, "ctrl+home"):
+		v.scrollView.ScrollToStart()
+	case match(tui.KBAltScreenBottom, "ctrl+end"):
+		v.scrollView.ScrollToEnd()
+	default:
+		return false
+	}
+	v.m.requestRender()
+	return true
+}
+
+func (v *subagentViewer) handleWorkflowInput(data string) {
 	if v.composer != nil {
 		if tui.MatchesKeyID(data, "escape") {
-			if v.focusSession {
-				v.composer.SetText("")
-			} else {
-				v.composer = nil
-			}
+			v.composer = nil
 		} else if tui.MatchesKeyID(data, "enter") {
 			message := strings.TrimSpace(v.composer.Text())
 			if message != "" {
-				var err error
-				if v.focusSession {
-					err = v.manager.PromptObserved(v.id, message)
+				if err := v.manager.SteerObserved(v.id, message); err != nil {
+					v.m.showWarning(err.Error())
 				} else {
-					err = v.manager.SteerObserved(v.id, message)
+					v.composer.SetText("")
 				}
-				if err != nil {
-					v.notice = err.Error()
-					v.m.requestRender()
-					return
-				}
-				v.notice = ""
-				v.follow = true
-			}
-			if v.focusSession {
-				v.composer.SetText("")
-			} else {
-				v.composer = nil
 			}
 		} else {
 			v.composer.HandleInput(data)
@@ -1089,8 +1045,7 @@ func (v *subagentViewer) HandleInput(data string) {
 		v.m.requestRender()
 		return
 	}
-
-	if v.workflow && v.handleWorkflowInspector(data) {
+	if v.handleWorkflowInspector(data) {
 		return
 	}
 	switch {
@@ -1119,11 +1074,7 @@ func (v *subagentViewer) HandleInput(data string) {
 		v.scroll = 0
 	case data == "x":
 		if v.confirmStop {
-			if v.workflow {
-				_ = v.manager.StopWorkflow(v.id)
-			} else {
-				_ = v.manager.StopObserved(v.id)
-			}
+			_ = v.manager.StopWorkflow(v.id)
 			v.confirmStop = false
 		} else {
 			v.confirmStop = true
@@ -1134,15 +1085,87 @@ func (v *subagentViewer) HandleInput(data string) {
 		v.expanded = !v.expanded
 	case tui.MatchesKeyID(data, "enter"):
 		if r, ok := v.manager.Observe(v.id); ok && r.Active() {
-			v.composer = tui.NewEditor()
+			v.composer = v.m.newSubagentComposer()
 		}
 	}
 	v.m.requestRender()
 }
+
+func (v *subagentViewer) HandleInput(data string) {
+	if v.workflow {
+		v.handleWorkflowInput(data)
+		return
+	}
+	if tui.MatchesKeyID(data, "alt+a") || tui.MatchesKeyID(data, "ctrl+s") {
+		v.close()
+		v.m.toggleAgentHub()
+		return
+	}
+	if tui.MatchesKeyID(data, "ctrl+o") {
+		v.expanded = !v.expanded
+		if v.document != nil {
+			v.document.Invalidate()
+		}
+		v.m.requestRender()
+		return
+	}
+	if v.handleViewportKey(data) {
+		return
+	}
+	if v.composer == nil {
+		if tui.MatchesKeyID(data, "escape") {
+			v.close()
+		}
+		v.m.requestRender()
+		return
+	}
+	if tui.MatchesKeyID(data, "escape") {
+		if v.composer.AutocompleteOpen() {
+			v.composer.AutocompleteCancel()
+		} else if strings.TrimSpace(v.composer.Text()) != "" {
+			v.composer.SetText("")
+		} else {
+			v.close()
+		}
+		v.m.requestRender()
+		return
+	}
+	if v.composer.Text() == "" && tui.MatchesKeyID(data, "left") {
+		now := time.Now()
+		if !v.lastLeftTap.IsZero() && now.Sub(v.lastLeftTap) < 500*time.Millisecond {
+			v.close()
+			return
+		}
+		v.lastLeftTap = now
+		v.m.requestRender()
+		return
+	}
+	v.lastLeftTap = time.Time{}
+	if tui.ActionMatches(tui.GetKeybindings(), data, tui.KBInputSubmit, "enter") {
+		if v.composer.AutocompleteOpen() {
+			v.composer.AcceptAutocomplete(func(submit bool) {
+				if submit {
+					v.submitComposer()
+				}
+				v.m.requestRender()
+			})
+			return
+		}
+		v.submitComposer()
+		v.m.requestRender()
+		return
+	}
+	v.composer.HandleInput(data)
+	v.m.requestRender()
+}
 func (v *subagentViewer) HandleMouse(event tui.TuiMouseEvent) *tui.TuiMouseDispatchResult {
 	if event.Type == tui.MouseWheel {
-		v.follow = false
-		v.scroll = max(0, v.scroll+event.WheelDelta*3)
+		if v.workflow {
+			v.follow = false
+			v.scroll = max(0, v.scroll+event.WheelDelta*3)
+		} else if v.scrollView != nil {
+			v.scrollView.ScrollBy(event.WheelDelta * 3)
+		}
 		v.m.requestRender()
 	}
 	render := true

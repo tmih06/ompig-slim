@@ -46,7 +46,7 @@ func observerFixture(t *testing.T) (*InteractiveMode, *subagents.Manager) {
 		t.Fatal(err)
 	}
 	t.Cleanup(manager.Close)
-	m := &InteractiveMode{opts: InteractiveModeOptions{SessionHandle: observerSession{manager: manager}}, tuiInst: tui.NewWithOutput(io.Discard, 100, 24), editor: tui.NewEditor()}
+	m := &InteractiveMode{opts: InteractiveModeOptions{SessionHandle: observerSession{manager: manager}}, tuiInst: tui.NewWithOutput(io.Discard, 100, 24), editor: tui.NewEditor(), startupHeaderPending: true}
 	// These tests own component mutation and render explicitly, just as the
 	// production input loop owns its frame deadline. Do not render on timers.
 	m.tuiInst.SetRenderDeadline(func(time.Time) {})
@@ -81,11 +81,13 @@ func TestFocusedSubagentViewerFillsViewport(t *testing.T) {
 	}
 	lines := v.Render(m.tuiInst.Width())
 	plain := widthx.StripTerminalSequences(strings.Join(lines, "\n"))
-	if strings.TrimSpace(widthx.StripTerminalSequences(lines[0])) != strings.Repeat("─", m.tuiInst.Width()) {
-		t.Fatal("viewer does not start with the upstream fullscreen rule")
+	if strings.TrimSpace(widthx.StripTerminalSequences(lines[0])) == strings.Repeat("─", m.tuiInst.Width()) {
+		t.Fatal("viewer added inspector chrome above the transcript")
 	}
-	if !strings.Contains(widthx.StripTerminalSequences(lines[1]), "Agent Hub · agent_test") {
-		t.Fatalf("viewer header lost the upstream Agent Hub title: %q", widthx.StripTerminalSequences(lines[1]))
+	for _, unwanted := range []string{"Agent Hub", "esc:close", "enter:send", "j/k:scroll", "g/G:top/bottom", "tool uses"} {
+		if strings.Contains(plain, unwanted) {
+			t.Fatalf("viewer added inspector-specific chrome %q: %q", unwanted, plain)
+		}
 	}
 	for _, want := range []string{"find auth files", "✔ Read auth.go", "Found auth.go"} {
 		if !strings.Contains(plain, want) {
@@ -102,8 +104,8 @@ func TestFocusedSubagentViewerFillsViewport(t *testing.T) {
 	if !strings.Contains(userRow, tui.ActiveTheme().GetBgAnsi("userMessageBg")) {
 		t.Fatal("viewer did not reuse the root transcript's user-message bubble")
 	}
-	if !strings.Contains(widthx.StripTerminalSequences(lines[len(lines)-2]), "esc:close") {
-		t.Fatal("viewer hints are not above the closing rule")
+	if strings.TrimSpace(widthx.StripTerminalSequences(lines[len(lines)-1])) != strings.Repeat("─", m.tuiInst.Width()) {
+		t.Fatal("viewer does not end with the main screen's editor frame")
 	}
 }
 
@@ -315,6 +317,18 @@ func TestAgentTreeEnterInspectsLikeHub(t *testing.T) {
 	}
 }
 
+func TestHubActivationKeepsMainScreenComposer(t *testing.T) {
+	m, _ := observerFixture(t)
+	m.toggleAgentHub()
+	h := m.subagentUI.hub
+	h.refresh()
+	h.activate()
+	v := m.subagentUI.viewer
+	if v == nil || v.composer != m.editor {
+		t.Fatalf("hub activation did not inspect through the main composer: %+v", v)
+	}
+}
+
 func TestAgentTreeReachesEveryRecordWithinBudget(t *testing.T) {
 	var records []subagents.Record
 	for i := 0; i < 20; i++ {
@@ -517,7 +531,7 @@ func TestAgentCompletionPreservesFileProvider(t *testing.T) {
 
 func TestObserverMouseAndComposerStayLocal(t *testing.T) {
 	m, manager := observerFixture(t)
-	v := &subagentViewer{m: m, manager: manager, id: "agent_test", follow: false, scroll: 20, maxScroll: 100, viewport: 10}
+	v := &subagentViewer{m: m, manager: manager, id: "agent_test", workflow: true, follow: false, scroll: 20, maxScroll: 100, viewport: 10}
 	result := v.HandleMouse(tui.TuiMouseEvent{Type: tui.MouseWheel, WheelDelta: -1})
 	if !result.Handled || v.scroll != 17 {
 		t.Fatalf("wheel escaped or did not scroll: %+v %d", result, v.scroll)
@@ -757,19 +771,18 @@ func TestResultRequestDeliveryKeepsFrozenResultInCard(t *testing.T) {
 	}
 }
 
-func TestFocusedSubagentViewerScrollKeysYieldToDraft(t *testing.T) {
+func TestFocusedSubagentViewerComposerUsesMainScreenKeys(t *testing.T) {
 	m, _ := observerFixture(t)
 	m.openSubagentViewer("agent_test", false, true)
 	v := m.subagentUI.viewer
 	v.Render(m.tuiInst.Width())
 	v.HandleInput("j")
-	if v.scroll != 1 || v.composer.Text() != "" {
-		t.Fatalf("empty draft did not leave j for scrolling: scroll=%d draft=%q", v.scroll, v.composer.Text())
+	if m.editor.Text() != "j" {
+		t.Fatalf("main-screen composer did not own j: draft=%q", m.editor.Text())
 	}
 	v.HandleInput("a")
-	v.HandleInput("j")
-	if v.composer.Text() != "aj" || v.scroll != 1 {
-		t.Fatalf("nonempty draft did not own j: scroll=%d draft=%q", v.scroll, v.composer.Text())
+	if m.editor.Text() != "ja" {
+		t.Fatalf("composer did not keep ordinary input: draft=%q", m.editor.Text())
 	}
 	v.HandleInput("\x1b")
 	if v.composer.Text() != "" || m.subagentUI.viewer != v {

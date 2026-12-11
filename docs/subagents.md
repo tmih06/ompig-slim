@@ -261,9 +261,11 @@ input. The Agent Hub, the transcript, and `get_subagent_result` still reach
 the finished child.
 
 Provider-emitted thinking text streams beneath the child's row and in the
-Agent Hub inspector. Opening the child transcript uses the same user bubble,
-assistant Markdown, thinking blocks, and tool cards as the root conversation,
-so inspection does not have a separate Markdown mode. These views do not reveal
+Agent Hub inspector. Opening the child transcript presents it in the same
+screen layout as the root conversation: the transcript uses the root user
+bubble, assistant Markdown, thinking blocks, and tool cards, with the same
+editor frame, footer, scroll keys, and expansion toggle rather than separate
+inspector chrome or a separate Markdown mode. These views do not reveal
 reasoning that the provider does not emit.
 
 ## Persistence

@@ -730,7 +730,6 @@ func (h *agentHub) activate() {
 	h.m.openSubagentViewer(id, false, true)
 	if v := h.m.subagentUI.viewer; v != nil {
 		v.focusSession = true
-		v.composer = tui.NewEditor()
 		if anchor >= 0 {
 			v.anchorMessage = anchor
 			v.seekAnchor = true
