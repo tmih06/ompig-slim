@@ -14,6 +14,9 @@ fails (exit 1) when the diff:
   * changes ``go.mod`` without a justification line in the PR description
     or in a commit message included in the diff (the fallback covers
     push-to-main gate runs, where no PR body exists for merged commits)
+  * commits recording media (``.gif``/``.mp4``/``.webm``/``.mov``)
+  * deletes or renames a path while stale references to it remain in the
+    repository's text files
 
 Emit one ``file:line`` finding per violation so the agent can fix it.
 
@@ -53,6 +56,8 @@ JUSTIFICATION_RE = re.compile(r"(?im)^\s*(deps?|dependenc(?:y|ies)|justif(?:icat
 # A conventional-commit subject declaring a deps change ("fix(deps): bump
 # x/net") is the same declaration in commit metadata.
 DEPS_SUBJECT_RE = re.compile(r"(?im)^(?:[a-z][a-z-]*\([^)]*\bdeps\b[^)]*\)|deps?)\s*:\s*\S")
+RECORDING_MEDIA_EXTENSIONS = (".gif", ".mp4", ".webm", ".mov")
+HISTORICAL_REFERENCE_FILES = {"vendor/github.com/MichaelKinsy/PiG/CHANGELOG.md"}
 
 
 def has_justification(text):
@@ -114,21 +119,49 @@ def git_diff(base):
 
 
 def parse_diff(diff_text):
-    """Yield (file, kind, lineno, text) for each added/removed line or deleted file."""
+    """Yield (file, kind, lineno, text) for diff lines and file-level events."""
     current = None
     old_file = None
+    header_old = None
+    header_new = None
+    rename_from = None
+    file_event_emitted = False
     new_line = 0
     for raw in diff_text.splitlines():
-        if raw.startswith("--- a/"):
+        if raw.startswith("diff --git "):
+            current = None
+            old_file = None
+            rename_from = None
+            file_event_emitted = False
+            match = re.match(r"diff --git a/(.*?) b/(.*)$", raw)
+            if match:
+                header_old, header_new = match.groups()
+        elif raw.startswith("new file mode") and header_new is not None:
+            yield header_new, "file_add", None, ""
+            file_event_emitted = True
+        elif raw.startswith("deleted file mode") and header_old is not None:
+            yield header_old, "file_del", None, ""
+            file_event_emitted = True
+        elif raw.startswith("rename from "):
+            rename_from = raw[len("rename from "):]
+        elif raw.startswith("rename to ") and rename_from:
+            yield rename_from, "file_rename", None, raw[len("rename to "):]
+            rename_from = None
+            file_event_emitted = True
+        elif raw.startswith("--- a/"):
             old_file = raw[6:]
         elif raw.startswith("--- /dev/null"):
             old_file = None
         elif raw.startswith("+++ /dev/null"):
-            if old_file is not None:
+            if old_file is not None and not file_event_emitted:
                 yield old_file, "file_del", None, ""
+                file_event_emitted = True
             current = old_file
         elif raw.startswith("+++ b/"):
             current = raw[6:]
+            if old_file is None and not file_event_emitted:
+                yield current, "file_add", None, ""
+                file_event_emitted = True
         elif raw.startswith("@@"):
             m = re.search(r"\+(\d+)", raw)
             new_line = int(m.group(1)) if m else 0
@@ -150,6 +183,62 @@ def is_disposable_vendor(path):
     if path.startswith("vendor/github.com/MichaelKinsy/PiG/"):
         return False
     return True
+
+
+def is_recording_media(path):
+    return path.lower().endswith(RECORDING_MEDIA_EXTENSIONS)
+
+
+def text_lines(path):
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            return handle.read().splitlines()
+    except (OSError, UnicodeError):
+        return []
+
+
+def probable_text_file(path):
+    extensions = (
+        ".c", ".cc", ".css", ".csv", ".go", ".h", ".html", ".js", ".json",
+        ".jsx", ".md", ".mdx", ".markdown", ".mod", ".ps1", ".py", ".rst",
+        ".sh", ".sum", ".tape", ".toml", ".ts", ".tsx", ".txt", ".xml",
+        ".yaml", ".yml",
+    )
+    base = os.path.basename(path)
+    return "." not in base or base.lower().endswith(extensions)
+
+
+def stale_path_references(old_path):
+    """Find text references to a deleted or renamed path in the working tree."""
+    references = []
+    grep = subprocess.run(
+        ["git", "-C", REPO, "grep", "-F", "-n", "--full-name", "--", old_path],
+        capture_output=True, text=True,
+    )
+    if grep.returncode not in (0, 1):
+        raise RuntimeError(f"git grep failed for {old_path}: {grep.stderr.strip()}")
+    for line in grep.stdout.splitlines():
+        parts = line.split(":", 2)
+        if len(parts) != 3:
+            continue
+        rel, lineno, _content = parts
+        if rel not in HISTORICAL_REFERENCE_FILES:
+            references.append(f"{rel}:{lineno}: stale reference to {old_path}")
+
+    untracked = subprocess.run(
+        ["git", "-C", REPO, "ls-files", "--others", "--exclude-standard"],
+        capture_output=True, text=True, check=True,
+    ).stdout.splitlines()
+    for rel in sorted(untracked):
+        if rel in HISTORICAL_REFERENCE_FILES or is_recording_media(rel) or not probable_text_file(rel):
+            continue
+        full = os.path.join(REPO, rel)
+        if not os.path.isfile(full):
+            continue
+        for lineno, line in enumerate(text_lines(full), 1):
+            if old_path in line:
+                references.append(f"{rel}:{lineno}: stale reference to {old_path}")
+    return references
 
 
 def main():
@@ -175,12 +264,22 @@ def main():
     added_lines = removed_lines = 0
     touched_disposable_vendor = set()
     touched_gomod = False
+    removed_paths = []
 
     for path, kind, lineno, text in parse_diff(diff_text):
         touched.add(path)
-        if kind == "file_del":
-            if TEST_FILE_RE.search(path):
+        if kind in ("file_del", "file_rename"):
+            if kind == "file_del" and TEST_FILE_RE.search(path):
                 deleted_tests.add(path)
+            removed_paths.append(path)
+            continue
+        if kind == "file_add":
+            if is_recording_media(path):
+                findings.append(
+                    f"{path}: recording media must not be committed; attach it to the PR instead"
+                )
+            if TEST_FILE_RE.search(path):
+                added_test_files.add(path)
             continue
 
         if kind == "add":
@@ -235,6 +334,9 @@ def main():
             "go.mod: changed without a justification line in the PR "
             "description (add `Deps: <reason>` or `Justification: <reason>`)"
         )
+
+    for removed in sorted(set(removed_paths)):
+        findings.extend(stale_path_references(removed))
 
     if findings:
         print("diff-check FAIL:", file=sys.stderr)

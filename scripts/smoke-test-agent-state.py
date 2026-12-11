@@ -26,6 +26,7 @@ import tempfile
 import termios
 import threading
 import time
+from pty_harness import wait_or_kill
 
 
 class Model(http.server.BaseHTTPRequestHandler):
@@ -169,11 +170,7 @@ def run(binary):
             finally:
                 if process.poll() is None:
                     process.terminate()
-                try:
-                    process.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait()
+                wait_or_kill(process, master, 10, captured)
                 os.close(master)
 
             assert reports, "the Herdr extension reported nothing"

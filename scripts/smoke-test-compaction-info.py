@@ -17,6 +17,7 @@ import threading
 import time
 
 from benchmark import isolated_env
+from pty_harness import wait_or_kill
 
 SUMMARY = "COMPACTION_INFO_CHECKPOINT"
 PROVIDER = "compact-info"
@@ -104,11 +105,7 @@ class Terminal:
     def close(self):
         if self.process.poll() is None:
             self.process.terminate()
-            try:
-                self.process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                self.process.kill()
-                self.process.wait()
+            wait_or_kill(self.process, self.master, 5, self.captured)
         os.close(self.master)
 
 

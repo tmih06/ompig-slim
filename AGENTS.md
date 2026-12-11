@@ -226,15 +226,24 @@ New and changed code is gated strictly; existing debt lives in
   may import PiG and siblings, never `main`.
 
 ### Root-cause fixes must leave a guardrail
-Whenever you fix a bug or defect by finding its root cause, you MUST also add a
-rule that prevents the same class of problem from recurring, in the same PR.
-Do this in order of preference:
+Whenever you fix a bug or defect by finding its root cause, you MUST also
+prevent the same class of problem from recurring, in the same PR. Attempt
+mechanism before prose, in this order:
 
 1. **Mechanical enforcement**: a new or tightened golangci-lint setting, a
    Semgrep rule (with positive and negative fixtures), a forbidigo/depguard
-   entry, or a regression test that fails without the fix.
-2. **A written rule** in the "Learned rules" section below, when it cannot be
-   enforced mechanically.
+   entry, a gate or diff check, or a regression test that fails without the
+   fix.
+2. **A written rule** in the "Learned rules" section below only when the
+   remaining decision genuinely needs human judgment. Say what was considered
+   and why mechanism cannot decide it.
+
+Prose that agents can skim is not enforcement. A written rule must state a
+concrete trigger in `Enforced by` — for example "manual when deleting or
+renaming a repository path" — rather than an unqualified "manual". When a
+rule becomes fully mechanical, compress it to its enforcement surface or
+remove it; prune stale, duplicate, vague, or uncheckable rules instead of
+letting instructional junk accumulate.
 
 Every entry in "Learned rules" must follow this format, be specific and
 testable, and be checked for duplicates first (merge with or sharpen an
@@ -242,153 +251,68 @@ existing rule instead of adding near-copies):
 
 - **Rule**: one imperative sentence.
 - **Why**: the incident or bug that caused it (PR, commit, or issue link).
-- **Enforced by**: the lint rule, Semgrep id, or test name, or "manual" if none.
+- **Enforced by**: the lint rule, Semgrep id, gate check, or test name; for a
+  judgment-only residue, the concrete manual trigger and the reason mechanism
+  cannot decide it.
 
-A fix PR that adds no rule must say why in its description (for example,
+A fix PR that adds no guardrail must say why in its description (for example,
 "one-off typo, no recurring class"). Do not add vague rules like "be careful
 with errors". If a rule can't be made specific enough to check, don't add it.
 
 ### Learned rules
 
-- **Rule**: Scope `context.Background()`/`TODO()` to the process root or
-  cleanup-after-cancel; a function that takes a `ctx` must derive children
-  from it and never accumulate nested contexts in a loop.
-  **Why**: durable/goal lifecycle fixes (`#106`, `#99`, `#94`) traced to a
-  cancellation that never reached the work; a fresh root context would have
-  detached it.
-  **Enforced by**: `contextcheck`, `fatcontext`, `containedctx`, semgrep `slop.context-in-request`.
-
-- **Rule**: Give every goroutine a cancellation and a completion signal owned
-  by its caller (and call `wg.Add` before `go func`); no bare `go func(){...}()`.
-  **Why**: subagent/heartbeat lifecycle bugs (`#97`, `#95`, `a62bd87`) where a
-  worker outlived its run or missed its deadline.
-  **Enforced by**: semgrep `slop.bare-goroutine`, `slop.waitgroup-add-in-goroutine`, `go vet`, race tests.
-
-- **Rule**: Never discard an error with `_` on a result you must act on;
-  deliberate discards (cleanup, encode-after-headers) get a comment.
-  **Why**: credential-sync and migration paths (`#127`, `b6baba8`) where a
-  swallowed error could corrupt account or sync state.
-  **Enforced by**: `errcheck` (`check-blank`, `check-type-assertions`), `nilerr`, `nilnesserr`, `forcetypeassert`, semgrep `slop.blank-error-assign`, `slop.empty-err-check`.
-
-- **Rule**: Route all credential and profile filesystem writes through
-  `internal/privatefs` using explicit `0o` octal modes; do not hand-roll
-  `os.MkdirAll(0o700)`/`WriteFile(0o600)`.
-  **Why**: credential files must be 0700/0600 and atomic; a hand-rolled path
-  (`#127`, `4f1c7d5`) drifted from the enforced permission/atomicity contract.
-  **Enforced by**: semgrep `slop.reimplement-privatefs`, `slop.decimal-file-mode`.
-
-- **Rule**: Make enum/state switches exhaustive over every member; do not rely
-  on `default` to absorb a new state.
-  **Why**: goal/goalOp state machines (`#131`, `4caf517`) added operations that
-  a non-exhaustive switch silently dropped.
-  **Enforced by**: `exhaustive` linter.
-
-- **Rule**: Pass `context.Context` to `os/exec` and `net/http` using an
-  explicit `http.Client` with a timeout and `http.NewServeMux()`; never use
-  `exec.Command`, `http.DefaultClient`, or `http.DefaultServeMux`.
-  **Why**: a runaway child or request without a deadline blocked the update/
-  durable path.
-  **Enforced by**: `noctx`, `bodyclose`, `forbidigo`, semgrep `slop.http-default-client-or-mux`.
-
-- **Rule**: Do not place `defer` or `time.After` inside loops; close resources
-  per iteration (or via a helper) and use `time.NewTicker`/`time.NewTimer`.
-  **Why**: function-scoped `defer` holds open file handles (blocking Windows
-  rename/remove in `privatefs` and `selfupdate`) and `time.After` leaks timers
-  in long-running heartbeat/poll loops.
-  **Enforced by**: semgrep `slop.defer-in-loop`, `slop.time-after-in-loop`.
-
 - **Rule**: Keep interactive dock regions constant-height for periodically
-  updating status text; write the text into an always-rendered row (footer,
-  status indicator) instead of adding or removing a mounted row.
+  updating status text; write the text into an always-rendered row instead of
+  adding or removing a mounted row.
   **Why**: the idle-compaction countdown's toggling row shifted the status
   dock on pure idle repaint and left a stale `N subagents · N working` line
   painted on screen (`#143`, fullscreen `smoke-test-subagent-ui`).
-  **Enforced by**: `scripts/smoke-test-subagent-ui.py` (fullscreen wait_gone),
-  `scripts/smoke-test-compaction-info.py`.
+  **Enforced by**: `scripts/smoke-test-subagent-ui.py` (fullscreen wait_gone)
+  and `scripts/smoke-test-compaction-info.py` for those surfaces; manual when
+  adding any other periodically updating TUI status row because static checks
+  cannot decide whether a semantic row is content or layout movement.
 
-- **Rule**: Record every PR's change with `vhs` (Before on the base branch and After on the branch whenever the same tape can drive both), attach the recordings to the PR with `gh --attach`, and never commit recording media (`.gif`/`.mp4`/`.webm`/`.mov`) to the repo; keep the PR glanceable (one-line TL;DR, Demo above the fold, then diff, evidence table, merge danger).
-  **Why**: reviewers judge terminal changes from prose and final frames; a labelled before/after recording shows the actual user path, and committed media bloats the repo forever (user directive, 2026-12-11).
-  **Enforced by**: `.agents/skills/pr/SKILL.md` (Demo recording step + template), `.agents/skills/pr/helpers/record-pr-demo.sh` (refuses in-repo media output), `.gitignore` recording-media patterns.
+- **Rule**: Record every PR's change with `vhs` (Before on the base branch and
+  After on the branch whenever the same tape can drive both), attach the
+  recordings to the PR with `gh --attach`, and keep the PR glanceable; never
+  commit recording media (`.gif`/`.mp4`/`.webm`/`.mov`) to the repo.
+  **Why**: reviewers judge terminal changes from prose and final frames; a
+  labelled before/after recording shows the actual user path, and committed
+  media bloats the repo forever (user directive, 2026-12-11).
+  **Enforced by**: `scripts/quality/diff-check.py` rejects committed recording
+  media, `.gitignore` recording-media patterns, and
+  `.agents/skills/pr/helpers/record-pr-demo.sh` refuses in-repo media output;
+  manual when opening or updating a PR for the recording and glanceable-body
+  workflow because the gate cannot decide whether the attached recording
+  proves the change.
 
-- **Rule**: When diff-check needs a `go.mod` justification outside a PR event (push-to-main runs have no `PR_BODY`), take it from the diff's own commit messages — a `Deps:`/`Justification:` line or a conventional `deps`-scoped subject; never re-gate a merged commit against an empty PR body.
-  **Why**: push-to-main CI for merged `2d22d07` (#181) set `PR_BASE` to the pre-merge SHA with an empty `PR_BODY`, so a `go.mod` change whose PR body carried `Deps:` failed diff-check on `main`.
-  **Enforced by**: `scripts/quality/diff-check.py` `has_justification`/`commit_messages` fallback, `scripts/quality/test-diff-check.py` (run by `gate.sh` step 5).
-
-- **Rule**: When driving a PTY, keep draining the master while waiting for
-  the child to exit; never use a bare `process.wait()` after the final key.
-  **Why**: the macOS interrupt-gesture smoke run left shutdown terminal writes
-  behind a full PTY buffer, so the harness itself kept the child alive until
-  even SIGTERM appeared ineffective (release CI run 46876338983).
-  **Enforced by**: `scripts/smoke-test-interrupt-keys.py` `wait_exiting`;
-  manual for other PTY smoke scripts.
-
-- **Rule**: When a PTY smoke test needs frame content beyond the marker its
-  read loop matched, wait for that content itself — against the monotonic
-  accumulated capture when it can arrive in the same read as the marker —
-  instead of asserting membership at one point in time.
-  **Why**: the TUI can paint one picker frame across several PTY writes, so
-  the macOS logout smoke run matched the picker title before the account rows
-  were read and the immediate `in captured` email assertion flaked (CI run
-  47093837702); conversely a fresh read-loop wait for the rows deadlocks when
-  they already arrived in the title's read.
-  **Enforced by**: `scripts/smoke-test-logout.py` `wait_captured`; manual for
-  other PTY smoke scripts.
-
-- **Rule**: Derive the events file from the durable store, never from a
-  conversation view's window or from delivered notifications alone.
-  **Why**: the events writer copied a 50-entry view, logged compaction
-  summaries as inputs, and appended after a half-written line, so a resumed
-  transcript could skip or corrupt events (nightshift#25).
-  **Enforced by**: `TestResumeRebuildsALostEventsFile`,
-  `TestKillMidTurnKeepsEveryEvent`,
-  `TestCompactionReportsNewestCommittedProgress`.
-
-- **Rule**: Cut an append-only record file back to its last whole line after a
-  failed write, and report no receipt until the file is written and flushed.
-  **Why**: a partial event would have been glued to its retry, and a turn
-  could be reported done with its reply missing from the file (nightshift#25,
-  PR #161 review).
-  **Enforced by**: `TestAFailedWriteLeavesNoTornEvent`,
-  `TestAFailedFlushIsRetried`, `TestNoReceiptUntilTheEventsFileHoldsTheTurn`.
-
-- **Rule**: Apply a held request's reply only to the state that request was
-  built from.
-  **Why**: the link could take one events file's acknowledged offset as
-  another's and skip events (PR #161 review).
-  **Enforced by**: `TestAnAnswerForAnotherEventsFileMovesNoOffset`.
-
-- **Rule**: In a test that kills a host while its tool runs, wait for the tool
-  to finish before the test returns.
+- **Rule**: In a test that kills a host while its tool runs, wait for the
+  tool's external completion effect before the test returns.
   **Why**: the orphaned shell held its temporary directory and Windows failed
   the cleanup (PR #161 CI run 47187755675).
-  **Enforced by**: the Windows CI jobs.
+  **Enforced by**: `TestKillMidTurnKeepsEveryEvent` for the originating
+  regression; manual when writing any other kill-while-tool-runs test because
+  a checker cannot know which external effect proves an arbitrary tool
+  finished.
 
-- **Rule**: Use at least 30 seconds for an RPC smoke response wait that can
-  include extension loading; reserve shorter waits for post-start behavior or
-  explicit performance measurements.
-  **Why**: the parallel macOS native smoke shard killed a live RPC process
-  after 10 seconds during extension-heavy startup, failing main with `no
-  get_state response; exit=-9` although the T3 compatibility behavior was not
-  broken (CI run 48713489241).
-  **Enforced by**: `scripts/smoke-test-t3-compat.py` `RPC_RESPONSE_TIMEOUT`;
-  manual for other RPC smoke scripts.
-
-- **Rule**: When deleting, moving, or renaming a file, grep the whole repo
-  (docs, skills, CI, scripts, backticked paths — not just Markdown links) for
-  references to the old path in the same change, and re-audit relative links
-  so every internal link resolves in-repo; targets that exist only upstream
-  of the vendored PiG tree get pinned `blob/v0.7.0`/`raw/v0.7.0` URLs, never
-  relative links, and historical records (vendored CHANGELOG) stay unchanged.
+- **Rule**: When deleting, moving, or renaming a file, update every reference
+  to the old path in the same change and keep every internal relative link
+  resolvable in-repo; targets that exist only upstream of the vendored PiG
+  tree get pinned `blob/v0.7.0`/`raw/v0.7.0` URLs, never relative links, and
+  historical records (vendored CHANGELOG) stay unchanged.
   **Why**: `CONTEXT.md` was deleted in #72 but references survived in the
   release skill and both CI cache filters, `main.go` moved without its
   research-doc link following, and vendored PiG docs linked at non-vendored
   `docs/`/`test/` paths (0.3.1 pre-release link cleanup).
-  **Enforced by**: manual (relative-link audit before release; no CI link
-  check yet).
+  **Enforced by**: `scripts/quality/diff-check.py` stale-reference scanning
+  for deleted and renamed paths plus `scripts/quality/link-check.py` internal
+  relative-link resolution; manual before release for upstream-only targets
+  because their existence is outside this repository.
 
 Maintenance: when a learned rule becomes mechanically enforced, update its
-"Enforced by". Prune rules that no longer apply. Keep this file scannable — if
-it grows past ~200 lines, move detail to `docs/rules/` and link it.
+"Enforced by" and remove prose that no longer carries a human decision. Prune
+rules that no longer apply. Keep this file scannable — if it grows past ~200
+lines, move detail to `docs/rules/` and link it.
 
 ## Commits
 

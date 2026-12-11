@@ -17,6 +17,7 @@ import threading
 import time
 
 from benchmark import isolated_env
+from pty_harness import wait_or_kill
 
 
 class ResumeModel(http.server.BaseHTTPRequestHandler):
@@ -207,11 +208,7 @@ def measure(binary, mode, turns, timeout, via_picker=False, kept_turns=None, pro
                             break
             if process.poll() is None:
                 process.terminate()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
+            wait_or_kill(process, master, 5, captured)
             os.close(master)
             server.shutdown()
             server.server_close()

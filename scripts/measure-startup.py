@@ -15,6 +15,7 @@ import termios
 import time
 
 from benchmark import isolated_env
+from pty_harness import wait_or_kill
 
 
 def measure(binary, agent_dir, cwd=None, model=None, environment=None, profile_dir=None, extensions=False, capture_file=None):
@@ -70,11 +71,7 @@ def measure(binary, agent_dir, cwd=None, model=None, environment=None, profile_d
     finally:
         if process.poll() is None:
             process.send_signal(signal.SIGTERM)
-        try:
-            process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
+        wait_or_kill(process, master, 5, captured)
         os.close(master)
     if usable is None or initialized is None or process.returncode:
         raise RuntimeError(

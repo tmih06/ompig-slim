@@ -13,6 +13,7 @@ import re
 import select
 import subprocess
 import time
+from pty_harness import wait_or_kill
 
 
 class InteractiveClient:
@@ -59,11 +60,7 @@ class InteractiveClient:
     def close(self):
         if self.process.poll() is None:
             self.process.terminate()
-        try:
-            self.process.wait(timeout=15)
-        except subprocess.TimeoutExpired:
-            self.process.kill()
-            self.process.wait()
+        wait_or_kill(self.process, self.master, 15, self.captured)
         os.close(self.master)
 
 

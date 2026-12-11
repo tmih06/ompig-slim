@@ -16,6 +16,7 @@ import tempfile
 import termios
 import threading
 import time
+from pty_harness import wait_or_kill
 
 
 class Screen:
@@ -464,11 +465,7 @@ def run(binary, mode):
                 for event in ModelServer.advance:
                     event.set()
                 process.terminate()
-                try:
-                    process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait(timeout=5)
+                wait_or_kill(process, master, 5, captured)
                 os.close(master)
     finally:
         server.shutdown()

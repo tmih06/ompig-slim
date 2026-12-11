@@ -22,6 +22,7 @@ import threading
 import time
 
 import settings_fixture
+from pty_harness import wait_exiting, wait_or_kill
 
 SPEC = importlib.util.spec_from_file_location(
     "measure_model_menu", Path(__file__).with_name("measure-model-menu.py"))
@@ -170,21 +171,15 @@ def measure(binary, rtt, profile_dir):
                         quit_output.extend(os.read(master, 1048576))
                     except OSError:
                         break
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired as error:
-                raise AssertionError(f"quit did not settle: {quit_output[-4000:]!r}") from error
+            if not wait_exiting(process, master, 5, quit_output):
+                raise AssertionError(f"quit did not settle: {quit_output[-4000:]!r}")
             assert process.returncode == 0, f"child exit={process.returncode}"
             return {"timings": timings, "broker_requests": traffic, "errors": 0,
                     "completed_switches": 2, "saved_assignments_unchanged": True}
         finally:
             if process.poll() is None:
                 process.terminate()
-                try:
-                    process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait()
+                wait_or_kill(process, master, 5, quit_output)
             os.close(master)
 
 
