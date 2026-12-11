@@ -73,3 +73,22 @@ func TestApplySymbolPresetSettingPersistsAndRepaintsLiveGlyphs(t *testing.T) {
 		t.Fatalf("persisted preset = %q", got)
 	}
 }
+
+func TestSyncSymbolPresetOverrideUsesReloadedMergedSettings(t *testing.T) {
+	tui.SetSymbolPresetOverride("")
+	t.Cleanup(func() { tui.SetSymbolPresetOverride("") })
+	cwd := t.TempDir()
+	agentDir := t.TempDir()
+	sm := NewSettingsManager(cwd, agentDir)
+	if err := applySymbolPresetSetting(sm, tui.SymbolPresetASCII); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(agentDir, "settings.json"), []byte(`{"symbolPreset":"nerd-font"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sm.Reload()
+	syncSymbolPresetOverride(sm)
+	if got := tui.NewThemeSymbols(nil).Preset(); got != tui.SymbolPresetNerdFont {
+		t.Fatalf("reloaded live preset = %q", got)
+	}
+}

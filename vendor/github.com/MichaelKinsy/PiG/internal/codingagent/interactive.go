@@ -1396,7 +1396,11 @@ func NewInteractiveMode(runtimeHost InteractiveRuntime, options InteractiveModeO
 	// Mirrors the upstream InteractiveMode constructor's
 	// setCapabilityOverrides(settingsManager.getTerminalCapabilityOverrides()).
 	tui.SetCapabilityOverrides(opts.Settings.GetTerminalCapabilityOverrides())
-	tui.SetSymbolPresetOverride(opts.Settings.SymbolPreset)
+	if opts.SettingsManager != nil {
+		syncSymbolPresetOverride(opts.SettingsManager)
+	} else {
+		tui.SetSymbolPresetOverride(opts.Settings.SymbolPreset)
+	}
 	ensurePngTranscoder(nil)
 	// Pi's constructor uses options.tuiMode ?? settingsManager.getTuiMode().
 	if opts.TuiMode == "" {

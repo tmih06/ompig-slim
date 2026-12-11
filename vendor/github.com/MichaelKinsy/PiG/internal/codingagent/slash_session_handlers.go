@@ -709,13 +709,13 @@ func settingsHandler(sc *SlashContext) error {
 
 // settingsHandlerTUI presents the selector for config; its callbacks save and apply each change.
 
-// applySymbolPresetSetting persists the settings choice and updates the live
-// process glyph table only after the write succeeds.
+// applySymbolPresetSetting persists the settings choice, then applies the
+// merged effective value to the live glyph table only after the write succeeds.
 func applySymbolPresetSetting(sm *SettingsManager, preset tui.SymbolPreset) error {
 	if err := sm.SetSymbolPreset(preset); err != nil {
 		return err
 	}
-	tui.SetSymbolPresetOverride(string(preset))
+	syncSymbolPresetOverride(sm)
 	return nil
 }
 

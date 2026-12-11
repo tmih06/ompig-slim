@@ -214,6 +214,7 @@ func (m *InteractiveMode) applyReplacement(session InteractiveSessionHandle, r I
 	}
 	if r.SettingsManager != nil {
 		tui.SetCapabilityOverrides(r.SettingsManager.GetTerminalCapabilityOverrides())
+		syncSymbolPresetOverride(r.SettingsManager)
 	}
 	m.ensurePngTranscoder()
 	m.loadPromptTemplates()

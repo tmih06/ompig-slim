@@ -869,6 +869,7 @@ func (m *InteractiveMode) buildSlashContext(ctx context.Context) *SlashContext {
 			//     re-apply the terminal capability overrides.
 			if m.opts.SettingsManager != nil {
 				tui.SetCapabilityOverrides(m.opts.SettingsManager.GetTerminalCapabilityOverrides())
+				syncSymbolPresetOverride(m.opts.SettingsManager)
 			}
 			m.ensurePngTranscoder()
 			m.applyThemeFromSettings(ctx)

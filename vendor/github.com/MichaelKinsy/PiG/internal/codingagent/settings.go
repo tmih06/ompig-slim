@@ -3027,16 +3027,34 @@ func (sm *SettingsManager) SetTheme(theme string) error {
 	})
 }
 
-// SetSymbolPreset stores the glyph preset override. An empty value clears the
-// override so the active theme's symbols section chooses again.
-func (sm *SettingsManager) SetSymbolPreset(preset tui.SymbolPreset) error {
-	if preset != "" {
-		if _, ok := tui.NormalizeSymbolPreset(string(preset)); !ok {
-			return fmt.Errorf("invalid symbol preset %q", preset)
-		}
+func canonicalSymbolPreset(preset tui.SymbolPreset) (string, error) {
+	if preset == "" {
+		return "", nil
 	}
-	canonical, _ := tui.NormalizeSymbolPreset(string(preset))
-	return sm.UpdateGlobal(func(s *Settings) { s.SymbolPreset = string(canonical) })
+	canonical, ok := tui.NormalizeSymbolPreset(string(preset))
+	if !ok {
+		return "", fmt.Errorf("invalid symbol preset %q", preset)
+	}
+	return string(canonical), nil
+}
+
+// SetSymbolPreset stores the global glyph preset override. An empty value
+// clears the override so the active theme's symbols section chooses again.
+func (sm *SettingsManager) SetSymbolPreset(preset tui.SymbolPreset) error {
+	canonical, err := canonicalSymbolPreset(preset)
+	if err != nil {
+		return err
+	}
+	return sm.UpdateGlobal(func(s *Settings) { s.SymbolPreset = canonical })
+}
+
+// syncSymbolPresetOverride makes the process-wide live glyph table reflect the
+// merged settings layer currently owned by this manager.
+func syncSymbolPresetOverride(sm *SettingsManager) {
+	if sm == nil {
+		return
+	}
+	tui.SetSymbolPresetOverride(string(sm.GetSymbolPreset()))
 }
 
 // SetDefaultThinkingLevel sets the default thinking level.
