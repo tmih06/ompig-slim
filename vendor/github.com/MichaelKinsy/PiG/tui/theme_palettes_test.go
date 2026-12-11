@@ -256,6 +256,33 @@ func TestDefaultThemeIsAPalette(t *testing.T) {
 	SetTerminalColorScheme("")
 }
 
+// TestBuiltinThemesCoverEveryToken keeps the default pair self-contained:
+// status, editor-mode, Markdown, syntax, background, and ANSI roles must all
+// come from the same palette rather than falling back token-by-token across
+// screens.
+func TestBuiltinThemesCoverEveryToken(t *testing.T) {
+	for _, name := range []string{"dark", "light"} {
+		theme, err := loadBuiltinThemeWithMode(name, TerminalColorModeTrueColor)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !theme.HasANSIPalette() {
+			t.Fatalf("%s has no ANSI palette", name)
+		}
+		for _, token := range ThemeColorTokens() {
+			if themeBackgroundTokens[token.Name] {
+				if ansi := theme.GetBgAnsi(token.Name); ansi == "" {
+					t.Fatalf("%s: %s has no background escape", name, token.Name)
+				}
+				continue
+			}
+			if ansi := theme.GetFgAnsi(token.Name); ansi == "" {
+				t.Fatalf("%s: %s has no foreground escape", name, token.Name)
+			}
+		}
+	}
+}
+
 // TestDefaultThemeResolvesThroughCoreRegistry covers default selection and
 // the system fallback for a theme the user has not installed.
 func TestDefaultThemeResolvesThroughCoreRegistry(t *testing.T) {

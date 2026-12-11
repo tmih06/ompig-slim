@@ -1015,17 +1015,12 @@ func footerSelection(role, roleColor, modelName string) string {
 }
 
 // footerRoleToken paints the role with its catalog color. It reads
-// tui.ModelOverlayTheme, not the active theme, because that is the palette the
-// model manager and browser paint role rows with: the two are the same object for a
-// light or explicit custom theme, but on the inherited stock dark/system themes the
-// catalog uses OMP's Titanium colors while the transcript keeps PiG's stock ones, so
-// the active theme would show every role a different hue than the manager.
+// tui.ModelOverlayTheme, the same palette the model manager and browser paint
+// role rows with, so one role keeps one hue across every TUI surface.
 //
 // The guard is required, not defensive: Theme.Fg panics on an unknown token, and a
 // role color can come from user-authored modelTags that settings accept as any
-// string. HasFgToken asks that of the table Fg reads; GetResolvedThemeColors would
-// not work, because it is empty for the catalog's synthesized Titanium projection
-// even though that projection draws fine.
+// string. HasFgToken asks that of the table Fg reads.
 func footerRoleToken(color, text string) string {
 	theme := tui.ModelOverlayTheme()
 	if theme.HasFgToken(color) {

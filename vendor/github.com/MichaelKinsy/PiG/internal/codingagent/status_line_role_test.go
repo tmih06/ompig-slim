@@ -24,8 +24,8 @@ func roleFooterModel() *ai.Model {
 // a test, so a segment's color identifies the token that drew it. It has a source
 // path, so tui.ModelOverlayTheme returns it unchanged; that makes this fixture
 // authoritative for both the catalog and the footer, which is what a test about
-// token identity needs. TestFooterRoleMatchesCatalogOnStockDarkTheme covers the
-// case where the two themes genuinely differ.
+// token identity needs. TestFooterRoleUsesActiveThemeOnStockDarkTheme covers
+// the built-in dark palette.
 func footerFixtureTheme(t *testing.T) *tui.Theme {
 	t.Helper()
 	previous := tui.ActiveTheme()
@@ -115,45 +115,29 @@ func TestFooterRoleUsesCatalogColor(t *testing.T) {
 	}
 }
 
-// TestFooterRoleMatchesCatalogOnStockDarkTheme is the regression this guards. On
-// the inherited stock dark (and system) themes the model catalog paints with OMP's
-// Titanium palette while the transcript keeps PiG's stock colors, so reading the
-// active theme painted every role in the footer a different hue than the same role
-// in the manager. The footer must take the catalog's palette instead.
-func TestFooterRoleMatchesCatalogOnStockDarkTheme(t *testing.T) {
+// TestFooterRoleUsesActiveThemeOnStockDarkTheme guards the one-palette contract:
+// the stock dark theme must not be overlaid with a second fixed catalog palette,
+// because that made the same role change hue between the manager, footer, and
+// transcript-adjacent surfaces.
+func TestFooterRoleUsesActiveThemeOnStockDarkTheme(t *testing.T) {
 	previous := tui.ActiveTheme()
 	t.Cleanup(func() { tui.SetThemeInstance(previous) })
 	dark, err := tui.LoadBuiltinTheme("dark")
 	if err != nil {
 		t.Fatalf("load stock dark theme: %v", err)
 	}
-	// Pin truecolor. BuiltinTheme resolves in the terminal's mode, and a runner
-	// that answers no color query resolves 256-color, where quantization maps the
-	// two palettes' greys onto the same index. That made this test pass on a
-	// truecolor developer terminal and fail in CI for a reason unrelated to the
-	// behavior under test.
-	dark = dark.WithColorMode(tui.TerminalColorModeTrueColor)
 	tui.SetThemeInstance(dark)
 	catalog, active := tui.ModelOverlayTheme(), tui.ActiveTheme()
 	config := modelroles.Config{ModelRoles: map[string]string{"default": "p/a"}}
 
-	// The fixture must actually reproduce the divergence, or this test would pass
-	// on a runtime that no longer has two palettes.
-	if catalog.GetFgAnsi("success") == active.GetFgAnsi("success") {
-		t.Skip("stock dark theme no longer uses a separate catalog palette")
+	if catalog != active {
+		t.Fatal("stock dark theme uses a separate catalog palette")
 	}
 	for _, role := range []string{"default", "smol", "slow", "task"} {
 		token := config.RoleInfo(role).Color
 		line := footerRoleLine(t, role, token)
-		if !strings.Contains(line, catalog.GetFgAnsi(token)+"@"+role) {
-			t.Fatalf("role %s is not drawn in the catalog's %s: %q", role, token, line)
-		}
-		// Only assert the negative when the two palettes actually differ for this
-		// token: distinct tokens can still share an indexed color after
-		// quantization, and a shared color is not a wrong color.
-		if activeAnsi := active.GetFgAnsi(token); activeAnsi != catalog.GetFgAnsi(token) &&
-			strings.Contains(line, activeAnsi+"@"+role) {
-			t.Fatalf("role %s still uses the transcript palette: %q", role, line)
+		if !strings.Contains(line, active.GetFgAnsi(token)+"@"+role) {
+			t.Fatalf("role %s is not drawn in the active theme's %s: %q", role, token, line)
 		}
 	}
 }
