@@ -190,7 +190,7 @@ func (p *process) endOutput() {
 	default:
 	}
 	if p.cmd.Process != nil {
-		if err := killHarnessProcessTree(p.cmd.Process); err != nil {
+		if err := terminateHarnessProcessTree(p.cmd.Process); err != nil {
 			p.exitMu.Lock()
 			p.endErr = errors.Join(p.endErr, err)
 			p.exitMu.Unlock()

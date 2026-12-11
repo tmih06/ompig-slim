@@ -367,6 +367,33 @@ func TestHarnessExitDrainsFinalReply(t *testing.T) {
 	}
 }
 
+func TestCloseAfterHarnessExitIsIdempotent(t *testing.T) {
+	spec := fakeLaunch()
+	spec.env = append(spec.env, "ACP_FAKE_EXIT_WITH_BACKLOG=1")
+	b := newBridge(harness{id: "fake", name: "Fake"}, spec, &rosterCache{})
+	t.Cleanup(func() {
+		if err := b.Close(); err != nil {
+			t.Errorf("close: %v", err)
+		}
+	})
+	model := roster{Models: []rosterModel{{ID: "m1"}}}.models("acp-fake")[0]
+	stream, err := b.stream(t.Context(), model, ai.NormalizeContext(ai.Context{Messages: []ai.Message{user("final answer", 1)}}), ai.StreamOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitCtx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	if _, err := stream.ResultContext(waitCtx); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Close(); err != nil {
+		t.Fatalf("first close after harness exit: %v", err)
+	}
+	if err := b.Close(); err != nil {
+		t.Fatalf("second close after harness exit: %v", err)
+	}
+}
+
 func TestHarnessExitWithoutReplyReportsStderr(t *testing.T) {
 	spec := fakeLaunch()
 	spec.env = append(spec.env, "ACP_FAKE_EXIT_WITHOUT_REPLY=1")

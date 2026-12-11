@@ -4,7 +4,6 @@ package acp
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"sync"
@@ -17,7 +16,13 @@ import (
 // suspended, joins a job object before it can spawn descendants, and then
 // resumes. The job handle remains valid after the harness exits, so cleanup
 // can still terminate a pipe-holding grandchild.
-var harnessJobs sync.Map // *os.Process -> windows.Handle
+type harnessJob struct {
+	mu     sync.Mutex
+	handle windows.Handle
+	closed bool
+}
+
+var harnessJobs sync.Map // *os.Process -> *harnessJob
 
 var ntResumeProcess = windows.NewLazySystemDLL("ntdll.dll").NewProc("NtResumeProcess")
 
@@ -54,7 +59,30 @@ func attachHarnessProcessTree(cmd *exec.Cmd) error {
 	if err != nil {
 		return errors.Join(err, windows.CloseHandle(job))
 	}
-	harnessJobs.Store(cmd.Process, job)
+	harnessJobs.Store(cmd.Process, &harnessJob{handle: job})
+	return nil
+}
+
+// terminateHarnessProcessTree signals the job without releasing it. Protocol
+// EOF cleanup uses this non-owning form; Close remains responsible for closing
+// the job handle even when both paths race a harness exit.
+func terminateHarnessProcessTree(p *os.Process) error {
+	if p == nil {
+		return nil
+	}
+	value, ok := harnessJobs.Load(p)
+	if !ok {
+		return nil
+	}
+	job := value.(*harnessJob)
+	job.mu.Lock()
+	defer job.mu.Unlock()
+	if job.closed {
+		return nil
+	}
+	if err := windows.TerminateJobObject(job.handle, 1); err != nil && !errors.Is(err, os.ErrProcessDone) {
+		return err
+	}
 	return nil
 }
 
@@ -62,18 +90,24 @@ func killHarnessProcessTree(p *os.Process) error {
 	if p == nil {
 		return nil
 	}
-	if value, ok := harnessJobs.LoadAndDelete(p); ok {
-		job := value.(windows.Handle)
-		err := windows.TerminateJobObject(job, 1)
-		closeErr := windows.CloseHandle(job)
-		if err == nil || errors.Is(err, os.ErrProcessDone) {
-			return closeErr
-		}
-		return errors.Join(err, closeErr)
-	}
-	if err := p.Kill(); err == nil || errors.Is(err, os.ErrProcessDone) {
+	value, ok := harnessJobs.LoadAndDelete(p)
+	if !ok {
+		// The job is installed before the harness resumes. A missing entry means
+		// cleanup already ran; Windows reports a second Process.Kill on the dead
+		// harness as invalid argument rather than os.ErrProcessDone.
 		return nil
-	} else {
-		return fmt.Errorf("kill harness process: %w", err)
 	}
+	job := value.(*harnessJob)
+	job.mu.Lock()
+	defer job.mu.Unlock()
+	if job.closed {
+		return nil
+	}
+	job.closed = true
+	err := windows.TerminateJobObject(job.handle, 1)
+	closeErr := windows.CloseHandle(job.handle)
+	if err == nil || errors.Is(err, os.ErrProcessDone) {
+		return closeErr
+	}
+	return errors.Join(err, closeErr)
 }

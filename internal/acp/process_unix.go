@@ -33,4 +33,8 @@ func killHarnessProcessTree(p *os.Process) error {
 	return errors.Join(groupErr, killErr)
 }
 
+// terminateHarnessProcessTree is the non-owning form used when protocol output
+// ends. Unix process-group kills are already idempotent and own no handle.
+func terminateHarnessProcessTree(p *os.Process) error { return killHarnessProcessTree(p) }
+
 func attachHarnessProcessTree(*exec.Cmd) error { return nil }
