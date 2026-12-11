@@ -12,6 +12,7 @@ import select
 import signal
 import struct
 import subprocess
+import sys
 import tempfile
 import termios
 import threading
@@ -186,8 +187,9 @@ def steer_case(binary, port):
         process, master, screen, captured = launch(binary, root, port)
         try:
             start_work(process, master, screen, captured, root, b"Run: wait for release")
+            steer_hint = "option+m to steer" if sys.platform == "darwin" else "alt+m to steer"
             wait_screen(process, master, screen, captured,
-                        lambda text: "alt+m to steer" in text,
+                        lambda text: steer_hint in text,
                         "working status steering hint")
             draft = b"STEER_WHILE_WORKING"
             os.write(master, draft)

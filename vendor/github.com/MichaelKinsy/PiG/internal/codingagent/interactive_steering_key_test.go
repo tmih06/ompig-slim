@@ -85,7 +85,8 @@ func TestCollapsedStartupHelpShowsSteerHint(t *testing.T) {
 		width: 120, theme: tui.ActiveTheme(), bindings: bindings, showLogo: false,
 	}, bindings)
 	text := widthx.StripAnsi(strings.Join(lines, "\n"))
-	if !strings.Contains(text, "alt+m steer") {
-		t.Fatalf("collapsed startup help missing steering hint: %q", text)
+	want := tui.FormatKeyText("alt+m", false) + " steer"
+	if !strings.Contains(text, want) {
+		t.Fatalf("collapsed startup help missing steering hint %q: %q", want, text)
 	}
 }

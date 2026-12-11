@@ -94,16 +94,18 @@ func TestWorkingInterruptGuideExpires(t *testing.T) {
 	if !strings.Contains(border, "Working") {
 		t.Fatalf("normal working label missing after guide expiry: %q", border)
 	}
-	if !strings.Contains(border, "alt+m to steer") {
-		t.Fatalf("steering hint missing after guide expiry: %q", border)
+	want := m.keybindings.KeyText("app.message.steer") + " to steer"
+	if !strings.Contains(border, want) {
+		t.Fatalf("steering hint %q missing after guide expiry: %q", want, border)
 	}
 }
 
 func TestWorkingStatusShowsSteerHint(t *testing.T) {
 	m, _ := newInterruptGestureTestMode(t, nil)
 
-	if border := interruptTestBorder(m); !strings.Contains(border, "alt+m to steer") {
-		t.Fatalf("steering hint missing from working status: %q", border)
+	want := m.keybindings.KeyText("app.message.steer") + " to steer"
+	if border := interruptTestBorder(m); !strings.Contains(border, want) {
+		t.Fatalf("steering hint %q missing from working status: %q", want, border)
 	}
 }
 
