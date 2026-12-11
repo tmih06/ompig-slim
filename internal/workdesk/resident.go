@@ -20,8 +20,6 @@ import (
 )
 
 const (
-	defaultControlFile = "control.jsonl"
-	defaultEventsFile  = "events.jsonl"
 	controlPollPeriod  = 250 * time.Millisecond
 	submissionPageSize = 256
 )
@@ -126,15 +124,43 @@ func resolveEventsPath(statePath, flagPath string, job assignment) string {
 	if job.EventsFile != "" {
 		return job.EventsFile
 	}
-	return filepath.Join(statePath, defaultEventsFile)
+	return filepath.Join(statePath, DefaultEventsFile)
 }
 
-func eventsFileOffset(statePath, flagPath string, job assignment) int64 {
-	info, err := os.Stat(resolveEventsPath(statePath, flagPath, job))
-	if err != nil {
-		return 0
+// ResolveEventsPath resolves the events file for a state directory without a
+// loaded assignment: the flag wins, then the job's recorded events file,
+// then <state>/events.jsonl. A missing job falls back to the flag/default so
+// callers can resolve before admission exists; an unreadable or invalid job is
+// an error because guessing a default can switch an established reader to the
+// wrong file.
+func ResolveEventsPath(statePath, flagPath string) (string, error) {
+	if flagPath != "" {
+		return flagPath, nil
 	}
-	return info.Size()
+	job, err := loadAssignment(statePath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return filepath.Join(statePath, DefaultEventsFile), nil
+		}
+		return "", fmt.Errorf("load workdesk assignment: %w", err)
+	}
+	return resolveEventsPath(statePath, flagPath, job), nil
+}
+
+// eventsFileOffset reports the events file size, or 0 when it does not exist
+// yet. A file that exists but cannot be stated is an error, never silently 0:
+// a receipt reporting offset 0 for an unreadable file would restart a reader
+// from byte zero without saying why.
+func eventsFileOffset(statePath, flagPath string, job assignment) (int64, error) {
+	path := resolveEventsPath(statePath, flagPath, job)
+	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("stat events file %s: %w", path, err)
+	}
+	return info.Size(), nil
 }
 
 // seedSeenEvents reads the IDs on the events file's whole lines, and how many
@@ -168,53 +194,54 @@ func seedSeenEvents(path string) (seen map[string]struct{}, whole int64, err err
 	}
 }
 
-func readNewControlMessages(path string, offset int64) ([]controlMessage, int64, error) {
+func readNewControlMessages(path string, offset int64) ([]ControlMessage, int64, []string, error) {
 	info, err := os.Stat(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, offset, nil
+		return nil, offset, nil, nil
 	}
 	if err != nil {
-		return nil, offset, fmt.Errorf("stat control file: %w", err)
+		return nil, offset, nil, fmt.Errorf("stat control file: %w", err)
 	}
 	size := info.Size()
 	if size < offset {
 		offset = 0
 	}
 	if size <= offset {
-		return nil, offset, nil
+		return nil, offset, nil, nil
 	}
 	file, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, offset, nil
+		return nil, offset, nil, nil
 	}
 	if err != nil {
-		return nil, offset, fmt.Errorf("open control file: %w", err)
+		return nil, offset, nil, fmt.Errorf("open control file: %w", err)
 	}
 	defer file.Close()
 	if offset > 0 {
 		if _, err := file.Seek(offset, io.SeekStart); err != nil {
-			return nil, offset, fmt.Errorf("seek control file: %w", err)
+			return nil, offset, nil, fmt.Errorf("seek control file: %w", err)
 		}
 	}
 	data, err := io.ReadAll(file)
 	if err != nil {
-		return nil, offset, fmt.Errorf("read control file: %w", err)
+		return nil, offset, nil, fmt.Errorf("read control file: %w", err)
 	}
-	messages, consumed := decodeControlMessages(data, offset)
-	return messages, offset + consumed, nil
+	messages, consumed, problems := decodeControlMessages(data, offset)
+	return messages, offset + consumed, problems, nil
 }
 
 type controlWatcher struct {
-	conversation  harness.Conversation
-	path          string
-	baseRequestID string
-	admittedSeqs  map[int64]struct{}
-	notify        chan<- struct{}
-	diagnostics   io.Writer
-	lastFailure   string
-	offset        int64
-	stopper       *residentStopper // nil outside resident mode
-	stopping      bool
+	conversation     harness.Conversation
+	path             string
+	baseRequestID    string
+	admittedSeqs     map[int64]struct{}
+	notify           chan<- struct{}
+	diagnostics      io.Writer
+	lastFailure      string
+	reportedProblems map[string]struct{}
+	offset           int64
+	stopper          *residentStopper // nil outside resident mode
+	stopping         bool
 }
 
 var errStopRequested = errors.New("the controller asked the worker to stop")
@@ -295,10 +322,13 @@ func (w *controlWatcher) poll(ctx context.Context) {
 	if w.finishStop() {
 		return
 	}
-	messages, nextOffset, err := readNewControlMessages(w.path, w.offset)
+	messages, nextOffset, problems, err := readNewControlMessages(w.path, w.offset)
 	if err != nil {
 		w.report(ctx, err)
 		return
+	}
+	for _, problem := range problems {
+		w.reportProblem(ctx, problem)
 	}
 	admittedAny := false
 	for _, msg := range messages {
@@ -323,6 +353,7 @@ func (w *controlWatcher) poll(ctx context.Context) {
 	} else {
 		w.offset = nextOffset
 		w.lastFailure = ""
+		clear(w.reportedProblems)
 	}
 	if admittedAny && w.notify != nil {
 		select {
@@ -339,16 +370,37 @@ func (w *controlWatcher) report(ctx context.Context, failure error) {
 		return
 	}
 	w.lastFailure = failure.Error()
+	w.encodeDiagnostic(w.lastFailure)
+}
+
+// reportProblem reports each decode problem in the unconsumed control range
+// once. When admission fails before the offset advances, the same lines are
+// decoded again on the retry and must not produce another diagnostic every tick.
+func (w *controlWatcher) reportProblem(ctx context.Context, problem string) {
+	if ctx.Err() != nil {
+		return
+	}
+	if w.reportedProblems == nil {
+		w.reportedProblems = map[string]struct{}{}
+	}
+	if _, reported := w.reportedProblems[problem]; reported {
+		return
+	}
+	w.reportedProblems[problem] = struct{}{}
+	w.encodeDiagnostic(problem)
+}
+
+func (w *controlWatcher) encodeDiagnostic(errorText string) {
 	// A diagnostic that cannot be written has nowhere else to go; polling continues.
 	_ = json.NewEncoder(w.diagnostics).Encode(struct {
 		Level       string `json:"level"`
 		Source      string `json:"source"`
 		ControlFile string `json:"control_file"`
 		Error       string `json:"error"`
-	}{"error", "control", w.path, w.lastFailure})
+	}{"error", "control", w.path, errorText})
 }
 
-func (w *controlWatcher) admit(ctx context.Context, msg controlMessage) (bool, error) {
+func (w *controlWatcher) admit(ctx context.Context, msg ControlMessage) (bool, error) {
 	var requestID string
 	if msg.Seq > 0 {
 		if _, exists := w.admittedSeqs[msg.Seq]; exists {
@@ -406,7 +458,10 @@ func buildTurnResult(
 	if err := eventWriter.sync(ctx); err != nil {
 		return Result{}, err
 	}
-	offset := eventsFileOffset(statePath, eventsPath, job)
+	offset, err := eventsFileOffset(statePath, eventsPath, job)
+	if err != nil {
+		return Result{}, err
+	}
 	result, err := receiptFromSummary(ctx, storage, summary, job, ext, offset)
 	if err != nil {
 		return result, err

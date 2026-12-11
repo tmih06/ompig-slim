@@ -272,7 +272,7 @@ try {
     if (-not (Test-ArchiveRegularFile $executableEntry)) {
         throw "$archiveName does not contain a regular ompig-slim/ompig-slim.exe file."
     }
-    $maximumExecutableSize = 256MB
+    $maximumExecutableSize = 512MB
     if ($executableEntry.Length -le 0 -or $executableEntry.Length -gt $maximumExecutableSize) {
         throw "ompig-slim/ompig-slim.exe has an invalid size ($($executableEntry.Length) bytes)."
     }
@@ -301,7 +301,7 @@ try {
     $inputStream = $executableEntry.Open()
     $outputStream = [IO.File]::Create($staged)
     try {
-        $copied = Copy-LimitedStream $inputStream $outputStream $maximumExecutableSize 'The executable exceeds the 256 MiB size limit.'
+        $copied = Copy-LimitedStream $inputStream $outputStream $maximumExecutableSize 'The executable exceeds the 512 MiB size limit.'
         if ($copied -ne $executableEntry.Length) {
             throw 'The executable ZIP member length did not match its contents.'
         }

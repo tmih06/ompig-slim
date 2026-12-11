@@ -228,6 +228,11 @@ func selfUpdateUninstallStep(command string, argsPrefix []string, installedPacka
 // Agent credentials, settings, and sessions share Pi/OMP's agent directory.
 func ConfigRoot() string { return configroot.Dir() }
 
+// ResolveConfigRoot is [ConfigRoot] with the resolution failure returned
+// instead of panicked, for callers that start before the CLI's recovery zone
+// and must degrade instead of dying.
+func ResolveConfigRoot() (string, error) { return configroot.Resolve() }
+
 // CanonicalizePath resolves a nonempty path to its absolute canonical filesystem form, following symlinks and drive junctions while preserving Windows volume mount points as directories. It preserves the raw input if resolution fails, including an empty or missing path.
 // Mirrors upstream canonicalizePath.
 func CanonicalizePath(path string) string {

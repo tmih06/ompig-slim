@@ -11,7 +11,7 @@ import (
 )
 
 func TestStopWaitsForTheRunningTool(t *testing.T) {
-	path := filepath.Join(t.TempDir(), defaultControlFile)
+	path := filepath.Join(t.TempDir(), DefaultControlFile)
 	if err := os.WriteFile(path, []byte(`{"stop":true}`+"\n"+`{"seq":9,"content":"too late"}`+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}

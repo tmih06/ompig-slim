@@ -74,7 +74,7 @@ func loadRules(cwd, agentDir string, config settings) ([]*rule, []string) {
 		entries, err := os.ReadDir(directory)
 		if err != nil {
 			if !os.IsNotExist(err) {
-				warnings = append(warnings, "cannot read "+directory)
+				warnings = append(warnings, "cannot read "+directory+": "+err.Error())
 			}
 			continue
 		}
@@ -86,16 +86,23 @@ func loadRules(cwd, agentDir string, config settings) ([]*rule, []string) {
 			file := filepath.Join(directory, entry.Name())
 			data, err := os.ReadFile(file)
 			if err != nil {
-				warnings = append(warnings, "cannot read "+file)
+				warnings = append(warnings, "cannot read "+file+": "+err.Error())
 				continue
 			}
 			add(strings.TrimSuffix(entry.Name(), ext), file, data, false)
 		}
 	}
 	if config.builtin {
-		files, _ := fs.Glob(builtins, "builtin/*.md")
+		files, err := fs.Glob(builtins, "builtin/*.md")
+		if err != nil {
+			warnings = append(warnings, "cannot list built-in rules: "+err.Error())
+		}
 		for _, file := range files {
-			data, _ := builtins.ReadFile(file)
+			data, err := builtins.ReadFile(file)
+			if err != nil {
+				warnings = append(warnings, "cannot read "+file+": "+err.Error())
+				continue
+			}
 			add(strings.TrimSuffix(filepath.Base(file), ".md"), file, data, true)
 		}
 	}

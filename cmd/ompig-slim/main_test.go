@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"testing"
+
+	"ompig-slim/internal/appinit"
+)
 
 func TestBrokerStartupSkipsNonInteractiveFastPaths(t *testing.T) {
 	for _, test := range []struct {
@@ -15,12 +19,28 @@ func TestBrokerStartupSkipsNonInteractiveFastPaths(t *testing.T) {
 		{name: "durable enable", args: []string{"durable", "enable", "--state", "/unused"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if brokerStartupNeeded(test.args) {
+			if appinit.BrokerStartupNeeded(test.args) {
 				t.Fatalf("broker startup enabled for %v", test.args)
 			}
 		})
 	}
-	if !brokerStartupNeeded([]string{"--no-session"}) {
+	if !appinit.BrokerStartupNeeded([]string{"--no-session"}) {
 		t.Fatal("normal session skipped broker startup")
+	}
+	for _, args := range [][]string{{"durable", "run"}, {"durable", "resume"}} {
+		if !appinit.BrokerStartupNeeded(args) {
+			t.Fatalf("executable durable command %v skipped broker startup", args)
+		}
+	}
+	if appinit.BrokerStartupNeeded([]string{"durable"}) {
+		t.Fatal("bare durable enabled broker startup")
+	}
+	if !appinit.DurableRunsWork([]string{"durable", "run"}) || appinit.DurableRunsWork([]string{"durable", "status"}) {
+		t.Fatal("DurableRunsWork misclassifies durable subcommands")
+	}
+	for _, args := range [][]string{{"--name", "run"}, {"run"}} {
+		if appinit.DurableRunsWork(args) {
+			t.Fatalf("non-durable invocation %v classified as durable work", args)
+		}
 	}
 }

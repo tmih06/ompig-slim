@@ -9,7 +9,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
+
+	"ompig-slim/internal/workdesk"
 )
 
 func TestAnAnswerForAnotherEventsFileMovesNoOffset(t *testing.T) {
@@ -37,7 +38,6 @@ func TestAnAnswerForAnotherEventsFileMovesNoOffset(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(state, "session.sqlite"), []byte("not a database, not yet"), 0o600); err != nil {
 			t.Error(err)
 		}
-		time.Sleep(300 * time.Millisecond)
 		if _, err := w.Write([]byte(`{"ackedOffset":100}`)); err != nil {
 			t.Error(err)
 		}
@@ -56,5 +56,31 @@ func TestAnAnswerForAnotherEventsFileMovesNoOffset(t *testing.T) {
 	next := <-sent
 	if next.From != 0 || len(next.Events) != 1 || !strings.Contains(string(next.Events[0]), "in the other file") {
 		t.Errorf("then sent from %d: %s; want the other file from its start", next.From, next.Events)
+	}
+}
+
+func TestFailedEventsPathResolutionKeepsTheEstablishedFile(t *testing.T) {
+	state := t.TempDir()
+	recorded := filepath.Join(state, "recorded.jsonl")
+	if err := saveLinkTestJob(state, testJob{Version: 1, EventsFile: recorded}); err != nil {
+		t.Fatal(err)
+	}
+	link := testLinker(t, state, "http://127.0.0.1:1")
+	if _, err := link.refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if link.eventsPath != recorded {
+		t.Fatalf("initial events path=%q, want %q", link.eventsPath, recorded)
+	}
+	link.acked = 42
+	if err := os.WriteFile(filepath.Join(state, workdesk.JobFile), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := link.refresh(t.Context()); err == nil {
+		t.Fatal("corrupt assignment did not fail resolution")
+	}
+	if link.eventsPath != recorded || link.acked != 42 {
+		t.Fatalf("failed resolution moved to %q acked %d", link.eventsPath, link.acked)
 	}
 }

@@ -15,9 +15,10 @@ import (
 	"testing"
 	"time"
 
- sqlitenode "github.com/MichaelKinsy/PiG/durable/storage/sqlite/node"
+	sqlitenode "github.com/MichaelKinsy/PiG/durable/storage/sqlite/node"
 
 	"github.com/gofrs/flock"
+	"ompig-slim/internal/workdesk"
 )
 
 // fakeController answers link requests the way Nightshift does: it stores each
@@ -182,8 +183,8 @@ func TestLinkSurvivesADroppedResponseAndARestart(t *testing.T) {
 	controller, url := startController(t)
 	controller.messages, controller.drop = []string{"first"}, 1
 	state := t.TempDir()
-	events := filepath.Join(state, defaultEventsFile)
-	control := filepath.Join(state, defaultControlFile)
+	events := filepath.Join(state, workdesk.DefaultEventsFile)
+	control := filepath.Join(state, workdesk.DefaultControlFile)
 	writeFile(t, events, `{"id":"1","type":"text"}`+"\n"+`{"id":"2","type":"text"}`+"\n"+`{"id":"3"`)
 
 	stop, _ := runLink(t, testLinker(t, state, url))
@@ -212,7 +213,7 @@ func TestLinkAbandonsAHeldRequestForNews(t *testing.T) {
 	state := t.TempDir()
 	runLink(t, testLinker(t, state, url))
 	eventually(t, "the first request", func() bool { return len(controller.seen()) == 1 })
-	writeFile(t, filepath.Join(state, defaultEventsFile), `{"id":"1","type":"text"}`+"\n")
+	writeFile(t, filepath.Join(state, workdesk.DefaultEventsFile), `{"id":"1","type":"text"}`+"\n")
 	started := time.Now()
 	eventually(t, "the event", func() bool { return len(controller.storedCounts()) == 1 })
 	if waited := time.Since(started); waited > time.Second {
@@ -223,7 +224,12 @@ func TestLinkAbandonsAHeldRequestForNews(t *testing.T) {
 func TestIdleLinkSendsNothingMore(t *testing.T) {
 	controller, url := startController(t)
 	runLink(t, testLinker(t, t.TempDir(), url))
-	time.Sleep(300 * time.Millisecond)
+	eventually(t, "the first request", func() bool { return len(controller.seen()) == 1 })
+	// The controller is holding that request, so the link is parked inside
+	// its first exchange. Give it twenty poll intervals (testLinker sets a
+	// 10ms look) to wrongly pipeline a second request, then require exactly
+	// the one it already sent.
+	time.Sleep(200 * time.Millisecond)
 	if got := len(controller.seen()); got != 1 {
 		t.Errorf("an idle link sent %d requests during one hold", got)
 	}
@@ -248,7 +254,11 @@ func TestAnIdleLinkStopsRereadingItsOwnWorkdesk(t *testing.T) {
 	l := testLinker(t, state, "http://127.0.0.1:1")
 	reads := make([]bool, 0, 8)
 	for range 8 {
-		reads = append(reads, l.refresh(t.Context()))
+		refreshed, err := l.refresh(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		reads = append(reads, refreshed)
 		time.Sleep(20 * time.Millisecond) // past the file system's mtime grain
 	}
 	if slices.Contains(reads[3:], true) {
@@ -298,7 +308,7 @@ func TestLinkStopTellsTheWorkerAndUploadsTheRest(t *testing.T) {
 	controller, url := startController(t)
 	controller.stop = true
 	state := t.TempDir()
-	control := filepath.Join(state, defaultControlFile)
+	control := filepath.Join(state, workdesk.DefaultControlFile)
 	writeFile(t, control, `{"seq":1,"content":"unfinished`)
 	worker := flock.New(filepath.Join(state, "owner.lock"))
 	if owned, err := worker.TryLock(); err != nil || !owned {
@@ -306,7 +316,7 @@ func TestLinkStopTellsTheWorkerAndUploadsTheRest(t *testing.T) {
 	}
 	_, done := runLink(t, testLinker(t, state, url))
 	eventually(t, "the stop line", func() bool { return strings.Contains(readFile(t, control), `"stop":true`) })
-	writeFile(t, filepath.Join(state, defaultEventsFile), `{"id":"last","type":"tool_result"}`+"\n")
+	writeFile(t, filepath.Join(state, workdesk.DefaultEventsFile), `{"id":"last","type":"tool_result"}`+"\n")
 	select {
 	case err := <-done:
 		t.Fatalf("the link left before the worker: %v", err)
@@ -376,7 +386,7 @@ func TestLinkBatchesStayWithinTheControllersLimits(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			state := t.TempDir()
-			writeFile(t, filepath.Join(state, defaultEventsFile), test.events)
+			writeFile(t, filepath.Join(state, workdesk.DefaultEventsFile), test.events)
 			events, err := testLinker(t, state, "http://unused").readEvents()
 			if err != nil {
 				t.Fatal(err)
@@ -418,7 +428,7 @@ func TestLinkCutsAHugeEventShort(t *testing.T) {
 func TestLinkSaysWhereEachBatchStarts(t *testing.T) {
 	controller, url := startController(t)
 	state := t.TempDir()
-	events := filepath.Join(state, defaultEventsFile)
+	events := filepath.Join(state, workdesk.DefaultEventsFile)
 	first, second := `{"id":"1","type":"text"}`+"\n", `{"id":"2","type":"text"}`+"\n"
 	writeFile(t, events, first)
 	stop, _ := runLink(t, testLinker(t, state, url))
@@ -499,11 +509,11 @@ func saveLinkTestJob(state string, job testJob) error {
 	return os.WriteFile(filepath.Join(state, "job.json"), raw, 0o600)
 }
 
-func readTestControl(t *testing.T, path string) []controlMessage {
+func readTestControl(t *testing.T, path string) []workdesk.ControlMessage {
 	t.Helper()
-	var out []controlMessage
+	var out []workdesk.ControlMessage
 	for line := range strings.SplitSeq(readFile(t, path), "\n") {
-		var m controlMessage
+		var m workdesk.ControlMessage
 		if json.Unmarshal([]byte(line), &m) == nil {
 			out = append(out, m)
 		}

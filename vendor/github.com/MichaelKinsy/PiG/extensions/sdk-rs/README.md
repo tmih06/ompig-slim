@@ -1,6 +1,6 @@
 # Rust extension SDK strings
 
-The Rust SDK targets Pi's extension API through PiG's subprocess host. See [Extension authoring](../../docs/extension-authoring.md) and [API parity](../../docs/extension-api-parity.md).
+The Rust SDK targets Pi's extension API through PiG's subprocess host. See [Extension authoring](https://github.com/MichaelKinsy/PiG/blob/v0.7.0/docs/extension-authoring.md) and [API parity](https://github.com/MichaelKinsy/PiG/blob/v0.7.0/docs/extension-api-parity.md).
 
 ## Pi helper exports
 
@@ -64,4 +64,4 @@ A `RemoteComponent` or `ViewComponent` that returns `true` from `handles_mouse` 
 
 ## Child agent sessions
 
-`Context::create_agent_session(CreateAgentSessionOptions { .. })` is Pi's `createAgentSession`: a child agent session over the host's model runtime that the extension prompts (`prompt`, `steer`, `follow_up`), observes (`subscribe`), aborts (`abort`) and disposes (`dispose`), with `custom_tools` served by this extension. Calls block as Pi's Promises resolve; the session ends with the connection. See [Child agent sessions](../../docs/extension-authoring.md#child-agent-sessions-createagentsession).
+`Context::create_agent_session(CreateAgentSessionOptions { .. })` is Pi's `createAgentSession`: a child agent session over the host's model runtime that the extension prompts (`prompt`, `steer`, `follow_up`), observes (`subscribe`), aborts (`abort`) and disposes (`dispose`), with `custom_tools` served by this extension. Calls block as Pi's Promises resolve; the session ends with the connection. See [Child agent sessions](https://github.com/MichaelKinsy/PiG/blob/v0.7.0/docs/extension-authoring.md#child-agent-sessions-createagentsession).

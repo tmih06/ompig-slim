@@ -113,7 +113,7 @@ func extractTarGzip(archive, dir, member string) (_ string, err error) {
 	var staged string
 	defer func() {
 		if err != nil && staged != "" {
-			_ = os.Remove(staged)
+			removeQuietly(staged)
 		}
 	}()
 	for {
@@ -177,15 +177,15 @@ func stageExecutable(dir, member string, payload io.Reader, size int64) (string,
 	written, copyErr := io.Copy(file, io.LimitReader(payload, size+1))
 	closeErr := file.Close()
 	if err := errors.Join(copyErr, closeErr); err != nil {
-		_ = os.Remove(name)
+		removeQuietly(name)
 		return "", fmt.Errorf("copy %s: %w", member, err)
 	}
 	if written != size {
-		_ = os.Remove(name)
+		removeQuietly(name)
 		return "", fmt.Errorf("copy %s: wrote %d of %d bytes", member, written, size)
 	}
 	if err := os.Chmod(name, 0o755); err != nil {
-		_ = os.Remove(name)
+		removeQuietly(name)
 		return "", err
 	}
 	return name, nil

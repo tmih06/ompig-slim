@@ -33,7 +33,7 @@ import zipfile
 INSTALLER = pathlib.Path(__file__).resolve().with_name("install.ps1")
 ARCHIVE_MEMBER = "ompig-slim/ompig-slim.exe"
 LICENSE_MEMBER = "ompig-slim/LICENSE"
-MAX_EXECUTABLE_SIZE = 256 * 1024 * 1024
+MAX_EXECUTABLE_SIZE = 512 * 1024 * 1024
 BINARY = None
 POWERSHELL = None
 BINARY_VERSION = None

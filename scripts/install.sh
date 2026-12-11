@@ -488,6 +488,7 @@ executable=$target
 download-base=$download_base
 installed-version=$output
 installer=$archive_url
+channel=stable
 EOF
 then
     chmod 0600 "$marker" 2>/dev/null || true

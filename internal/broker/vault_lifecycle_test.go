@@ -71,7 +71,7 @@ func TestInvalidConnectionCannotOpenLocalVault(t *testing.T) {
 	t.Setenv(EnvURL, "https://broker.example")
 	t.Setenv(EnvToken, "")
 	t.Setenv(EnvTokenFile, "")
-	if _, err := Connect(context.Background(), dir); err == nil {
+	if _, err := connect(context.Background(), dir); err == nil {
 		t.Fatal("accepted missing secret")
 	}
 	if _, err := ai.OpenCredentialStore(dir); err == nil {

@@ -381,7 +381,8 @@ func (s *AgentSessionServices) Registry() *ModelRegistry { return s.registry }
 func (s *AgentSessionServices) ModelRuntime() *ModelRuntime { return s.modelRuntime }
 
 // DefaultAgentDir is Pi's getAgentDir: the global agent config directory the pig binary uses. PIG_CODING_AGENT_DIR (PI_CODING_AGENT_DIR when
-// PIG_USE_PI_DIRS=1) names it with a leading tilde expanded; otherwise it is $PIG_HOME/agent if PIG_HOME is set, else ~/.pig/agent.
+// PIG_USE_PI_DIRS=1) names it with a leading tilde expanded; this harness always uses Pi dirs, so otherwise it is ~/.pi/agent regardless of PIG_HOME
+// (PIG_HOME names library assets under [ConfigRoot], not the shared agent profile).
 func DefaultAgentDir() string {
 	return icodingagent.DefaultAgentDir()
 }
@@ -390,6 +391,19 @@ func DefaultAgentDir() string {
 // settings, credentials, and session state. It is exported so a small
 // pre-start command can prepare embedded assets without entering the full CLI.
 func ConfigRoot() string { return icodingagent.ConfigRoot() }
+
+// ResolveConfigRoot is [ConfigRoot] with the resolution failure returned
+// instead of panicked, for embedders that start before the CLI's recovery
+// zone and must degrade instead of dying.
+func ResolveConfigRoot() (string, error) { return icodingagent.ResolveConfigRoot() }
+
+// IsNewerVersion reports whether candidate is a newer package version than
+// current, using the runtime's package-version comparison. It exists so an
+// embedder's own updater compares releases exactly as the bundled updater
+// does instead of carrying a copy that drifts.
+func IsNewerVersion(candidate, current string) bool {
+	return icodingagent.IsNewerPackageVersion(candidate, current)
+}
 
 // StartupMark returns the two lines of the product mark the startup header draws: "OM" plus Pi's mark and the cyan
 // "in GO", closed by the "-slim" tag. mode selects the color depth, so a caller renders in the same mode the header
