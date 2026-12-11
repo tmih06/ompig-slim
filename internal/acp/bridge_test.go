@@ -367,6 +367,34 @@ func TestHarnessExitDrainsFinalReply(t *testing.T) {
 	}
 }
 
+func TestHarnessExitWithoutReplyReportsStderr(t *testing.T) {
+	spec := fakeLaunch()
+	spec.env = append(spec.env, "ACP_FAKE_EXIT_WITHOUT_REPLY=1")
+	b := newBridge(harness{id: "fake", name: "Fake"}, spec, &rosterCache{})
+	t.Cleanup(func() {
+		if err := b.Close(); err != nil {
+			t.Errorf("close: %v", err)
+		}
+	})
+	model := roster{Models: []rosterModel{{ID: "m1"}}}.models("acp-fake")[0]
+	stream, err := b.stream(t.Context(), model, ai.NormalizeContext(ai.Context{Messages: []ai.Message{user("auth failing prompt", 1)}}), ai.StreamOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitCtx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	reply, err := stream.ResultContext(waitCtx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reply.StopReason != ai.StopReasonError || !strings.Contains(reply.ErrorMessage, "authentication failed: token expired") {
+		t.Fatalf("harness exit error = %+v", reply)
+	}
+	if block := ai.AccountFailureBlock("acp-fake", "m1", reply.ErrorMessage, 0, nil); block == nil || block.Scope != "auth" {
+		t.Fatalf("harness exit error did not earn an auth block: %+v", block)
+	}
+}
+
 func TestCloseDoesNotWaitOnAGrandchildHoldingStdout(t *testing.T) {
 	b, pidFile, marker := startOrphanHarness(t)
 	done := make(chan error, 1)

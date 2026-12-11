@@ -93,9 +93,9 @@ func newConn(w io.Writer, handler rpcHandler) *conn {
 	return &conn{w: w, handler: handler, pending: map[string]chan rpcMessage{}}
 }
 
-// serve reads frames until r ends, then fails every pending call. Request
-// handlers started here finish before serve returns.
-func (c *conn) serve(ctx context.Context, r io.Reader) {
+// serve reads frames until r ends, runs finish before failing every pending
+// call, and waits for request handlers started here before returning.
+func (c *conn) serve(ctx context.Context, r io.Reader, finish func()) {
 	reader := bufio.NewReaderSize(r, 1<<16)
 	for {
 		line, err := reader.ReadBytes('\n')
@@ -105,6 +105,9 @@ func (c *conn) serve(ctx context.Context, r io.Reader) {
 		if err != nil {
 			break
 		}
+	}
+	if finish != nil {
+		finish()
 	}
 	c.mu.Lock()
 	c.closed = true

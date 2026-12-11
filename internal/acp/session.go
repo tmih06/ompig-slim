@@ -250,6 +250,13 @@ func (s *session) prompt(ctx context.Context, blocks []contentBlock) {
 		}()
 		var response promptResponse
 		err := p.conn.call(turnCtx, "session/prompt", request, &response)
+		if errors.Is(err, errConnClosed) {
+			select {
+			case <-p.exited:
+				err = fmt.Errorf("acp: session/prompt: %w", p.exitError())
+			default:
+			}
+		}
 		if err == nil {
 			err = response.failure()
 		}

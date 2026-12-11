@@ -39,6 +39,7 @@ type process struct {
 	unavailable chan struct{}
 	exitMu      sync.Mutex
 	exitErr     error
+	endErr      error
 
 	mu       sync.Mutex
 	sessions map[string]*session
@@ -90,7 +91,7 @@ func startProcess(ctx context.Context, spec launch, cwd string) (*process, error
 	p.tasks.Add(2)
 	go func() {
 		defer p.tasks.Done()
-		p.conn.serve(ctx, stdout)
+		p.conn.serve(ctx, stdout, p.endOutput)
 		close(p.inputClosed)
 	}()
 	go func() {
@@ -179,6 +180,30 @@ func sensitiveHarnessEnvKey(key string) bool {
 	return false
 }
 
+// endOutput makes the end of protocol output terminal before pending calls are
+// failed. A harness cannot answer once stdout closes, so hidden work must not
+// keep running merely because the process itself has not been reaped yet.
+func (p *process) endOutput() {
+	select {
+	case <-p.exited:
+		return
+	default:
+	}
+	if p.cmd.Process != nil {
+		if err := killHarnessProcessTree(p.cmd.Process); err != nil {
+			p.exitMu.Lock()
+			p.endErr = errors.Join(p.endErr, err)
+			p.exitMu.Unlock()
+		}
+	}
+	timer := time.NewTimer(3 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-p.exited:
+	case <-timer.C:
+	}
+}
+
 // harnessCommand prepares the harness executable that detection resolved on
 // PATH (or the user's OMPIG_ACP_<ID> override) with its ACP arguments.
 func harnessCommand(ctx context.Context, executable string, args []string) *exec.Cmd {
@@ -202,7 +227,7 @@ func (p *process) exitError() error {
 	select {
 	case <-p.exited:
 		p.exitMu.Lock()
-		reason := errors.Join(p.exitErr, p.conn.replyFailure())
+		reason := errors.Join(p.exitErr, p.endErr, p.conn.replyFailure())
 		p.exitMu.Unlock()
 		if reason != nil {
 			return fmt.Errorf("acp: harness exited: %w%s", reason, p.stderr.hint())

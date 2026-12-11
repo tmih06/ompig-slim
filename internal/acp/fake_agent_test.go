@@ -181,7 +181,7 @@ func (a *fakeAgent) handle(msg rpcMessage) {
 		go func() {
 			a.prompt(msg.ID, session, params, cancelled)
 			close(done)
-			if os.Getenv("ACP_FAKE_EXIT_WITH_BACKLOG") == "1" {
+			if os.Getenv("ACP_FAKE_EXIT_WITH_BACKLOG") == "1" || os.Getenv("ACP_FAKE_EXIT_WITHOUT_REPLY") == "1" {
 				os.Exit(0)
 			}
 		}()
@@ -298,6 +298,12 @@ func (a *fakeAgent) prompt(id json.RawMessage, session string, params map[string
 		}
 		a.update(session, map[string]any{"sessionUpdate": "agent_thought_chunk", "content": map[string]any{"type": "text", "text": "thinking"}})
 		a.update(session, map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "ECHO" + label + profile + ": " + text}})
+		if os.Getenv("ACP_FAKE_EXIT_WITHOUT_REPLY") == "1" {
+			if _, err := fmt.Fprintln(os.Stderr, "authentication failed: token expired"); err != nil {
+				return
+			}
+			return
+		}
 		if os.Getenv("ACP_FAKE_EXIT_WITH_BACKLOG") == "1" {
 			noise := strings.Repeat("{}\n", 1024)
 			for range 32 {
