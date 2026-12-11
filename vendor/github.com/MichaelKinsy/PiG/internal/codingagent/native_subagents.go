@@ -12,8 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/MichaelKinsy/PiG/agent"
-	"github.com/MichaelKinsy/PiG/ai"
 	"github.com/MichaelKinsy/PiG/coding/extension"
 	"github.com/MichaelKinsy/PiG/internal/subagents"
 	"github.com/MichaelKinsy/PiG/tui"
@@ -675,7 +673,6 @@ func (m *InteractiveMode) subagentSettings(ctx context.Context, manager *subagen
 			{"reportUsage", "Report usage", "Include subagent token usage in tool results", nil},
 			{"showCost", "Show cost", "Show estimated cost in agent displays", nil},
 			{"showModel", "Show model", "Show model and thinking level in agent displays", nil},
-			{"viewerMarkdown", "Viewer markdown", "Render assistant text or all messages as Markdown", []string{"assistant", "all", "off"}},
 			{"fallbackSubagent", "Fallback agent", "Agent used when a type is unknown, disabled, or ambiguous", nil},
 		}
 		var items []tui.SettingItem
@@ -754,20 +751,12 @@ type subagentViewer struct {
 	scroll          int
 	follow          bool
 	expanded        bool
-	markdown        string
 	confirmStop     bool
+	notice          string
 	composer        *tui.Editor
-	messageCount    int
-	newMessages     int
 	maxScroll       int
 	viewport        int
-	bodyHeight      int
-	footerRow       int
-	dividerRow      int
-	width           int
-	dragging        bool
-	cards           map[string]*tui.ToolExecutionComponent
-	cardResults     map[string]string
+	transcript      *subagentTranscriptView
 	selectedAgent   int
 	showWorkflowLog bool
 	previous        *subagentViewer
@@ -779,6 +768,10 @@ func (v *subagentViewer) CapturesViewportInput() bool { return true }
 func (v *subagentViewer) close() {
 	if v.handle != nil {
 		v.handle.Hide()
+	}
+	if v.transcript != nil {
+		v.transcript.dispose()
+		v.transcript = nil
 	}
 	if v.m.subagentUI != nil {
 		v.m.subagentUI.viewer = v.previous
@@ -793,7 +786,7 @@ func (m *InteractiveMode) openSubagentViewer(id string, workflow bool, focus ...
 	if m.subagentUI != nil {
 		m.subagentUI.treeSelected = ""
 	}
-	v := &subagentViewer{m: m, manager: manager, id: id, workflow: workflow, follow: true, markdown: manager.Settings().ViewerMarkdown}
+	v := &subagentViewer{m: m, manager: manager, id: id, workflow: workflow, follow: true}
 	if len(focus) > 0 && focus[0] {
 		v.focusSession = true
 		v.composer = tui.NewEditor()
@@ -801,10 +794,10 @@ func (m *InteractiveMode) openSubagentViewer(id string, workflow bool, focus ...
 	if m.subagentUI != nil {
 		v.previous = m.subagentUI.viewer
 	}
-	options := tui.OverlaySpec{Width: &tui.OverlayValue{Value: 90, Percent: true}, MaxHeight: &tui.OverlayValue{Value: 90, Percent: true}, Anchor: "center"}.Options()
-	if m.altScreen != nil || v.focusSession {
-		options = tui.OverlaySpec{Width: &tui.OverlayValue{Value: 100, Percent: true}, MaxHeight: &tui.OverlayValue{Value: 100, Percent: true}, Margin: tui.OverlayMarginAll(0)}.Options()
-		options.Fullscreen = m.altScreen != nil
+	options := tui.OverlaySpec{Width: &tui.OverlayValue{Value: 100, Percent: true}, MaxHeight: &tui.OverlayValue{Value: 100, Percent: true}, Margin: tui.OverlayMarginAll(0)}.Options()
+	options.Fullscreen = m.altScreen != nil
+	if workflow {
+		options = tui.OverlaySpec{Width: &tui.OverlayValue{Value: 90, Percent: true}, MaxHeight: &tui.OverlayValue{Value: 90, Percent: true}, Anchor: "center"}.Options()
 	}
 	v.handle = m.tuiInst.ShowOverlay(v, options)
 	if m.subagentUI != nil {
@@ -813,207 +806,186 @@ func (m *InteractiveMode) openSubagentViewer(id string, workflow bool, focus ...
 	m.requestRender()
 }
 
-// renderHeight reserves surrounding space only for the modal viewer. A
-// full-viewport viewer must fill every row so centering cannot expose its parent
-// above the title or below the footer.
+// renderHeight fills the viewport; the upstream transcript inspector is a
+// terminal-sized screen rather than a centered modal.
 func (v *subagentViewer) renderHeight() int {
-	height := v.m.tuiInst.Height()
-	if v.m.altScreen == nil && !v.focusSession {
-		height -= 2
-	}
-	return max(8, height)
+	return max(8, v.m.tuiInst.Height())
 }
 
+func (v *subagentViewer) transcriptView() *subagentTranscriptView {
+	if v.transcript == nil {
+		v.transcript = newSubagentTranscriptView(v.m, v.expanded)
+	}
+	return v.transcript
+}
+
+func subagentViewerStatusColor(status string) string {
+	switch status {
+	case "running":
+		return "success"
+	case "queued", "idle":
+		return "accent"
+	case "completed", "steered":
+		return "muted"
+	case "stopped", "aborted":
+		return "error"
+	}
+	return "muted"
+}
+
+func (v *subagentViewer) transcriptPlaceholder(record subagents.Record, ok bool, err error, count int) string {
+	if err != nil {
+		return err.Error()
+	}
+	if count > 0 {
+		return ""
+	}
+	if ok && record.SessionFile == "" {
+		return "No transcript recorded for this agent."
+	}
+	return "No messages yet."
+}
+
+// Render mirrors upstream Agent Hub's transcript chrome: one terminal-filling
+// card, rules around the header and footer, the same transcript components as
+// the root conversation, the composer in the editor frame, stats, key hints,
+// and a scrollbar in the final column when the transcript overflows.
 func (v *subagentViewer) Render(width int) []string {
 	if v.workflow {
 		return v.renderWorkflowInspector(width)
 	}
 	height := v.renderHeight()
 	theme := tui.ActiveTheme()
-	var body []string
-	anchorOffset := -1
-	title := "Agent " + v.id
+	width = max(1, width)
+	contentWidth := max(1, width-1)
+	chromeWidth := max(1, width-2)
+	chrome := func(line string) string {
+		return " " + widthx.TruncateToWidth(line, max(0, width-1), "", false)
+	}
 
 	record, ok := v.manager.Observe(v.id)
+	header := []string{theme.Fg("accent", "Agent Hub · "+v.id)}
 	if ok {
-		title = subagentName(record) + "  " + record.Description + " · " + record.Status + " · " + subagentStats(record, v.manager.Settings())
-	}
-	messages, err := v.manager.Transcript(v.id)
-	if err != nil {
-		body = append(body, err.Error())
-	}
-	if v.messageCount > 0 && len(messages) > v.messageCount && !v.follow {
-		v.newMessages += len(messages) - v.messageCount
-	}
-	v.messageCount = len(messages)
-	toolResults := map[string]agent.AgentMessage{}
-	for _, raw := range messages {
-		var msg agent.AgentMessage
-		if json.Unmarshal(raw, &msg) == nil && msg.ToolResult != nil {
-			toolResults[msg.ToolResult.ToolCallID] = msg
+		kind := record.Type
+		if kind == "" {
+			kind = "agent"
 		}
+		if record.ParentID != "" {
+			kind += " · of " + record.ParentID
+		}
+		model := ""
+		if record.ModelName != "" {
+			model = theme.Fg("muted", "·"+record.ModelName)
+		}
+		header = append(header, tui.ChalkBold(v.id)+" "+theme.Fg(subagentViewerStatusColor(record.Status), record.Status)+theme.Fg("dim", " "+kind)+model)
 	}
-	for messageIndex, raw := range messages {
-		if v.seekAnchor && messageIndex == v.anchorMessage {
-			anchorOffset = len(body)
-		}
-		var msg agent.AgentMessage
-		if json.Unmarshal(raw, &msg) != nil {
-			continue
-		}
-		switch msg.Role() {
-		case "user":
-			if msg.User != nil {
-				text := extractAgentMessageText(msg)
-				body = append(body, "", theme.Fg("accent", "❯ "+text))
-			}
-		case "assistant":
-			if msg.Assistant != nil {
-				for _, block := range msg.Assistant.Content {
-					switch b := block.(type) {
-					case ai.ThinkingContent:
-						if text := subagentThinkingBlock(b); text != "" {
-							body = append(body, subagentThinkingLines(text, max(1, width-2), -1)...)
-						}
-					case ai.TextContent:
-						if v.markdown != "off" {
-							md := tui.NewMarkdown(b.Text)
-							md.FinishStreaming()
-							body = append(body, md.Render(max(1, width-2))...)
-						} else {
-							body = append(body, widthx.WrapTextWithAnsi(b.Text, max(1, width-2))...)
-						}
-					case ai.ToolCall:
-						args, _ := json.Marshal(b.Arguments)
-						if v.cards == nil {
-							v.cards = map[string]*tui.ToolExecutionComponent{}
-							v.cardResults = map[string]string{}
-						}
-						card := v.cards[b.ID]
-						if card == nil {
-							card = v.m.newToolCard(b.Name, b.ID, args)
-							v.cards[b.ID] = card
-						}
-						card.SetExpanded(v.expanded)
-						if resultMsg, ok := toolResults[b.ID]; ok {
-							encoded, _ := json.Marshal(resultMsg.ToolResult)
-							if v.cardResults[b.ID] != string(encoded) {
-								r := resultMsg.ToolResult
-								result := agent.AgentToolResult{Content: r.Content, Details: r.Details, IsError: r.IsError}
-								var content []tui.ToolResultContent
-								for _, c := range r.Content {
-									if t, ok := c.(ai.TextContent); ok {
-										content = append(content, tui.ToolResultContent{Type: "text", Text: t.Text})
-									}
-								}
-								card.UpdateResult(tui.ToolResultUpdate{Content: content, Details: r.Details, IsError: r.IsError, Result: result})
-								v.cardResults[b.ID] = string(encoded)
-							}
-						}
-						body = append(body, card.Render(max(1, width-2))...)
-					}
-				}
-			}
-		case "toolResult":
-			if msg.ToolResult != nil && v.cards[msg.ToolResult.ToolCallID] == nil {
-				var parts []string
-				for _, c := range msg.ToolResult.Content {
-					if text, ok := c.(ai.TextContent); ok {
-						parts = append(parts, text.Text)
-					}
-				}
-				text := strings.Join(parts, "\n")
-				lines := strings.Split(text, "\n")
-				if !v.expanded && len(lines) > 10 {
-					lines = append(lines[:10], fmt.Sprintf("… (%d more lines, ctrl+o to expand)", len(lines)-10))
-				}
-				if v.markdown == "all" {
-					md := tui.NewMarkdown(strings.Join(lines, "\n"))
-					md.FinishStreaming()
-					body = append(body, md.Render(max(1, width-2))...)
-				} else {
-					body = append(body, theme.Fg("dim", strings.Join(lines, "\n")))
-				}
-			}
-		}
+
+	messages, transcriptErr := v.manager.Transcript(v.id)
+	var body []string
+	messageRows := map[int]int{}
+	if transcriptErr == nil {
+		v.transcriptView().sync(messages, v.expanded)
+		body, messageRows = v.transcriptView().render(contentWidth)
 	}
-	var wrapped []string
-	for index, line := range body {
-		if v.seekAnchor && index == anchorOffset {
-			v.scroll = len(wrapped)
-			v.seekAnchor = false
-			v.follow = false
-		}
-		wrapped = append(wrapped, widthx.WrapTextWithAnsi(line, max(1, width-2))...)
+	if len(body) == 0 {
+		body = []string{" " + theme.Fg("dim", widthx.TruncateToWidth(v.transcriptPlaceholder(record, ok, transcriptErr, len(messages)), max(10, contentWidth-1), "…", false))}
 	}
-	body = wrapped
-	composerRows := []string{}
+	if v.seekAnchor {
+		if row, ok := messageRows[v.anchorMessage]; ok {
+			v.scroll = row
+		}
+		v.seekAnchor = false
+		v.follow = false
+	}
+
+	footer := []string{}
+	if v.notice != "" {
+		footer = append(footer, theme.Fg("error", widthx.TruncateToWidth(tui.SanitizeDisplayLine(v.notice), chromeWidth, "…", false)))
+	}
 	if v.composer != nil {
-		label := "Steer agent:"
-		if v.focusSession {
-			label = "Message agent · Enter sends · Esc on empty returns to main"
+		for _, row := range v.composer.Render(chromeWidth) {
+			footer = append(footer, row)
 		}
-		composerRows = append([]string{theme.Fg("accent", label)}, v.composer.Render(max(1, width-2))...)
 	}
-	viewport := max(1, height-4-len(composerRows))
-	maxScroll := max(0, len(body)-viewport)
+	if ok {
+		footer = append(footer, theme.Fg("dim", subagentStats(record, v.manager.Settings())))
+	}
+	hints := "esc:close  ctrl+o:expand  j/k:scroll  g/G:top/bottom"
+	if v.composer != nil {
+		hints = "enter:send  " + hints
+	} else {
+		hints += "  enter:steer"
+	}
+	if !v.focusSession {
+		hints += "  x:stop"
+	}
+	if v.confirmStop {
+		hints = "Press x again to stop · esc cancel"
+	}
+	footer = append(footer, theme.Fg("dim", hints))
+
+	bodyHeight := max(3, height-len(header)-len(footer)-3)
+	maxScroll := max(0, len(body)-bodyHeight)
 	v.maxScroll = maxScroll
-	v.viewport = viewport
-	v.bodyHeight = len(body)
-	v.width = width
+	v.viewport = bodyHeight
 	if v.follow {
 		v.scroll = maxScroll
-		v.newMessages = 0
 	}
 	v.scroll = min(max(0, v.scroll), maxScroll)
 	if v.scroll == maxScroll {
 		v.follow = true
-		v.newMessages = 0
 	}
-	lines := []string{clampAgentLine(title, width), theme.Fg("borderMuted", strings.Repeat("─", max(1, width)))}
-	for i := 0; i < viewport; i++ {
-		line := ""
-		if idx := v.scroll + i; idx < len(body) {
-			line = body[idx]
-		}
-		if maxScroll > 0 && v.m.altScreen != nil && (v.m.opts.SettingsManager == nil || v.m.opts.SettingsManager.GetFullscreenScrollbar() != "hidden") {
-			thumbHeight := max(1, viewport*viewport/max(1, len(body)))
-			thumbStart := v.scroll * (viewport - thumbHeight) / max(1, maxScroll)
-			rail := theme.Fg("scrollbarTrack", "│")
-			if i >= thumbStart && i < thumbStart+thumbHeight {
-				rail = theme.Fg("scrollbarThumb", "┃")
+
+	window := make([]string, 0, bodyHeight)
+	if maxScroll == 0 {
+		for row := 0; row < bodyHeight; row++ {
+			line := ""
+			if row < len(body) {
+				line = body[row]
 			}
-			line = widthx.TruncateToWidth(line, max(1, width-1), "…", true) + rail
+			window = append(window, widthx.TruncateToWidth(line, width, "", false))
 		}
-		lines = append(lines, clampAgentLine(line, width))
-	}
-	divider := strings.Repeat("─", max(1, width))
-	if !v.follow {
-		if v.newMessages > 0 {
-			divider = fmt.Sprintf("[ ↓ %d new messages · Ctrl+End ]", v.newMessages)
-		} else {
-			divider = "[ ↓ Jump to latest message · Ctrl+End ]"
+	} else {
+		inner := max(0, width-1)
+		thumbHeight := max(1, min(bodyHeight, bodyHeight*bodyHeight/max(1, len(body))))
+		thumbStart := 0
+		if maxScroll > 0 {
+			thumbStart = int(float64(v.scroll) / float64(maxScroll) * float64(bodyHeight-thumbHeight))
+		}
+		for row := 0; row < bodyHeight; row++ {
+			line := ""
+			if idx := v.scroll + row; idx < len(body) {
+				line = body[idx]
+			}
+			line = widthx.TruncateToWidth(line, inner, "", false)
+			line += strings.Repeat(" ", max(0, inner-widthx.VisibleWidth(line)))
+			bar := theme.Fg("dim", "│")
+			if row >= thumbStart && row < thumbStart+thumbHeight {
+				bar = theme.Fg("accent", "█")
+			}
+			window = append(window, line+bar)
 		}
 	}
-	v.dividerRow = len(lines)
-	lines = append(lines, theme.Fg("borderMuted", clampAgentLine(divider, width)))
-	lines = append(lines, composerRows...)
-	footer := "enter steer · x stop · m markdown · ctrl+o expand · esc close"
-	if v.focusSession {
-		footer = "enter:send · alt+a:Agent Hub · page up/down:scroll · esc:main"
+
+	rule := theme.Fg("border", strings.Repeat("─", width))
+	lines := []string{rule}
+	for _, line := range header {
+		lines = append(lines, chrome(line))
 	}
-	if v.workflow {
-		footer = "x stop · ↑/↓ scroll · esc close"
+	lines = append(lines, rule)
+	lines = append(lines, window...)
+	for _, line := range footer {
+		lines = append(lines, chrome(line))
 	}
-	if v.confirmStop {
-		footer = "Press x again to stop · esc cancel"
-	}
-	v.footerRow = len(lines)
-	lines = append(lines, theme.Fg("dim", clampAgentLine(footer, width)))
+	lines = append(lines, rule)
 	return lines
 }
+
 func (v *subagentViewer) HandleInput(data string) {
 	if v.focusSession {
+		if v.composer == nil {
+			v.composer = tui.NewEditor()
+		}
 		if tui.MatchesKeyID(data, "alt+a") || tui.MatchesKeyID(data, "ctrl+s") {
 			v.close()
 			v.m.toggleAgentHub()
@@ -1024,18 +996,15 @@ func (v *subagentViewer) HandleInput(data string) {
 			v.m.requestRender()
 			return
 		}
-		if tui.MatchesKeyID(data, "pageUp") || tui.MatchesKeyID(data, "pageDown") {
+		if (tui.MatchesKeyID(data, "pageUp") || tui.MatchesKeyID(data, "pageDown")) && v.composer.Text() == "" {
 			direction := 1
 			if tui.MatchesKeyID(data, "pageUp") {
 				direction = -1
 			}
 			v.follow = false
-			v.scroll = max(0, v.scroll+direction*10)
+			v.scroll = max(0, v.scroll+direction*max(1, v.viewport))
 			v.m.requestRender()
 			return
-		}
-		if v.composer == nil {
-			v.composer = tui.NewEditor()
 		}
 		if v.composer.Text() == "" && tui.MatchesKeyID(data, "escape") {
 			v.close()
@@ -1049,6 +1018,39 @@ func (v *subagentViewer) HandleInput(data string) {
 			}
 			v.lastLeftTap = now
 			return
+		}
+		if v.composer.Text() == "" {
+			switch {
+			case tui.MatchesKeyID(data, "up") || data == "k":
+				v.follow = false
+				v.scroll--
+				v.m.requestRender()
+				return
+			case tui.MatchesKeyID(data, "down") || data == "j":
+				v.follow = false
+				v.scroll++
+				v.m.requestRender()
+				return
+			case tui.MatchesKeyID(data, "shift+up"):
+				v.follow = false
+				v.scroll -= 5
+				v.m.requestRender()
+				return
+			case tui.MatchesKeyID(data, "shift+down"):
+				v.follow = false
+				v.scroll += 5
+				v.m.requestRender()
+				return
+			case tui.MatchesKeyID(data, "home") || data == "g":
+				v.follow = false
+				v.scroll = 0
+				v.m.requestRender()
+				return
+			case tui.MatchesKeyID(data, "end") || data == "G":
+				v.follow = true
+				v.m.requestRender()
+				return
+			}
 		}
 		v.lastLeftTap = time.Time{}
 	}
@@ -1069,9 +1071,11 @@ func (v *subagentViewer) HandleInput(data string) {
 					err = v.manager.SteerObserved(v.id, message)
 				}
 				if err != nil {
-					v.m.showWarning(err.Error())
+					v.notice = err.Error()
+					v.m.requestRender()
 					return
 				}
+				v.notice = ""
 				v.follow = true
 			}
 			if v.focusSession {
@@ -1096,21 +1100,21 @@ func (v *subagentViewer) HandleInput(data string) {
 		} else {
 			v.close()
 		}
-	case tui.MatchesKeyID(data, "up"):
+	case tui.MatchesKeyID(data, "up"), data == "k":
 		v.follow = false
 		v.scroll = max(0, v.scroll-1)
 	case tui.MatchesKeyID(data, "pageUp"):
 		v.follow = false
-		v.scroll = max(0, v.scroll-10)
-	case tui.MatchesKeyID(data, "down"):
+		v.scroll = max(0, v.scroll-max(1, v.viewport))
+	case tui.MatchesKeyID(data, "down"), data == "j":
 		v.follow = false
 		v.scroll++
 	case tui.MatchesKeyID(data, "pageDown"):
 		v.follow = false
-		v.scroll += 10
-	case tui.MatchesKeyID(data, "end"), tui.MatchesKeyID(data, "ctrl+end"):
+		v.scroll += max(1, v.viewport)
+	case tui.MatchesKeyID(data, "end"), tui.MatchesKeyID(data, "ctrl+end"), data == "G":
 		v.follow = true
-	case tui.MatchesKeyID(data, "home"):
+	case tui.MatchesKeyID(data, "home"), data == "g":
 		v.follow = false
 		v.scroll = 0
 	case data == "x":
@@ -1126,15 +1130,6 @@ func (v *subagentViewer) HandleInput(data string) {
 		}
 	case data == "b":
 		v.manager.Background(v.id)
-	case data == "m":
-		switch v.markdown {
-		case "off":
-			v.markdown = "assistant"
-		case "assistant":
-			v.markdown = "all"
-		default:
-			v.markdown = "off"
-		}
 	case tui.MatchesKeyID(data, "ctrl+o"):
 		v.expanded = !v.expanded
 	case tui.MatchesKeyID(data, "enter"):
@@ -1145,41 +1140,13 @@ func (v *subagentViewer) HandleInput(data string) {
 	v.m.requestRender()
 }
 func (v *subagentViewer) HandleMouse(event tui.TuiMouseEvent) *tui.TuiMouseDispatchResult {
-	capture := false
 	if event.Type == tui.MouseWheel {
 		v.follow = false
 		v.scroll = max(0, v.scroll+event.WheelDelta*3)
+		v.m.requestRender()
 	}
-	if event.Type == tui.MouseRelease {
-		v.dragging = false
-	}
-	if event.X >= v.width-1 && event.Y >= 2 && event.Y < 2+v.viewport && v.maxScroll > 0 && (event.Type == tui.MousePress || event.Type == tui.MouseClick || event.Type == tui.MouseDrag || v.dragging) {
-		v.follow = false
-		v.dragging = event.Type != tui.MouseRelease
-		capture = v.dragging
-		v.scroll = min(v.maxScroll, max(0, (event.Y-2)*v.maxScroll/max(1, v.viewport-1)))
-	}
-	if event.Type == tui.MouseClick && event.Y == v.dividerRow {
-		v.follow = true
-		v.newMessages = 0
-	}
-	if event.Type == tui.MouseClick && event.Y == v.footerRow {
-		switch {
-		case event.X < 12:
-			v.HandleInput("\r")
-		case event.X < 21:
-			v.HandleInput("x")
-		case event.X < 34:
-			v.HandleInput("m")
-		case event.X < 51:
-			v.HandleInput("\x0f")
-		default:
-			v.HandleInput("\x1b")
-		}
-	}
-	v.m.requestRender()
 	render := true
-	return &tui.TuiMouseDispatchResult{TuiMouseEventResult: tui.TuiMouseEventResult{Handled: true, Capture: capture, Render: &render}}
+	return &tui.TuiMouseDispatchResult{TuiMouseEventResult: tui.TuiMouseEventResult{Handled: true, Render: &render}}
 }
 
 func (m *InteractiveMode) handleAgentMention(prompt string) bool {

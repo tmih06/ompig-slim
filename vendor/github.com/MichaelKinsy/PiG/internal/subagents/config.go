@@ -37,7 +37,6 @@ type Settings struct {
 	ReportUsage             bool   `json:"reportUsage"`
 	ShowCost                bool   `json:"showCost"`
 	ShowModel               bool   `json:"showModel"`
-	ViewerMarkdown          string `json:"viewerMarkdown"`
 	FallbackSubagent        string `json:"fallbackSubagent"`
 	ToolDescriptionMode     string `json:"toolDescriptionMode"`
 	PackageAgents           any    `json:"packageAgents"`
@@ -45,7 +44,7 @@ type Settings struct {
 }
 
 func DefaultSettings() Settings {
-	return Settings{MaxConcurrent: 10, GraceTurns: 5, MaxSubagentDepth: 2, DefaultJoinMode: "smart", BackgroundByDefault: true, SchedulingEnabled: true, AgentMentions: "direct", ToolDescriptionMode: "compact", RememberAgents: true, WidgetMode: "background", OutputTranscript: true, WorktreeIsolation: true, WorkflowsEnabled: true, ViewerMarkdown: "assistant"}
+	return Settings{MaxConcurrent: 10, GraceTurns: 5, MaxSubagentDepth: 2, DefaultJoinMode: "smart", BackgroundByDefault: true, SchedulingEnabled: true, AgentMentions: "direct", ToolDescriptionMode: "compact", RememberAgents: true, WidgetMode: "background", OutputTranscript: true, WorktreeIsolation: true, WorkflowsEnabled: true}
 }
 
 func LoadSettings(cwd, agentDir string) (Settings, []string) {
@@ -102,9 +101,6 @@ func LoadSettings(cwd, agentDir string) (Settings, []string) {
 	if !slices.Contains([]string{"async", "group", "smart"}, s.DefaultJoinMode) {
 		s.DefaultJoinMode = "smart"
 	}
-	if !slices.Contains([]string{"off", "assistant", "all"}, s.ViewerMarkdown) {
-		s.ViewerMarkdown = "assistant"
-	}
 	return s, warnings
 }
 
@@ -132,8 +128,8 @@ func SaveSettings(cwd string, changes map[string]any) error {
 			if n < lo || n > hi {
 				return fmt.Errorf("%s must be between %d and %d", key, lo, hi)
 			}
-		case "widgetMode", "agentMentions", "viewerMarkdown", "defaultJoinMode":
-			choices := map[string][]string{"widgetMode": {"all", "background", "off"}, "agentMentions": {"model", "direct", "off"}, "viewerMarkdown": {"off", "assistant", "all"}, "defaultJoinMode": {"smart", "group", "async"}}
+		case "widgetMode", "agentMentions", "defaultJoinMode":
+			choices := map[string][]string{"widgetMode": {"all", "background", "off"}, "agentMentions": {"model", "direct", "off"}, "defaultJoinMode": {"smart", "group", "async"}}
 			s, ok := v.(string)
 			if !ok || !slices.Contains(choices[key], s) {
 				return fmt.Errorf("invalid %s", key)

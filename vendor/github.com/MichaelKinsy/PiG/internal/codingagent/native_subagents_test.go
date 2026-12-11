@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -26,8 +28,19 @@ func (s observerSession) Subagents() *subagents.Manager { return s.manager }
 
 func observerFixture(t *testing.T) (*InteractiveMode, *subagents.Manager) {
 	t.Helper()
-	manager := subagents.New(subagents.Host{CWD: t.TempDir(), AgentDir: t.TempDir(), SessionID: "viewer-test", Restore: func() []subagents.Record {
-		return []subagents.Record{{ID: "agent_test", Type: "Explore", DisplayName: "Explore", Handle: "explore", Description: "Find auth files", Status: "completed", Result: "Found auth.go", StartedAt: time.Now().Add(-time.Second).UnixMilli(), CompletedAt: time.Now().UnixMilli(), Tokens: 12400, Turns: 3, ToolUses: 3, Background: true, SessionFile: "fixture.jsonl", Config: subagents.Config{Name: "Explore"}}}
+	cwd := t.TempDir()
+	sessionFile := filepath.Join(cwd, "fixture.jsonl")
+	transcript := strings.Join([]string{
+		`{"type":"message","message":{"role":"user","content":"find auth files","timestamp":1}}`,
+		`{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"I will inspect the tree."},{"type":"toolCall","id":"read-1","name":"read","arguments":{"path":"auth.go"}}],"timestamp":2,"stopReason":"toolUse"}}`,
+		`{"type":"message","message":{"role":"toolResult","toolCallId":"read-1","toolName":"read","content":[{"type":"text","text":"package auth\n"}],"details":{"path":"auth.go"},"timestamp":3}}`,
+		`{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"Found **auth.go**"}],"timestamp":4,"stopReason":"stop"}}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(sessionFile, []byte(transcript), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manager := subagents.New(subagents.Host{CWD: cwd, AgentDir: t.TempDir(), SessionID: "viewer-test", Restore: func() []subagents.Record {
+		return []subagents.Record{{ID: "agent_test", Type: "Explore", DisplayName: "Explore", Handle: "explore", Description: "Find auth files", Status: "completed", Result: "Found auth.go", StartedAt: time.Now().Add(-time.Second).UnixMilli(), CompletedAt: time.Now().UnixMilli(), Tokens: 12400, Turns: 3, ToolUses: 3, Background: true, SessionFile: sessionFile, Config: subagents.Config{Name: "Explore"}}}
 	}})
 	if err := manager.Update(map[string]any{"enabled": true}); err != nil {
 		t.Fatal(err)
@@ -67,11 +80,30 @@ func TestFocusedSubagentViewerFillsViewport(t *testing.T) {
 		t.Fatalf("viewer leaves parent rows visible: row=%d height=%d, want row=0 height=%d", bounds.Row, bounds.Height, m.tuiInst.Height())
 	}
 	lines := v.Render(m.tuiInst.Width())
-	if !strings.Contains(widthx.StripTerminalSequences(lines[0]), "Find auth files") {
-		t.Fatal("subagent title must be the first screen row")
+	plain := widthx.StripTerminalSequences(strings.Join(lines, "\n"))
+	if strings.TrimSpace(widthx.StripTerminalSequences(lines[0])) != strings.Repeat("─", m.tuiInst.Width()) {
+		t.Fatal("viewer does not start with the upstream fullscreen rule")
 	}
-	if v.footerRow != len(lines)-1 {
-		t.Fatal("viewer footer is not on the last row")
+	if !strings.Contains(widthx.StripTerminalSequences(lines[1]), "Agent Hub · agent_test") {
+		t.Fatalf("viewer header lost the upstream Agent Hub title: %q", widthx.StripTerminalSequences(lines[1]))
+	}
+	for _, want := range []string{"find auth files", "✔ Read auth.go", "Found auth.go"} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("viewer did not render transcript message %q: %q", want, plain)
+		}
+	}
+	userRow := ""
+	for _, line := range lines {
+		if strings.Contains(widthx.StripTerminalSequences(line), "find auth files") {
+			userRow = line
+			break
+		}
+	}
+	if !strings.Contains(userRow, tui.ActiveTheme().GetBgAnsi("userMessageBg")) {
+		t.Fatal("viewer did not reuse the root transcript's user-message bubble")
+	}
+	if !strings.Contains(widthx.StripTerminalSequences(lines[len(lines)-2]), "esc:close") {
+		t.Fatal("viewer hints are not above the closing rule")
 	}
 }
 
@@ -485,14 +517,10 @@ func TestAgentCompletionPreservesFileProvider(t *testing.T) {
 
 func TestObserverMouseAndComposerStayLocal(t *testing.T) {
 	m, manager := observerFixture(t)
-	v := &subagentViewer{m: m, manager: manager, id: "agent_test", follow: false, markdown: "assistant", scroll: 20, maxScroll: 100, viewport: 10, width: 80, dividerRow: 12, footerRow: 13}
+	v := &subagentViewer{m: m, manager: manager, id: "agent_test", follow: false, scroll: 20, maxScroll: 100, viewport: 10}
 	result := v.HandleMouse(tui.TuiMouseEvent{Type: tui.MouseWheel, WheelDelta: -1})
 	if !result.Handled || v.scroll != 17 {
 		t.Fatalf("wheel escaped or did not scroll: %+v %d", result, v.scroll)
-	}
-	v.HandleMouse(tui.TuiMouseEvent{Type: tui.MouseClick, Y: 12})
-	if !v.follow {
-		t.Fatal("jump indicator did not resume following")
 	}
 	v.composer = tui.NewEditor()
 	v.composer.SetText("draft")
@@ -726,5 +754,29 @@ func TestResultRequestDeliveryKeepsFrozenResultInCard(t *testing.T) {
 	}
 	if rendered := widthx.StripTerminalSequences(strings.Join(plain.Render(80), "\n")); !strings.Contains(rendered, "Found auth.go") {
 		t.Fatalf("ordinary preview stopped substituting the record: %q", rendered)
+	}
+}
+
+func TestFocusedSubagentViewerScrollKeysYieldToDraft(t *testing.T) {
+	m, _ := observerFixture(t)
+	m.openSubagentViewer("agent_test", false, true)
+	v := m.subagentUI.viewer
+	v.Render(m.tuiInst.Width())
+	v.HandleInput("j")
+	if v.scroll != 1 || v.composer.Text() != "" {
+		t.Fatalf("empty draft did not leave j for scrolling: scroll=%d draft=%q", v.scroll, v.composer.Text())
+	}
+	v.HandleInput("a")
+	v.HandleInput("j")
+	if v.composer.Text() != "aj" || v.scroll != 1 {
+		t.Fatalf("nonempty draft did not own j: scroll=%d draft=%q", v.scroll, v.composer.Text())
+	}
+	v.HandleInput("\x1b")
+	if v.composer.Text() != "" || m.subagentUI.viewer != v {
+		t.Fatal("escape did not clear the draft before closing")
+	}
+	v.HandleInput("\x1b")
+	if m.subagentUI.viewer != nil {
+		t.Fatal("escape on the empty draft did not close the viewer")
 	}
 }

@@ -186,18 +186,15 @@ func TestSubagentThinkingHidesRedactedAndSignatures(t *testing.T) {
 	}
 }
 
-func TestSubagentViewerShowsThinkingInEveryMarkdownMode(t *testing.T) {
+func TestSubagentViewerShowsThinking(t *testing.T) {
 	m, manager := liveThinkingFixture(t, thinkingUpdate("# THOUGHT_VIEWER", false, ""))
-	for _, markdown := range []string{"assistant", "all", "off"} {
-		m.openSubagentViewer("named-ui-worker", false)
-		v := m.subagentUI.viewer
-		v.markdown = markdown
-		rendered := widthx.StripTerminalSequences(strings.Join(v.Render(100), "\n"))
-		if !strings.Contains(rendered, "THOUGHT_VIEWER") {
-			t.Fatalf("viewer dropped thinking in markdown mode %q: %q", markdown, rendered)
-		}
-		v.close()
+	m.openSubagentViewer("named-ui-worker", false)
+	v := m.subagentUI.viewer
+	rendered := widthx.StripTerminalSequences(strings.Join(v.Render(100), "\n"))
+	if !strings.Contains(rendered, "THOUGHT_VIEWER") {
+		t.Fatalf("viewer dropped thinking: %q", rendered)
 	}
+	v.close()
 	record, ok := manager.Find("named-ui-worker")
 	if !ok || !record.Active() {
 		t.Fatal("fixture child is not still running")

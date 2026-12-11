@@ -8,6 +8,7 @@ Subagents let the user watch child agents work live: a footer count while a chil
 - `subagent-tree` opens below the footer with Down on an empty prompt; rows show role, name, task, and usage in that order.
 - `subagent-hub` shows the Agent Hub (Alt+A) with the child's configured role color matching the main view.
 - `subagent-thinking` updates thinking text under the row, in the hub inspector, and in the child transcript while the child runs.
+- `subagent-transcript` opens fullscreen with the root conversation's user bubbles, assistant Markdown, thinking blocks, tool cards, editor frame, scroll keys, and expansion toggle.
 - `subagent-expiry` drops the child from tree and footer 30 seconds after it finishes.
 
 ## How to get to it (user POV)
@@ -26,7 +27,7 @@ Preconditions:
 
 - **Footer count.** Spawn a child and observe the footer. Run `python3 scripts/smoke-test-subagent-ui.py ./bin/ompig-slim`. Observable result: `N subagent · M working ↓` appears while the tree stays hidden; when the child completes the count returns to zero working without reopening the tree.
 - **Tree.** Press Down on an empty prompt. Observable result: the tree draws below the footer; the highlighted row shows role, child name, task, and usage in that order.
-- **Inspect child.** Press Enter on the highlighted row. Observable result: the child's focused transcript opens; History Up/Down restores the draft, and a nonempty prompt never opens the tree on extra Down.
+- **Inspect child.** Press Enter on the highlighted row. Observable result: the child's fullscreen transcript opens with the root conversation's user bubble, assistant Markdown, thinking, and tool-card components; History Up/Down restores the draft, and a nonempty prompt never opens the tree on extra Down.
 - **Hub and thinking.** Press Alt+A and watch the inspector. Observable result: role color matches the configured color, and thinking text updates in the row, the inspector, and the transcript before the child finishes.
 - **Expiry.** Finish the child and wait 30 seconds. Observable result: tree and footer count drop the child (constant-height dock — no stale line left painted).
 - **Proof.** Capture output to `../evidence/subagents.txt` (`python3 scripts/smoke-test-subagent-ui.py ./bin/ompig-slim 2>&1 | tee .agents/skills/verify-ompig-slim/evidence/subagents.txt`). The harness runs in fullscreen and regular modes and releases the fixture stream in cleanup (exact-child-PID only). A final-frame screenshot alone is not proof; the PASS lines must cover footer, tree, hub, and thinking.

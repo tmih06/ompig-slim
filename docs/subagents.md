@@ -63,11 +63,14 @@ Ranges are clamped or reset to the default when out of range.
 | `outputTranscript` | `true` | Write child transcripts into the session directory |
 | `worktreeIsolation` | `true` | `isolated` children work in a git worktree |
 | `workflowsEnabled` | `true` | Built-in `Workflow` tool; auto-disabled when another extension provides one unless set explicitly |
-| `viewerMarkdown` | `assistant` | Markdown rendering in the transcript viewer: `off`, `assistant`, `all` |
 | `fallbackSubagent` | unset | Agent type used when a requested type is unknown; `"none"` disables the fallback |
 | `toolDescriptionMode` | `compact` | `Agent` tool description size: `full`, `compact`, `custom` |
 | `reportUsage` | `false` | Report child token usage events |
 | `showCost`, `showModel` | `false` | Extra columns in agent rows |
+
+`viewerMarkdown` was removed: the inspector now always uses the root
+transcript renderer. Legacy files containing the key are still read, but the key
+is ignored.
 
 ## Agent types
 
@@ -258,9 +261,10 @@ input. The Agent Hub, the transcript, and `get_subagent_result` still reach
 the finished child.
 
 Provider-emitted thinking text streams beneath the child's row and in the
-Agent Hub inspector. Opening the child transcript shows its thinking blocks
-alongside its responses and tool calls. These views do not reveal reasoning
-that the provider does not emit.
+Agent Hub inspector. Opening the child transcript uses the same user bubble,
+assistant Markdown, thinking blocks, and tool cards as the root conversation,
+so inspection does not have a separate Markdown mode. These views do not reveal
+reasoning that the provider does not emit.
 
 ## Persistence
 
