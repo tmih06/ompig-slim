@@ -896,7 +896,7 @@ func (m *InteractiveMode) setupKeyHandlers(editor *CustomEditor) {
 	}
 	for _, action := range []AppKeybinding{
 		AppClear, AppSuspend, AppThinkingCycle, AppModelCycleForward, AppModelCycleBackward, AppModelSelect,
-		AppToolsExpand, AppThinkingToggle, AppEditorExternal, AppMessageCopy, AppMessageFollowUp, AppMessageDequeue,
+		AppToolsExpand, AppThinkingToggle, AppEditorExternal, AppMessageCopy, AppMessageSteer, AppMessageFollowUp, AppMessageDequeue,
 		AppSessionNew, AppSessionTree, AppSessionFork, AppSessionResume,
 	} {
 		key, _ := appActionKey(action)
@@ -1196,46 +1196,11 @@ func (m *InteractiveMode) handleEditorAction(ctx context.Context, action keyActi
 	case outcomeNewline:
 		m.editor.HandleInput("\n")
 
+	case outcomeSteer:
+		m.deliverEditorMessage(ctx, false)
+
 	case outcomeFollowUp:
-		// app.message.followUp (ctrl+q): if idle, act as regular submit; if working, enqueue
-		// as follow-up (delivered after the agent has no more tool calls
-		// or steering messages).
-		// upstream: interactive-mode.ts:3258-3270
-		text := widthx.JSTrim(m.editor.GetExpandedText())
-		if text == "" {
-			break
-		}
-		if m.rejectUnknownSlashCommand(text) {
-			break
-		}
-		if !m.isCompacting && !m.runStreaming() && m.editor.OnSubmit != nil {
-			m.editor.Clear()
-			m.editor.OnSubmit(text)
-			m.tuiInst.Render()
-			return nil
-		}
-		m.editor.AddToHistory(text)
-		m.editor.SetText("")
-		m.editor.ClearPastes()
-		// Mirrors upstream handleFollowUp: during compaction only extension
-		// commands run and anything else queues for after it; while a run is
-		// active, prompt(text, { streamingBehavior: "followUp" }) runs an
-		// extension command or queues the text as a follow-up; otherwise
-		// the follow-up key acts like Enter.
-		trimmed := widthx.JSTrim(text)
-		switch {
-		case m.isExtensionCommand(trimmed) && (m.isCompacting || m.runStreaming()):
-			m.dispatchSlash(ctx, trimmed)
-		case m.isCompacting:
-			m.compactionQueue = append(m.compactionQueue, compactionQueuedMessage{text: trimmed, mode: compactionQueueFollowUp})
-			m.showStatus("Queued message for after compaction")
-			m.updatePendingMessagesDisplay()
-		case m.runStreaming():
-			m.promptUserInput(ctx, trimmed, nil, true, extension.InputSourceUser, true)
-		default:
-			m.handleSubmit(ctx, trimmed)
-		}
-		m.tuiInst.Render()
+		m.deliverEditorMessage(ctx, true)
 
 	case outcomeDequeue:
 		// Alt+Up: restore all queued messages to the editor. This must
@@ -1304,6 +1269,44 @@ func (m *InteractiveMode) handleEditorAction(ctx context.Context, action keyActi
 	}
 	m.tuiInst.RequestRender()
 	return nil
+}
+
+// deliverEditorMessage submits the editor draft through the explicit steering
+// or follow-up key. Both keys act as regular submit while idle; while a run is
+// active, steering is delivered after the current tool batch and a follow-up
+// after the run has no more tool calls or steering messages.
+func (m *InteractiveMode) deliverEditorMessage(ctx context.Context, followUp bool) {
+	text := widthx.JSTrim(m.editor.GetExpandedText())
+	if text == "" || m.rejectUnknownSlashCommand(text) {
+		return
+	}
+	if !m.isCompacting && !m.runStreaming() && m.editor.OnSubmit != nil {
+		m.editor.Clear()
+		m.editor.OnSubmit(text)
+		m.tuiInst.Render()
+		return
+	}
+	m.editor.AddToHistory(text)
+	m.editor.SetText("")
+	m.editor.ClearPastes()
+	trimmed := widthx.JSTrim(text)
+	queueMode := compactionQueueSteer
+	if followUp {
+		queueMode = compactionQueueFollowUp
+	}
+	switch {
+	case m.isExtensionCommand(trimmed) && (m.isCompacting || m.runStreaming()):
+		m.dispatchSlash(ctx, trimmed)
+	case m.isCompacting:
+		m.compactionQueue = append(m.compactionQueue, compactionQueuedMessage{text: trimmed, mode: queueMode})
+		m.showStatus("Queued message for after compaction")
+		m.updatePendingMessagesDisplay()
+	case m.runStreaming():
+		m.promptUserInput(ctx, trimmed, nil, followUp, extension.InputSourceUser, true)
+	default:
+		m.handleSubmit(ctx, trimmed)
+	}
+	m.tuiInst.Render()
 }
 
 // submit runs what Enter does with the editor's trimmed text once the editor

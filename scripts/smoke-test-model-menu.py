@@ -98,7 +98,7 @@ def run(binary, label, wsl_environment):
                 page = read_until(lambda data: board_position(data) > shown, "next shortcuts page")
                 shortcuts += visible_text(page)
             alt = b"Option" if sys.platform == "darwin" else b"Alt"
-            for key in (b"Ctrl+-", b"Ctrl+Z", alt + b"+Q", b"Ctrl+V", alt + b"+P/Ctrl+L"):
+            for key in (b"Ctrl+-", b"Ctrl+Z", alt + b"+M", alt + b"+Q", b"Ctrl+V", alt + b"+P/Ctrl+L"):
                 assert key in shortcuts, f"{label}: missing shared shortcut {key!r}"
             send(b"\x1b")
             read_until(lambda data: b"\x1b[?1049l" in data, "restore main screen after shortcuts")

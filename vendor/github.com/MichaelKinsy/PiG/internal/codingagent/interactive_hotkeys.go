@@ -60,6 +60,7 @@ func hotkeysMarkdown(shortcuts []extension.ExtensionShortcut) string {
 	row("Toggle thinking block visibility", "app.thinking.toggle")
 	row("Edit message in external editor", "app.editor.external")
 	row("Copy selection or last assistant message", "app.message.copy")
+	row("Steer the current run", "app.message.steer")
 	row("Queue follow-up message", "app.message.followUp")
 	row("Restore queued messages", "app.message.dequeue")
 	row("Paste files on macOS, images, or text from clipboard", "app.clipboard.pasteImage")

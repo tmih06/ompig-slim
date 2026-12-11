@@ -21,6 +21,7 @@ const (
 	AppSessionToggleNamedFilter AppKeybinding = "app.session.toggleNamedFilter"
 	AppEditorExternal           AppKeybinding = "app.editor.external"
 	AppMessageCopy              AppKeybinding = "app.message.copy"
+	AppMessageSteer             AppKeybinding = "app.message.steer" // ompig-slim
 	AppMessageFollowUp          AppKeybinding = "app.message.followUp"
 	AppMessageDequeue           AppKeybinding = "app.message.dequeue"
 	AppClipboardPasteImage      AppKeybinding = "app.clipboard.pasteImage"
@@ -65,6 +66,7 @@ var appKeybindingIDs = []AppKeybinding{
 	AppSessionToggleNamedFilter,
 	AppEditorExternal,
 	AppMessageCopy,
+	AppMessageSteer,
 	AppMessageFollowUp,
 	AppMessageDequeue,
 	AppClipboardPasteImage,

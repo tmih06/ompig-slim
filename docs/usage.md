@@ -47,6 +47,7 @@ appended to the conversation rather than rewriting its cached prefix.
 | `Ctrl+-` | undo an editor change |
 | `Ctrl+V` | paste from the clipboard |
 | `Shift+Tab` | cycle thinking level |
+| `Alt+M` | steer the current run before its next model request |
 | `Ctrl+Q` | queue a follow-up behind the current task |
 | `Alt+Q` | restore queued messages to the editor |
 | `Alt+W` | fold the task/quota widget to its border control |
@@ -57,9 +58,10 @@ appended to the conversation rather than rewriting its cached prefix.
 | `Ctrl+C` while idle | clear a non-empty prompt; press again quickly to exit |
 
 Default shortcuts are the same on every OS. Your `~/.pi/agent/keybindings.json`
-overrides still apply. macOS calls the Alt key Option. Terminal key mappings can
-intercept shortcuts before the application receives them. Ctrl+Z requests process
-suspension; native Windows reports that suspension is unsupported.
+overrides still apply; the steering action ID is `app.message.steer`. macOS calls
+the Alt key Option. Terminal key mappings can intercept shortcuts before the
+application receives them. Ctrl+Z requests process suspension; native Windows
+reports that suspension is unsupported.
 
 Mistral browser sign-in supports multiple accounts and displays the account email when available.
 Repeat `/login` for each account; list them with `ompig-slim auth accounts --provider mistral` and
