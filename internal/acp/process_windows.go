@@ -17,7 +17,7 @@ import (
 // suspended, joins a job object before it can spawn descendants, and then
 // resumes. The job handle remains valid after the harness exits, so cleanup
 // can still terminate a pipe-holding grandchild.
-var harnessJobs sync.Map // pid -> windows.Handle
+var harnessJobs sync.Map // *os.Process -> windows.Handle
 
 var ntResumeProcess = windows.NewLazySystemDLL("ntdll.dll").NewProc("NtResumeProcess")
 
@@ -54,7 +54,7 @@ func attachHarnessProcessTree(cmd *exec.Cmd) error {
 	if err != nil {
 		return errors.Join(err, windows.CloseHandle(job))
 	}
-	harnessJobs.Store(cmd.Process.Pid, job)
+	harnessJobs.Store(cmd.Process, job)
 	return nil
 }
 
@@ -62,7 +62,7 @@ func killHarnessProcessTree(p *os.Process) error {
 	if p == nil {
 		return nil
 	}
-	if value, ok := harnessJobs.LoadAndDelete(p.Pid); ok {
+	if value, ok := harnessJobs.LoadAndDelete(p); ok {
 		job := value.(windows.Handle)
 		err := windows.TerminateJobObject(job, 1)
 		closeErr := windows.CloseHandle(job)

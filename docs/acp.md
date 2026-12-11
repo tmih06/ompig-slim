@@ -224,6 +224,13 @@ platform adaptations used throughout ompig-slim.
 
 - Imported multi-account pools are implemented for Claude Code and
   Antigravity only. Codex, Devin, and OpenCode use their ambient CLI sign-in.
+  Harnesses do not inherit API-key or token environment variables from
+  ompig-slim, so an environment-only sign-in belongs in the harness's own
+  persistent profile or an explicit `OMPIG_ACP_<ID>` wrapper.
+- Token refresh remains harness-owned. Using the same imported account
+  simultaneously in two ompig-slim instances, or in the original harness CLI,
+  can race a rotating refresh token because those harness processes do not
+  share ompig-slim's import transaction.
 - Rotation cannot replay a failure after answer content or accepted harness
   tool work, even when that work had no visible stream content.
 - Model rosters are not yet probed separately for every imported account.

@@ -373,10 +373,11 @@ type profileRollbackFile struct {
 	Present bool   `json:"present"`
 }
 
-// installAccountImport writes the profile's known files atomically and its
-// non-secret ownership marker last. A failed re-import never removes the
-// previously working profile: every file replacement is atomic, and the
-// marker is the only ownership proof reconciliation trusts.
+// installAccountImport writes the profile's known files atomically behind a
+// transaction marker, then turns that marker into clean ownership state when
+// the credential row commits. A failed re-import never removes the previously
+// working profile: every file replacement is atomic, and the marker is the
+// only ownership proof reconciliation trusts.
 func installAccountImport(harnessID string, profile accountProfile, copies []profileCopy, identity accountIdentity, hook accountInstallHook) (ai.Credential, error) {
 	if hook != nil {
 		if err := hook(profile.key); err != nil {
@@ -657,37 +658,10 @@ func copyAccountProfile(dir string, copies []profileCopy, state []byte) error {
 }
 
 func writePrivateFile(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	if err := privatefs.EnsurePrivateDir(dir); err != nil {
+	if err := privatefs.EnsurePrivateDir(filepath.Dir(path)); err != nil {
 		return err
 	}
-	temp, err := os.CreateTemp(dir, ".acp-profile-*")
-	if err != nil {
-		return err
-	}
-	cleanup := func(cause error) error {
-		closeErr := temp.Close()
-		if errors.Is(closeErr, fs.ErrClosed) {
-			closeErr = nil
-		}
-		return errors.Join(cause, closeErr, os.Remove(temp.Name()))
-	}
-	if err := privatefs.RestrictFile(temp); err != nil {
-		return cleanup(err)
-	}
-	if _, err := temp.Write(data); err != nil {
-		return cleanup(err)
-	}
-	if err := temp.Sync(); err != nil {
-		return cleanup(err)
-	}
-	if err := temp.Close(); err != nil {
-		return cleanup(err)
-	}
-	if err := os.Rename(temp.Name(), path); err != nil {
-		return errors.Join(err, os.Remove(temp.Name()))
-	}
-	return privatefs.SyncDir(dir)
+	return privatefs.WriteFileAtomic(path, data, 0o600, nil)
 }
 
 // credentialEnv is the provider-auth hook that scopes one request to an
