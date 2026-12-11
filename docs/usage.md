@@ -12,12 +12,17 @@ cd ~/code/thing && ompig-slim    # then /login, or export OPENAI_API_KEY
 | `ompig-slim "list the failing tests"` | start interactive with an opening prompt |
 | `ompig-slim -p "review this diff"` | print one answer and exit |
 | `ompig-slim --mode json` / `--mode rpc` | JSONL event stream, or an RPC loop over stdio |
+| `ompig-slim --version` | print the pinned upstream Pi version for launcher probes |
+| `ompig-slim version` | print the ompig-slim, PiG, and upstream Pi identities |
 | `ompig-slim -c` / `-r` / `--session <id>` | continue the last session, pick one, open by id |
 | `ompig-slim --model openai/gpt-4o:high` | pick `provider/id` with a thinking level |
 | `ompig-slim --model @review` | run on a saved [model role](model-roles.md) |
 | `ompig-slim --list-models` | refresh and list available models, including [custom models](custom-models.md) |
 | `ompig-slim @src/a.ts "explain"` | attach files or images to the prompt |
 | `ompig-slim --tools read,grep,find` | restrict the tool set for one run ([selection rules](tool-selection.md)) |
+
+`PIG_VERSION_FORMAT=harness ompig-slim --version` prints the ompig-slim release instead of the Pi-facing
+probe version. Self-update uses that harness identity; T3 Code and other Pi launchers should use the plain form.
 
 In the interactive prompt, type `@diagram.png` or `@"screenshots/error state.png"`
 to attach a local image in the same submission. The Read tree shows whether
@@ -42,6 +47,7 @@ appended to the conversation rather than rewriting its cached prefix.
 | `Ctrl+-` | undo an editor change |
 | `Ctrl+V` | paste from the clipboard |
 | `Shift+Tab` | cycle thinking level |
+| `Alt+M` | steer the current run before its next model request |
 | `Ctrl+Q` | queue a follow-up behind the current task |
 | `Alt+Q` | restore queued messages to the editor |
 | `Alt+W` | fold the task/quota widget to its border control |
@@ -51,10 +57,12 @@ appended to the conversation rather than rewriting its cached prefix.
 | `Ctrl+C` while working | clear a non-empty prompt; press again quickly with an empty prompt to interrupt |
 | `Ctrl+C` while idle | clear a non-empty prompt; press again quickly to exit |
 
-Default shortcuts are the same on every OS. Your `~/.pi/agent/keybindings.json`
-overrides still apply. macOS calls the Alt key Option. Terminal key mappings can
-intercept shortcuts before the application receives them. Ctrl+Z requests process
-suspension; native Windows reports that suspension is unsupported.
+Default shortcuts are the same on every OS. When messages are queued, the queue
+hint shows the current steering key. `~/.pi/agent/keybindings.json` overrides
+still apply; the steering action ID is `app.message.steer`. macOS calls the Alt
+key Option. Terminal key mappings can intercept shortcuts before the application
+receives them. Ctrl+Z requests process suspension; native Windows reports that
+suspension is unsupported.
 
 Mistral browser sign-in supports multiple accounts and displays the account email when available.
 Repeat `/login` for each account; list them with `ompig-slim auth accounts --provider mistral` and

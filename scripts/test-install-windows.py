@@ -772,7 +772,8 @@ def main():
             parser.error(f"--binary architecture {binary_arch!r} does not match Windows architecture {expected_arch!r}")
         BINARY_ARCH = binary_arch
         POWERSHELL = power_shell_executable()
-        version = subprocess.run([str(BINARY), "--version"], text=True, capture_output=True, errors="replace", timeout=30)
+        version = subprocess.run([str(BINARY), "--version"], env={**os.environ, "PIG_VERSION_FORMAT": "harness"},
+                                 text=True, capture_output=True, errors="replace", timeout=30)
         if version.returncode != 0:
             parser.error(f"--binary did not run on this Windows host: {version.stderr.strip()}")
         BINARY_VERSION = version.stdout.strip()

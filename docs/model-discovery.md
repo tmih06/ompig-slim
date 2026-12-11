@@ -65,6 +65,19 @@ rejections), zero out token costs for `-free`/`-vibe-free` IDs, and fall back
 to the bundled catalog before the first successful fetch. The roster is scoped
 per account/key and endpoint and restored offline from `models-store.json`.
 
+OpenCode Free and OpenCode Go use the public v2 model rosters published by
+OpenCode's inference gateway. OpenCode Free keeps only tool-calling chat rows
+whose text prices are explicitly zero and whose published cache and
+context-tier prices are also zero; OpenCode Go keeps the gateway's runnable
+chat rows. Endpoint metadata supplies each row's wire transport, endpoint,
+context and output limits, cost, modalities, reasoning levels, and
+compatibility flags. A row whose preferred transport is unsupported
+falls back to another supported transport it publishes; rows with no supported
+transport stay absent. Models removed by OpenCode stop appearing after a
+successful refresh. The roster is public and endpoint-scoped rather than
+account-specific, so an invalid Go credential does not hide the list, although
+inference still requires a valid credential.
+
 The ClinePass catalog omits `cline-free/` promotions. [Cline reserves those
 models for its IDE extension and CLI](https://docs.cline.bot/getting-started/free-models#api-access).
 
@@ -94,10 +107,11 @@ Discovery failures, malformed responses, and cancelled work do not erase a
 valid cached roster.
 
 Account-scoped cache identity includes the provider and account scope. Switching
-accounts must not restore another account's model list. Catalog snapshots contain
-model metadata and opaque scope identifiers, not credentials or account emails.
-Credential refresh stays with the existing credential owner, including the
-broker when configured.
+accounts must not restore another account's model list. Public endpoint rosters
+such as OpenCode's are endpoint-scoped instead because every credential sees the
+same catalog. Catalog snapshots contain model metadata and opaque scope
+identifiers, not credentials or account emails. Credential refresh stays with
+the existing credential owner, including the broker when configured.
 
 ## Limits
 

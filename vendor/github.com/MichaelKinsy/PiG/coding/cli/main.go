@@ -125,13 +125,13 @@ func selfUpdateVersion() string {
 	return Version
 }
 
-// cliVersionString is the `pig --version` output.
+// cliVersionString is the `ompig-slim --version` output.
 func cliVersionString() string {
-	// pig divergence (D63): --version defaults to PiG's composite version; the product-neutral PIG_VERSION_FORMAT=pi opt-in exposes the pinned Pi package version, which is what `pi --version` prints, for Pi-compatible launchers.
-	if os.Getenv("PIG_VERSION_FORMAT") == "pi" { //perf:ok --version runs once at process start
-		return UpstreamPackageVersion
+	// ompig-slim presents itself as Pi to launchers that probe `pi --version`; the harness release stays available for self-update.
+	if os.Getenv("PIG_VERSION_FORMAT") == "harness" { //perf:ok --version runs once at process start
+		return Version
 	}
-	return Version
+	return UpstreamPackageVersion
 }
 
 // versionString returns pig's self-identification string for help

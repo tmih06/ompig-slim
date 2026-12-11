@@ -5,31 +5,24 @@ import (
 	"testing"
 )
 
-// TestModelOverlayThemePreservesTranscript checks the OMP default palette is a
-// detached projection, never a global transcript/theme mutation. Both render
-// modes must remain valid after a user changes terminal color capabilities.
-func TestModelOverlayThemePreservesTranscript(t *testing.T) {
+// TestModelOverlayThemeUsesActiveTheme pins one palette across transcript,
+// model browser, role tracks, and footer. Model chrome is ordinary TUI chrome,
+// not a separate Titanium surface over the stock dark or system themes.
+func TestModelOverlayThemeUsesActiveTheme(t *testing.T) {
 	original := ActiveTheme()
 	defer SetThemeInstance(original)
 	for _, mode := range []TerminalColorMode{TerminalColorModeTrueColor, TerminalColorMode256} {
 		stock := &Theme{Name: "dark", mode: mode, ownAppearance: "dark", fgAnsi: maps.Clone(original.fgAnsi), bgAnsi: maps.Clone(original.bgAnsi), dimTokens: maps.Clone(original.dimTokens)}
 		stock.populateFields()
 		SetThemeInstance(stock)
-		active := ActiveTheme()
-		before := active.Accent
-		got := modelOverlayTheme()
-		color, _ := ParseColor("#00b4ff")
-		if got.Accent != ForegroundAnsi(color, active.GetColorMode()) {
-			t.Fatalf("wrong OMP accent: %q", got.Accent)
+		if modelOverlayTheme() != ActiveTheme() {
+			t.Fatal("stock theme was replaced by a separate model palette")
 		}
-		if ActiveTheme() != active || active.Accent != before {
-			t.Fatal("model rendering mutated the transcript theme")
+		if got, want := modelOverlayTheme().Accent, ActiveTheme().Accent; got != want {
+			t.Fatalf("model accent %q != active accent %q", got, want)
 		}
-		if modelOverlayTheme() != got {
-			t.Fatal("immutable projection was rebuilt")
-		}
-		// The track must use supported tokens even without OMP-specific theme keys.
-		custom := &Theme{Name: "user-theme", SourcePath: "/fixture/theme.json", mode: mode, ownAppearance: "dark", fgAnsi: maps.Clone(active.fgAnsi), bgAnsi: maps.Clone(active.bgAnsi), dimTokens: maps.Clone(active.dimTokens)}
+
+		custom := &Theme{Name: "user-theme", SourcePath: "/fixture/theme.json", mode: mode, ownAppearance: "dark", fgAnsi: maps.Clone(original.fgAnsi), bgAnsi: maps.Clone(original.bgAnsi), dimTokens: maps.Clone(original.dimTokens)}
 		custom.populateFields()
 		SetThemeInstance(custom)
 		if modelOverlayTheme() != ActiveTheme() {

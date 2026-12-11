@@ -305,6 +305,7 @@ func (r *ModelRegistry) codexRefreshAccounts(ctx context.Context, providerID str
 			return nil, true, err
 		}
 		var targets []codexRefreshAccount
+		seenScopes := map[string]bool{}
 		for _, info := range infos {
 			if info.ProviderID != providerID {
 				continue
@@ -314,9 +315,10 @@ func (r *ModelRegistry) codexRefreshAccounts(ctx context.Context, providerID str
 				return nil, true, err
 			}
 			scope := provider.ModelCatalog.Scope(provider.BaseURL, credential)
-			if scope.ID == "" {
+			if scope.ID == "" || seenScopes[scope.ID] {
 				continue
 			}
+			seenScopes[scope.ID] = true
 			var key *string
 			if info.AccountKey != nil {
 				copy := *info.AccountKey
@@ -326,6 +328,9 @@ func (r *ModelRegistry) codexRefreshAccounts(ctx context.Context, providerID str
 		}
 		if len(targets) == 0 {
 			if scopeID := r.envAPIKeyCatalogScopeID(ctx, provider); scopeID != "" {
+				return []codexRefreshAccount{{scopeID: scopeID}}, false, nil
+			}
+			if scopeID := provider.ModelCatalog.Scope(provider.BaseURL, nil).ID; scopeID != "" {
 				return []codexRefreshAccount{{scopeID: scopeID}}, false, nil
 			}
 		}

@@ -16,7 +16,7 @@ type endpointProvider interface {
 }
 
 func (p *openAIProvider) endpointModel() *Model {
-	return &Model{ID: p.cfg.Model, ProviderMeta: ProviderMetadata{ProviderID: p.cfg.ProviderID, API: APIOpenAICompletions, BaseURL: p.cfg.BaseURL}}
+	return endpointSelectedModel(p.cfg.ModelMetadata, p.cfg.Model, p.cfg.ProviderID, APIOpenAICompletions, p.cfg.BaseURL)
 }
 
 func (p *openAIProvider) endpointEnv() ProviderEnv { return p.cfg.Env }
@@ -31,7 +31,7 @@ func (p *openAIProvider) withEndpoint(baseURL string) Provider {
 }
 
 func (p *openAIResponsesProvider) endpointModel() *Model {
-	return &Model{ID: p.cfg.Model, ProviderMeta: ProviderMetadata{ProviderID: p.cfg.ProviderID, API: APIOpenAIResponses, BaseURL: p.cfg.BaseURL}}
+	return endpointSelectedModel(p.cfg.ModelMetadata, p.cfg.Model, p.cfg.ProviderID, APIOpenAIResponses, p.cfg.BaseURL)
 }
 
 func (p *openAIResponsesProvider) endpointEnv() ProviderEnv { return p.cfg.Env }
@@ -46,7 +46,23 @@ func (p *openAIResponsesProvider) withEndpoint(baseURL string) Provider {
 }
 
 func (p *anthropicProvider) endpointModel() *Model {
-	return &Model{ID: p.cfg.Model, ProviderMeta: ProviderMetadata{ProviderID: p.cfg.ProviderID, API: APIAnthropicMessages, BaseURL: p.cfg.BaseURL}}
+	return endpointSelectedModel(p.cfg.ModelMetadata, p.cfg.Model, p.cfg.ProviderID, APIAnthropicMessages, p.cfg.BaseURL)
+}
+
+// endpointSelectedModel is the catalog model a per-model provider serves, with
+// the endpoint identity its configuration owns. Constructor wrappers read the
+// selected model's display name, capabilities and compatibility metadata, not
+// merely its endpoint.
+func endpointSelectedModel(metadata *Model, id, providerID string, api API, baseURL string) *Model {
+	model := cloneAccountModel(metadata)
+	if model == nil {
+		model = &Model{}
+	}
+	model.ID = id
+	model.ProviderMeta.ProviderID = providerID
+	model.ProviderMeta.API = api
+	model.ProviderMeta.BaseURL = baseURL
+	return model
 }
 
 func (p *anthropicProvider) endpointEnv() ProviderEnv { return p.cfg.Env }

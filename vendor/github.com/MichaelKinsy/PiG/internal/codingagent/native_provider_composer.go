@@ -400,7 +400,8 @@ func (r *ModelRegistry) composeProvider(base *ai.ModelsProvider, extension *Prov
 		if configured {
 			for i, model := range models {
 				entry := NativeModelEntry(model)
-				if config.OAuth == nil || config.OAuth.Kind != "radius" {
+				endpointOwned := model.Catalog != nil && model.Catalog.Source == "endpoint"
+				if !endpointOwned && (config.OAuth == nil || config.OAuth.Kind != "radius") {
 					entry.BaseURL = firstModelValue(config.BaseURL, entry.BaseURL)
 				}
 				entry.Compat = mergeCompat((*providerCompat)(entry.Compat), config.Compat)

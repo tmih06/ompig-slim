@@ -12,6 +12,7 @@ import select
 import signal
 import struct
 import subprocess
+import sys
 import tempfile
 import termios
 import threading
@@ -31,10 +32,16 @@ class ModelServer(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        if body["messages"][-1]["role"] == "tool":
+        wire_messages = json.dumps(body["messages"])
+        if "STEER_WHILE_WORKING" in wire_messages:
+            delta, finish = {"role": "assistant", "content": "Steered"}, "stop"
+        elif body["messages"][-1]["role"] == "tool":
             delta, finish = {"role": "assistant", "content": "Done"}, "stop"
         else:
-            command = ": > .pig-faux-tool-started; sleep 45"
+            if "wait for release" in wire_messages:
+                command = ": > .pig-faux-tool-started; until [ -f .pig-faux-tool-release ]; do sleep 0.05; done"
+            else:
+                command = ": > .pig-faux-tool-started; sleep 45"
             delta = {"role": "assistant", "tool_calls": [{"index": 0, "id": "interrupt-call", "type": "function",
                 "function": {"name": "bash", "arguments": json.dumps({"command": command})}}]}
             finish = "tool_calls"
@@ -96,12 +103,12 @@ def wait_screen(process, master, screen, captured, predicate, label, timeout=8):
     raise AssertionError(f"{label}; exit={process.poll()}\nscreen:\n{screen.text()}\ntail:{bytes(captured[-2500:])!r}")
 
 
-def start_work(process, master, screen, captured, root):
+def start_work(process, master, screen, captured, root, prompt=b"Run: sleep for a while"):
     wait_screen(process, master, screen, captured, lambda text: "interactive-ready" in captured.decode(errors="ignore"), "startup")
     marker = root / ".pig-faux-tool-started"
     if marker.exists():
         marker.unlink()
-    os.write(master, b"Run: sleep for a while\r")
+    os.write(master, prompt + b"\r")
     end = time.monotonic() + 8
     while time.monotonic() < end and not marker.exists():
         pump(process, master, screen, captured, 0.05)
@@ -174,6 +181,33 @@ def escape_case(binary, port):
             os.close(master)
 
 
+def steer_case(binary, port):
+    with tempfile.TemporaryDirectory(prefix="omp-steer-key-") as directory:
+        root = Path(directory)
+        process, master, screen, captured = launch(binary, root, port)
+        try:
+            start_work(process, master, screen, captured, root, b"Run: wait for release")
+            steer_hint = "Option+M steers immediately" if sys.platform == "darwin" else "Alt+M steers immediately"
+            draft = b"STEER_WHILE_WORKING"
+            os.write(master, draft)
+            wait_screen(process, master, screen, captured,
+                        lambda text: draft.decode() in text,
+                        "steering draft visible")
+            os.write(master, b"\x1bm")  # Alt+M
+            wait_screen(process, master, screen, captured,
+                        lambda text: "Steering: STEER_WHILE_WORKING" in text and steer_hint in text,
+                        "Alt+M queues steering with the queue steering hint")
+            (root / ".pig-faux-tool-release").write_text("")
+            wait_screen(process, master, screen, captured,
+                        lambda text: "Steered" in text,
+                        "steering reaches the next model request")
+            if process.poll() is not None:
+                raise AssertionError(f"Alt+M exited the TUI: {process.returncode}")
+        finally:
+            finish(process, master, screen, captured)
+            os.close(master)
+
+
 def ctrl_c_case(binary, port):
     with tempfile.TemporaryDirectory(prefix="omp-interrupt-ctrlc-") as directory:
         root = Path(directory)
@@ -211,12 +245,13 @@ def main():
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
+        steer_case(binary, server.server_port)
         escape_case(binary, server.server_port)
         ctrl_c_case(binary, server.server_port)
     finally:
         server.shutdown()
         server.server_close()
-    print("PASS interrupt-keys: double Escape and double Ctrl+C interrupt; single presses do not; prompt clear wins; TUI stays alive")
+    print("PASS interrupt-keys: the queued-message line shows the Alt+M steering hint; Alt+M steering reaches the model; double Escape and double Ctrl+C interrupt; single presses do not; prompt clear wins; TUI stays alive")
 
 
 if __name__ == "__main__":

@@ -36,4 +36,12 @@ func BenchmarkModelCatalog(b *testing.B) {
 			runtime.KeepAlive(model)
 		}
 	})
+	b.Run("HubCatalogItems", func(b *testing.B) {
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			available, all := registry.hubCatalogItems(b.Context(), nil)
+			runtime.KeepAlive(available)
+			runtime.KeepAlive(all)
+		}
+	})
 }

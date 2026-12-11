@@ -39,6 +39,23 @@ func (compat *OpenAICompat) UnmarshalJSON(data []byte) error {
 	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
 		return nil
 	}
+	// Newer catalogs write supportsTemperature as boolean | "effort-none".
+	// PiG's request builders expose only the boolean capability, so the
+	// conditional form projects conservatively to false; temperature is then
+	// omitted rather than sent on a route that may reject it.
+	if orderedjson.IsObject(data) {
+		if object, err := orderedjson.Parse(data); err == nil {
+			if raw, present := object.Get("supportsTemperature"); present {
+				var mode string
+				if json.Unmarshal(raw, &mode) == nil && mode == "effort-none" {
+					object.Set("supportsTemperature", json.RawMessage("false"))
+					if data, err = object.MarshalJSON(); err != nil {
+						return err
+					}
+				}
+			}
+		}
+	}
 	if err := json.Unmarshal(data, (*fields)(compat)); err != nil {
 		return err
 	}

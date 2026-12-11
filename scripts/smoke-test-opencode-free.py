@@ -20,17 +20,14 @@ CHAT_MODELS = {
     "big-pickle": "Big Pickle",
     "mimo-v2.6-flash-free": "MiMo-V2.6-Flash Free",
     "deepseek-v4.1-flash-free": "DeepSeek V4.1 Flash Free",
-    "glm-5.3-flash-free": "GLM-5.3-Flash Free",
     "iceman-free": "Iceman Free",
-    "inkling-2-small-free": "Inkling 2 Small Free",
-    "beam-free": "Beam Free",
-    "flint-40b-free": "Flint 40B Free",
-    "longcat-2.5-free": "LongCat 2.5 Free",
-    "hy4-flash-free": "Hy4 flash Free",
-    "nemotron-3-ultra-free": "Nemotron 3 Ultra Free",
-    "nemotron-3.5-lightning-free": "Nemotron 3.5 Lightning Free",
     "nemotron-3.5-super-vl-free": "Nemotron 3.5 Super VL Free",
-    "minimax-m3.1-flash-free": "MiniMax M3.1 Flash Free",
+    "nemotron-3.5-lightning-free": "Nemotron 3.5 Lightning Free",
+    "hy4-flash-free": "Hy4 flash Free",
+    "seaglass-alpha-free": "Seaglass Alpha Free",
+    "subq-savant-1.4-free": "SubQ Savant 1.4 Free",
+    "muse-ember-1.1-free": "Muse Ember 1.1 Free",
+    "flint-v1.1-free": "Flint 1.1 Free",
 }
 
 
@@ -70,7 +67,7 @@ def verify_model_hub(binary, root, env):
             os.write(master, b"\x15" + query)
             read_until(lambda data: query in data and name.encode() in data,
                        "OpenCode Free model row " + model)
-        print("PASS /model hub search displays all 14 chat models and Jev judge")
+        print("PASS /model hub search displays all 11 chat models and Jev judge")
     finally:
         process.terminate()
         try:
@@ -122,9 +119,6 @@ def main():
                              "Do not guess the contents."]
                 result = subprocess.run([str(binary), "--offline", *arguments], cwd=root,
                                         env=env, capture_output=True, text=True, timeout=240)
-                if model == "nemotron-3-ultra-free" and result.returncode != 0 and "Model is unavailable" in result.stderr:
-                    print("UNAVAILABLE nemotron-3-ultra-free: upstream rejects its documented route")
-                    continue
                 assert result.returncode == 0 and token in result.stdout, (model, result.stdout, result.stderr)
                 print("PASS live native read-tool round trip: " + model)
 

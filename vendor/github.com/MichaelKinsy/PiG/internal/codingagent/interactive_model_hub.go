@@ -49,7 +49,7 @@ func (m *InteractiveMode) showModelHub() {
 	// and login invalidate both together; role edits never repeat catalog work.
 	allItems := func() []tui.ModelSelectorItem {
 		if allSnapshot == nil {
-			availableSnapshot, allSnapshot = registry.hubCatalogItems(sm.Get().DisabledProviders)
+			availableSnapshot, allSnapshot = registry.hubCatalogItems(life, sm.Get().DisabledProviders)
 		}
 		return allSnapshot
 	}
@@ -57,7 +57,14 @@ func (m *InteractiveMode) showModelHub() {
 		allItems()
 		return availableSnapshot
 	}
-	refreshes := newHubRefreshQueue(m, life, registry, availableItems, func() []tui.ModelSelectorItem { allSnapshot = nil; return allItems() })
+	composeCatalog := func() ([]tui.ModelSelectorItem, []tui.ModelSelectorItem) {
+		return registry.hubCatalogItems(life, sm.Get().DisabledProviders)
+	}
+	publishCatalog := func(models, all []tui.ModelSelectorItem) {
+		availableSnapshot = models
+		allSnapshot = all
+	}
+	refreshes := newHubRefreshQueue(m, life, registry, availableItems, allItems, composeCatalog, publishCatalog)
 	var hub *tui.ModelHub
 	var h *tui.OverlayHandle
 	hub = tui.NewModelHub(tui.ModelHubConfig{

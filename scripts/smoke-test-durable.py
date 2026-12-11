@@ -725,7 +725,8 @@ def run(binary, worker=None, legacy=None):
     crash(binary)
     print("durable CLI: plain recovery, deduplication, status and tool isolation passed")
     resident(binary)
-    version = subprocess.check_output([binary, "--version"], text=True, timeout=10).strip()
+    version = subprocess.check_output([binary, "--version"], env={**os.environ, "PIG_VERSION_FORMAT": "harness"},
+                                      text=True, timeout=10).strip()
     assert version and version[0].isdigit(), version
     if worker:
         compaction(worker, binary)

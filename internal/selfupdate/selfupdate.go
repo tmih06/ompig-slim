@@ -620,6 +620,10 @@ func readInstalledVersion(ctx context.Context, executable string) (string, error
 			command.Env = append(command.Env, entry)
 		}
 	}
+	// --version is Pi-facing so launchers probing the executable see the pinned Pi
+	// version. Self-update compares ompig-slim releases instead; older binaries print
+	// that harness release for every non-"pi" value, newer ones honor this explicit opt-in.
+	command.Env = append(command.Env, "PIG_VERSION_FORMAT=harness")
 	output, err := command.Output()
 	if err != nil {
 		return "", err

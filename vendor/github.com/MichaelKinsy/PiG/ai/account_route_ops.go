@@ -79,41 +79,13 @@ func (r *AccountRouter) streamRoutes(ctx context.Context, outer *AssistantMessag
 			pushAccountSetupError(outer, model, err)
 			return
 		}
-		defer r.trackAccountAttempt(model, account, request)()
-		for refresh := range 2 {
-			attemptCtx, selection := r.attemptContext(ctx, account)
-			observed := newObservedResponse()
-			attemptCtx = withAccountResponseObserver(attemptCtx, observed.record)
-			stream, openErr := open(attemptCtx, selection, observed.record, refresh == 1)
-			if openErr != nil {
-				if context.Cause(ctx) != nil {
-					pushAccountSetupError(outer, model, AbortReason(ctx))
-					return
-				}
-				block := r.FailError(ctx, model, account, openErr, observed.get())
-				if block == nil {
-					pushAccountSetupError(outer, model, openErr)
-					return
-				}
-				previous = &accountFailure{account: account, scope: block.Scope}
-				lastFailure, lastSetupError = nil, openErr
-				break
-			}
-			if stream == nil {
-				pushAccountSetupError(outer, model, errors.New("provider returned no stream"))
-				return
-			}
-			outcome := r.driveAttempt(ctx, outer, model, account, request, stream, observed, refresh == 1)
-			lastFailure, lastSetupError = outcome.event, nil
-			switch {
-			case outcome.delivered:
-				return
-			case outcome.retryRefresh:
-				continue
-			case outcome.rotated:
-				previous = outcome.failure
-			}
-			break
+		step := r.streamAccountAttempt(ctx, outer, model, account, request, open)
+		if step.finished {
+			return
+		}
+		if step.rotated {
+			previous = step.failure
+			lastFailure, lastSetupError = step.event, step.setupError
 		}
 	}
 	earliest, err := r.nearestQuotaReset(ctx, model, candidates.accounts)
@@ -134,6 +106,54 @@ func (r *AccountRouter) streamRoutes(ctx context.Context, outer *AssistantMessag
 		return
 	}
 	pushAccountSetupError(outer, model, accountUnavailableError(model.ProviderID(), model.ModelID(), earliest, r.now()))
+}
+
+// accountStreamStep is what one account's streaming attempts decided. The attempt lifecycle
+// ends before the router rotates, so a completed rejection cannot hide the confirmed route.
+type accountStreamStep struct {
+	finished   bool
+	rotated    bool
+	failure    *accountFailure
+	event      *ErrorEvent
+	setupError error
+}
+
+func (r *AccountRouter) streamAccountAttempt(ctx context.Context, outer *AssistantMessageEventStream, model AnyModel, account *CredentialAccountInfo, request AccountRouteRequest, open AccountAttemptStream) accountStreamStep {
+	finishAttempt := r.trackAccountAttempt(model, account, request)
+	defer finishAttempt()
+	for refresh := range 2 {
+		attemptCtx, selection := r.attemptContext(ctx, account)
+		observed := newObservedResponse()
+		attemptCtx = withAccountResponseObserver(attemptCtx, observed.record)
+		stream, openErr := open(attemptCtx, selection, observed.record, refresh == 1)
+		if openErr != nil {
+			if context.Cause(ctx) != nil {
+				pushAccountSetupError(outer, model, AbortReason(ctx))
+				return accountStreamStep{finished: true}
+			}
+			block := r.FailError(ctx, model, account, openErr, observed.get())
+			if block == nil {
+				pushAccountSetupError(outer, model, openErr)
+				return accountStreamStep{finished: true}
+			}
+			return accountStreamStep{rotated: true, failure: &accountFailure{account: account, scope: block.Scope}, setupError: openErr}
+		}
+		if stream == nil {
+			pushAccountSetupError(outer, model, errors.New("provider returned no stream"))
+			return accountStreamStep{finished: true}
+		}
+		outcome := r.driveAttempt(ctx, outer, model, account, request, stream, observed, refresh == 1)
+		switch {
+		case outcome.delivered:
+			return accountStreamStep{finished: true}
+		case outcome.retryRefresh:
+			continue
+		case outcome.rotated:
+			return accountStreamStep{rotated: true, failure: outcome.failure, event: outcome.event}
+		}
+		break
+	}
+	return accountStreamStep{}
 }
 
 // accountStreamOutcome is what one attempt's event run decided.
@@ -324,6 +344,66 @@ func (outcome accountOneShotOutcome) success() bool {
 	return outcome.stopReason == string(StopReasonStop)
 }
 
+// accountOneShotStep is what one account's one-shot attempts decided. Its attempt lifecycle ends before the router rotates or returns.
+type accountOneShotStep[T any] struct {
+	value      T
+	done       bool
+	err        error
+	rotated    bool
+	failure    *accountFailure
+	lastValue  T
+	lastFailed bool
+	lastError  error
+}
+
+func routeAccountResultAttempt[T any](
+	ctx context.Context,
+	router *AccountRouter,
+	model AnyModel,
+	account *CredentialAccountInfo,
+	request AccountRouteRequest,
+	attempt func(context.Context, AccountSelection, AccountObserve, bool) (T, error),
+	adapt func(T) accountOneShotOutcome,
+) accountOneShotStep[T] {
+	finishAttempt := router.trackAccountAttempt(model, account, request)
+	defer finishAttempt()
+	for refresh := range 2 {
+		attemptCtx, selection := router.attemptContext(ctx, account)
+		observed := newObservedResponse()
+		attemptCtx = withAccountResponseObserver(attemptCtx, observed.record)
+		value, attemptErr := attempt(attemptCtx, selection, observed.record, refresh == 1)
+		if attemptErr != nil {
+			if err := context.Cause(ctx); err != nil {
+				return accountOneShotStep[T]{err: err}
+			}
+			block := router.FailError(ctx, model, account, attemptErr, observed.get())
+			if block == nil {
+				return accountOneShotStep[T]{err: attemptErr}
+			}
+			return accountOneShotStep[T]{rotated: true, failure: &accountFailure{account: account, scope: block.Scope}, lastError: attemptErr}
+		}
+		outcome := adapt(value)
+		if !outcome.failed() {
+			if outcome.success() {
+				router.pin(model.ProviderID(), model.ModelID(), account.AccountKey, request)
+			}
+			return accountOneShotStep[T]{value: value, done: true}
+		}
+		if outcome.output || context.Cause(ctx) != nil {
+			return accountOneShotStep[T]{value: value, done: true}
+		}
+		if shouldRetryWithRefresh(account, refresh == 1, observed.get()) {
+			continue
+		}
+		block := router.Fail(ctx, model, account, outcome.message, observed.get())
+		if block == nil {
+			return accountOneShotStep[T]{value: value, done: true}
+		}
+		return accountOneShotStep[T]{rotated: true, failure: &accountFailure{account: account, scope: block.Scope}, lastValue: value, lastFailed: true}
+	}
+	return accountOneShotStep[T]{}
+}
+
 // routeAccountResult drives one one-shot operation across the candidate accounts. A failed
 // attempt that produced no output rotates; one that produced any output is delivered unchanged.
 func routeAccountResult[T any](
@@ -363,44 +443,16 @@ func routeAccountResult[T any](
 		if err := router.setSessionAccount(ctx, model, account, request, candidates.usage); err != nil {
 			return zero, err
 		}
-		defer router.trackAccountAttempt(model, account, request)()
-		for refresh := range 2 {
-			attemptCtx, selection := router.attemptContext(ctx, account)
-			observed := newObservedResponse()
-			attemptCtx = withAccountResponseObserver(attemptCtx, observed.record)
-			value, attemptErr := attempt(attemptCtx, selection, observed.record, refresh == 1)
-			if attemptErr != nil {
-				if err := context.Cause(ctx); err != nil {
-					return zero, err
-				}
-				block := router.FailError(ctx, model, account, attemptErr, observed.get())
-				if block == nil {
-					return zero, attemptErr
-				}
-				previous = &accountFailure{account: account, scope: block.Scope}
-				last, lastFailed, lastError = zero, false, attemptErr
-				break
-			}
-			outcome := adapt(value)
-			if !outcome.failed() {
-				if outcome.success() {
-					router.pin(model.ProviderID(), model.ModelID(), account.AccountKey, request)
-				}
-				return value, nil
-			}
-			if outcome.output || context.Cause(ctx) != nil {
-				return value, nil
-			}
-			if shouldRetryWithRefresh(account, refresh == 1, observed.get()) {
-				continue
-			}
-			block := router.Fail(ctx, model, account, outcome.message, observed.get())
-			if block == nil {
-				return value, nil
-			}
-			previous = &accountFailure{account: account, scope: block.Scope}
-			last, lastFailed, lastError = value, true, nil
-			break
+		step := routeAccountResultAttempt(ctx, router, model, account, request, attempt, adapt)
+		if step.err != nil {
+			return zero, step.err
+		}
+		if step.done {
+			return step.value, nil
+		}
+		if step.rotated {
+			previous = step.failure
+			last, lastFailed, lastError = step.lastValue, step.lastFailed, step.lastError
 		}
 	}
 	earliest, err := router.nearestQuotaReset(ctx, model, candidates.accounts)

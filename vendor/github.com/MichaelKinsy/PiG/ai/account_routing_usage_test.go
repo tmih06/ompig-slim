@@ -71,6 +71,85 @@ func TestUsageRouteLearnsProviderAccessForUnlistedModel(t *testing.T) {
 	}
 }
 
+func confirmUnpinnedPlusRoute(t *testing.T, router *ai.AccountRouter, model *ai.Model, request ai.AccountRouteRequest) {
+	t.Helper()
+	attempt := func(ctx context.Context, selection ai.AccountSelection, observe ai.AccountObserve, force bool) (*ai.AssistantMessageEventStream, error) {
+		if *selection.AccountKey == "free" {
+			observe(ai.ProviderResponse{Status: 400})
+			return emptyErrorStream(fmt.Sprintf("The '%s' model is not supported when using Codex with a ChatGPT account.", model.ID)), nil
+		}
+		return partialErrorStream("provider failed after content"), nil
+	}
+
+	// Content confirms plus, while the later error leaves affinity unpinned so free is tried first again.
+	text, message := collectStream(t, router.StreamRoutes(t.Context(), model, request, attempt))
+	if text != "half" || message == nil || message.StopReason != ai.StopReasonError {
+		t.Fatalf("accepted content did not remain delivered after the later failure: %q %+v", text, message)
+	}
+}
+
+func TestUsageRouteRotationRevealsConfirmedAccountAfterFailedAttempt(t *testing.T) {
+	for _, operation := range []string{"stream", "images"} {
+		t.Run(operation, func(t *testing.T) {
+			store := newFakeAccountStore(accountInfo("openai-codex", keyOf("plus"), true), accountInfo("openai-codex", keyOf("free"), false))
+			for _, plan := range []string{"plus", "free"} {
+				store.put("openai-codex", keyOf(plan), ai.Credential{Type: ai.CredentialOAuth, Access: codexToken(plan)})
+			}
+			router := ai.NewAccountRouter(store)
+			now := time.Now()
+			router.SetClock(func() time.Time { return now })
+			model := okModel("openai-codex", "future-model-with-no-catalog-rule")
+			request := ai.AccountRouteRequest{SessionID: "rotation-visibility-session"}
+			confirmUnpinnedPlusRoute(t, router, model, request)
+
+			now = now.Add(2 * time.Minute)
+			rotationVisible := make(chan bool, 1)
+			detach := router.OnRotation(func(ai.AccountRotation) {
+				key, present := router.PeekRoutedAccountKey("openai-codex", request.SessionID, model.ID)
+				select {
+				case rotationVisible <- present && key != nil && *key == "plus":
+				default:
+				}
+			})
+			defer detach()
+			denial := fmt.Sprintf("The '%s' model is not supported when using Codex with a ChatGPT account.", model.ID)
+			switch operation {
+			case "stream":
+				attempt := func(ctx context.Context, selection ai.AccountSelection, observe ai.AccountObserve, force bool) (*ai.AssistantMessageEventStream, error) {
+					if *selection.AccountKey == "free" {
+						observe(ai.ProviderResponse{Status: 400})
+						return emptyErrorStream(denial), nil
+					}
+					return okStream(), nil
+				}
+				text, message := collectStream(t, router.StreamRoutes(t.Context(), model, request, attempt))
+				if text != "hello" || message == nil || message.StopReason != ai.StopReasonStop {
+					t.Fatalf("rotation did not finish on the sibling account: %q %+v", text, message)
+				}
+			case "images":
+				images, err := router.ImagesRoutes(t.Context(), model, request, func(ctx context.Context, selection ai.AccountSelection, observe ai.AccountObserve, force bool) (ai.AssistantImages, error) {
+					if *selection.AccountKey == "free" {
+						observe(ai.ProviderResponse{Status: 400})
+						return ai.AssistantImages{StopReason: ai.ImagesStopReasonError, ErrorMessage: denial}, nil
+					}
+					return ai.AssistantImages{StopReason: ai.ImagesStopReasonStop}, nil
+				})
+				if err != nil || images.StopReason != ai.ImagesStopReasonStop {
+					t.Fatalf("rotation did not finish on the sibling account: %+v %v", images, err)
+				}
+			}
+			select {
+			case visible := <-rotationVisible:
+				if !visible {
+					t.Fatal("completed failed attempt hid the confirmed account during rotation")
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("provider denial did not report a rotation")
+			}
+		})
+	}
+}
+
 func TestUsageRouteReportsExhaustedEligibleAccountsAsUnavailable(t *testing.T) {
 	store := newFakeAccountStore(accountInfo("openai-codex", keyOf("free"), true), accountInfo("openai-codex", keyOf("plus"), false))
 	store.put("openai-codex", keyOf("free"), ai.Credential{Type: ai.CredentialOAuth, Access: codexToken("free")})

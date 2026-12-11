@@ -263,6 +263,13 @@ func (p *openAIProvider) compatBool(getter func(*OpenAICompat) *bool, defaultVal
 	return defaultVal
 }
 
+// compatSupportsTemperature is the boolean temperature capability PiG's
+// request builders expose. Newer catalogs project conditional temperature
+// support to false at decode time.
+func compatSupportsTemperature(compat *OpenAICompat) bool {
+	return compat == nil || compat.SupportsTemperature == nil || *compat.SupportsTemperature
+}
+
 // maxTokensField returns "max_completion_tokens" (OpenAI standard) or "max_tokens" (compat).
 func (p *openAIProvider) maxTokensField() string {
 	return p.compat().MaxTokensField
@@ -314,7 +321,7 @@ func (p *openAIProvider) convertMessagesWithCompat(msgs []Message, grammarProps 
 	if err != nil {
 		return nil, err
 	}
-	if p.cfg.ProviderID == "opencode-go" {
+	if p.openCodeGoMapsReasoningToContent() {
 		for index := range out {
 			if out[index].Role == "assistant" && out[index].Reasoning != "" && out[index].ReasoningContent == nil {
 				out[index].ReasoningContent = new(out[index].Reasoning)
@@ -324,6 +331,17 @@ func (p *openAIProvider) convertMessagesWithCompat(msgs []Message, grammarProps 
 	}
 
 	return out, nil
+}
+
+// openCodeGoMapsReasoningToContent preserves the gateway's historical
+// reasoning scalar rewrite unless endpoint metadata selects another reasoning
+// field, such as structured reasoning_details.
+func (p *openAIProvider) openCodeGoMapsReasoningToContent() bool {
+	if p.cfg.ProviderID != openCodeGoProviderID {
+		return false
+	}
+	configured := p.cfg.Compat != nil && p.cfg.Compat.RequiresReasoningContentOnAssistantMessages != nil
+	return !configured || p.compatBool(func(c *OpenAICompat) *bool { return c.RequiresReasoningContentOnAssistantMessages }, false)
 }
 
 func (p *openAIProvider) Close() error { return nil }
@@ -1502,7 +1520,7 @@ func (p *openAIProvider) Stream(ctx context.Context, transcript TranscriptContex
 		}
 		fmt.Fprintf(os.Stderr, "openai.Stream: sending %d tools (tools=%d)\n", sent, len(tools))
 	}
-	if opts.TemperatureSet || opts.Temperature != 0 {
+	if (opts.TemperatureSet || opts.Temperature != 0) && compatSupportsTemperature(p.compat()) {
 		req.Temperature = new(opts.Temperature)
 	}
 	// max_tokens vs max_completion_tokens: upstream defaults to max_completion_tokens
@@ -2086,7 +2104,7 @@ func (p *openAIProvider) parseSSE(ctx context.Context, r io.Reader, builder *ass
 			} {
 				if reasoning.value != "" {
 					signature := reasoning.field
-					if p.cfg.ProviderID == "opencode-go" && signature == "reasoning" {
+					if p.openCodeGoMapsReasoningToContent() && signature == "reasoning" {
 						signature = "reasoning_content"
 					}
 					contentIndex := ensureThinkingBlock(signature)

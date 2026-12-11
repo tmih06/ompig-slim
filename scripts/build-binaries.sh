@@ -33,7 +33,8 @@ out="$(cd "$out" && pwd)"
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 
-# The same linked version reaches --version, the header, and self-update.
+# The linked harness version reaches the detailed version, the header, self-update,
+# and PIG_VERSION_FORMAT=harness --version; plain --version remains Pi-facing.
 ldflags='-s -w'
 if [[ -n "${VERSION:-}" ]]; then
     version="${VERSION#v}"

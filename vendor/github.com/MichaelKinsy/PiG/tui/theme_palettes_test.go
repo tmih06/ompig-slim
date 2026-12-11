@@ -2,7 +2,9 @@ package tui
 
 import (
 	"encoding/json"
+	"fmt"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -67,6 +69,119 @@ func TestOnlyCoreThemesAreBuiltin(t *testing.T) {
 	if registry.Get("titanium") != theme {
 		t.Fatal("custom theme was not registered")
 	}
+}
+
+// TestBuiltinThemesShareOnePaletteStructure keeps the default pair designed as
+// one tonal system instead of two collections of token-local hex colors. Dark
+// and light may tune the values in vars for contrast, but every rendered role
+// must reference the same palette slot, and the chromatic ANSI roles must move
+// with it. This is the guard against the scattered GitHub/terminal color mix
+// that made the defaults feel unrelated across surfaces.
+func TestBuiltinThemesShareOnePaletteStructure(t *testing.T) {
+	documents := map[string]map[string]any{}
+	for _, name := range []string{"dark", "light"} {
+		data, err := builtinThemes.ReadFile("theme_" + name + ".json")
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var document map[string]any
+		if err := json.Unmarshal(data, &document); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		documents[name] = document
+	}
+	dark, light := documents["dark"], documents["light"]
+	if !reflect.DeepEqual(dark["colors"], light["colors"]) {
+		t.Fatal("dark and light assign different palette variables to color roles")
+	}
+
+	vars, ok := dark["vars"].(map[string]any)
+	if !ok {
+		t.Fatal("dark vars are not an object")
+	}
+	lightVars, ok := light["vars"].(map[string]any)
+	if !ok {
+		t.Fatal("light vars are not an object")
+	}
+	if !reflect.DeepEqual(keysOf(vars), keysOf(lightVars)) {
+		t.Fatal("dark and light define different palette variables")
+	}
+
+	used := map[string]bool{}
+	var requirePaletteRefs func(path string, value any)
+	requirePaletteRefs = func(path string, value any) {
+		t.Helper()
+		switch value := value.(type) {
+		case map[string]any:
+			for key, member := range value {
+				requirePaletteRefs(path+"."+key, member)
+			}
+		case []any:
+			for index, member := range value {
+				requirePaletteRefs(fmt.Sprintf("%s[%d]", path, index), member)
+			}
+		case string:
+			if value == "" {
+				t.Fatalf("%s uses the terminal default instead of the palette", path)
+			}
+			if _, ok := vars[value]; !ok {
+				t.Fatalf("%s uses %q instead of a palette variable", path, value)
+			}
+			used[value] = true
+		default:
+			t.Fatalf("%s uses a non-palette value %#v", path, value)
+		}
+	}
+	for _, section := range []string{"colors", "export", "terminal"} {
+		requirePaletteRefs(section, dark[section])
+		requirePaletteRefs(section, light[section])
+	}
+	for name := range vars {
+		if !used[name] {
+			t.Fatalf("palette variable %q is unused", name)
+		}
+	}
+
+	colors, ok := dark["colors"].(map[string]any)
+	if !ok {
+		t.Fatal("dark colors are not an object")
+	}
+	for _, token := range []string{"accent", "borderAccent", "mdHeading", "mdListBullet", "bashMode", "statusLineSubagents"} {
+		if colors[token] != "accent" {
+			t.Fatalf("%s uses %v, want the shared accent slot", token, colors[token])
+		}
+	}
+
+	darkTerminal, ok := dark["terminal"].(map[string]any)
+	if !ok {
+		t.Fatal("dark terminal is not an object")
+	}
+	lightTerminal, ok := light["terminal"].(map[string]any)
+	if !ok {
+		t.Fatal("light terminal is not an object")
+	}
+	darkANSI, ok := darkTerminal["ansi"].([]any)
+	if !ok {
+		t.Fatal("dark terminal ansi is not an array")
+	}
+	lightANSI, ok := lightTerminal["ansi"].([]any)
+	if !ok {
+		t.Fatal("light terminal ansi is not an array")
+	}
+	for _, slot := range []int{1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14} {
+		if darkANSI[slot] != lightANSI[slot] {
+			t.Fatalf("ansi slot %d uses %v in dark and %v in light", slot, darkANSI[slot], lightANSI[slot])
+		}
+	}
+}
+
+func keysOf(values map[string]any) []string {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	return keys
 }
 
 // TestThemeSchemaAcceptsOMPSections covers the sections OMP writes that this
@@ -254,6 +369,33 @@ func TestDefaultThemeIsAPalette(t *testing.T) {
 		}
 	}
 	SetTerminalColorScheme("")
+}
+
+// TestBuiltinThemesCoverEveryToken keeps the default pair self-contained:
+// status, editor-mode, Markdown, syntax, background, and ANSI roles must all
+// come from the same palette rather than falling back token-by-token across
+// screens.
+func TestBuiltinThemesCoverEveryToken(t *testing.T) {
+	for _, name := range []string{"dark", "light"} {
+		theme, err := loadBuiltinThemeWithMode(name, TerminalColorModeTrueColor)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !theme.HasANSIPalette() {
+			t.Fatalf("%s has no ANSI palette", name)
+		}
+		for _, token := range ThemeColorTokens() {
+			if themeBackgroundTokens[token.Name] {
+				if ansi := theme.GetBgAnsi(token.Name); ansi == "" {
+					t.Fatalf("%s: %s has no background escape", name, token.Name)
+				}
+				continue
+			}
+			if ansi := theme.GetFgAnsi(token.Name); ansi == "" {
+				t.Fatalf("%s: %s has no foreground escape", name, token.Name)
+			}
+		}
+	}
 }
 
 // TestDefaultThemeResolvesThroughCoreRegistry covers default selection and

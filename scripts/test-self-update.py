@@ -15,6 +15,7 @@ self-updater relies on.
 
 Usage: scripts/test-self-update.py <path to ompig-slim>
 """
+import os
 import pathlib
 import shutil
 import subprocess
@@ -72,6 +73,7 @@ class SelfUpdateTests(unittest.TestCase):
             raise unittest.SkipTest("no release archive for this platform")
         cls.payload = pathlib.Path(cls.binary).read_bytes()
         cls.version = subprocess.run([cls.binary, "--version"], capture_output=True,
+                                     env={**os.environ, "PIG_VERSION_FORMAT": "harness"},
                                      text=True).stdout.strip()
 
     def setUp(self):
@@ -117,7 +119,7 @@ class SelfUpdateTests(unittest.TestCase):
                               env=self.env(**env), text=True, capture_output=True, timeout=180)
 
     def installed_version(self):
-        return self.run_binary("--version").stdout.strip()
+        return self.run_binary("--version", PIG_VERSION_FORMAT="harness").stdout.strip()
 
     def publish_newer(self, version="99.0.0"):
         self.server.publish(f"v{version}", release_fixture.archive_bytes(release_fixture.script_payload(version)),

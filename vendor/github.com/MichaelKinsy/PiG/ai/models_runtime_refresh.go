@@ -76,8 +76,11 @@ func (m *Models) Refresh(ctx context.Context, options ...ModelsRefreshOptions) M
 				return nil
 			}
 			credential, err := m.resolveRefreshCredential(signal, provider, stored, overrides)
-			if err != nil || credential == nil {
+			if err != nil {
 				return err
+			}
+			if credential == nil && (provider.ModelCatalog == nil || provider.ModelCatalog.Scope(provider.BaseURL, nil).ID == "") {
+				return nil
 			}
 			return m.runProviderRefreshPhase(provider, credential, true, opts.Force, generation, signal)
 		}

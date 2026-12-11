@@ -1523,7 +1523,7 @@ func (p *openAIResponsesProvider) Stream(ctx context.Context, transcript Transcr
 		// OpenAI Responses rejects max_output_tokens below 16 (earendil-works/pi#6265).
 		req.MaxOutputTokens = max(opts.MaxTokens, openAIResponsesMinOutputTokens)
 	}
-	if !omitUnsupportedFields && (opts.TemperatureSet || opts.Temperature != 0) {
+	if !omitUnsupportedFields && (opts.TemperatureSet || opts.Temperature != 0) && compatSupportsTemperature(p.cfg.Compat) {
 		req.Temperature = new(opts.Temperature)
 	}
 

@@ -454,7 +454,7 @@ target="$install_dir/ompig-slim"
 staged="$install_dir/.ompig-slim.new"
 cp "$extracted" "$staged"
 chmod 0755 "$staged"
-if ! output="$("$staged" --version 2>&1)"; then
+if ! output="$(PIG_VERSION_FORMAT=harness "$staged" --version 2>&1)"; then
     printf 'ompig-slim: %s did not run on this machine: %s\n' "$staged" "$output" >&2
     exit 1
 fi

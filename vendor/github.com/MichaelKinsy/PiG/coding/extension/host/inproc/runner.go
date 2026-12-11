@@ -1070,7 +1070,7 @@ var reservedKeybindings = map[string]struct{}{
 	"app.interrupt": {}, "app.clear": {}, "app.exit": {}, "app.suspend": {},
 	"app.thinking.cycle": {}, "app.model.cycleForward": {}, "app.model.cycleBackward": {},
 	"app.model.select": {}, "app.tools.expand": {}, "app.thinking.toggle": {},
-	"app.editor.external": {}, "app.message.copy": {}, "app.message.followUp": {},
+	"app.editor.external": {}, "app.message.copy": {}, "app.message.steer": {}, "app.message.followUp": {},
 	"tui.input.submit": {}, "tui.select.confirm": {}, "tui.select.cancel": {},
 	"tui.input.copy": {}, "tui.editor.deleteToLineEnd": {},
 }

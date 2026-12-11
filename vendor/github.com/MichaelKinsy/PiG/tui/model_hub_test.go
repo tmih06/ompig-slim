@@ -507,3 +507,33 @@ func TestModelHubRoleHintKeepsCycleAction(t *testing.T) {
 		t.Fatalf("wide footer lost available actions: %q", footer)
 	}
 }
+
+// TestModelHubMatchCounts projections proves the shared per-query count pass keeps
+// the exact provider/recent/unscoped semantics of the original per-entry scans,
+// including invalidation when a reload replaces the recent-model settings view.
+func TestModelHubMatchCounts(t *testing.T) {
+	config := modelroles.Config{ModelRoles: map[string]string{"default": "p/alpha"}, ModelRecent: []string{"p/alpha"}}
+	items := []ModelSelectorItem{{Provider: "p", ID: "alpha"}, {Provider: "p", ID: "alpine"}, {Provider: "q", ID: "other"}}
+	h := NewModelHub(ModelHubConfig{
+		Models: items, AllModels: items, Height: func() int { return 32 },
+		Snapshot: func() (modelroles.Config, map[string][]string) { return config.Clone(), nil },
+		Resolve:  func(selector string) (string, error) { return config.Resolve(selector, "p/alpha") },
+	})
+	h.browser.SetQuery("alp")
+	for entry, want := range map[hubScope]int{
+		{id: "all", label: "All models"}:       2,
+		{id: "recent", label: "Recently used"}: 1,
+		{id: "provider:p", provider: "p"}:      2,
+		{id: "provider:q", provider: "q"}:      0,
+		{id: "roles", label: "Roles"}:          2,
+	} {
+		if got := h.matchCount(entry); got != want {
+			t.Fatalf("%s count = %d, want %d", entry.id, got, want)
+		}
+	}
+	config.ModelRecent = []string{"p/alpine"}
+	h.reload()
+	if got := h.matchCount(hubScope{id: "recent"}); got != 1 {
+		t.Fatalf("recent count after reload = %d, want 1", got)
+	}
+}

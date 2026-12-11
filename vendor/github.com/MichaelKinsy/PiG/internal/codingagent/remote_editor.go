@@ -463,6 +463,7 @@ var appActionKeys = []struct {
 	{AppThinkingToggle, actionToggleThinking},
 	{AppEditorExternal, actionExternalEditor},
 	{AppMessageCopy, actionMessageCopy},
+	{AppMessageSteer, actionSteer},
 	{AppMessageFollowUp, actionFollowUp},
 	{AppMessageDequeue, actionDequeue},
 	{AppSessionNew, actionSessionNew},
