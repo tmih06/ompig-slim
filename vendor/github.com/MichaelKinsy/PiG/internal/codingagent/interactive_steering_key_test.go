@@ -2,10 +2,13 @@ package codingagent
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/MichaelKinsy/PiG/agent"
 	"github.com/MichaelKinsy/PiG/ai"
+	"github.com/MichaelKinsy/PiG/tui"
+	"github.com/MichaelKinsy/PiG/tui/widthx"
 )
 
 func testSteeringAgent(t *testing.T) *agent.Agent {
@@ -73,5 +76,16 @@ func TestSteerKeyDuringCompactionQueuesSteering(t *testing.T) {
 	queued := mode.compactionQueue[0]
 	if queued.text != "redirect after compacting" || queued.mode != compactionQueueSteer {
 		t.Fatalf("compaction queued %+v", queued)
+	}
+}
+
+func TestCollapsedStartupHelpShowsSteerHint(t *testing.T) {
+	bindings := tui.NewKeybindingsManager(keybindingDefinitions(), nil)
+	lines := drawBuiltInHeader(builtInHeaderKey{
+		width: 120, theme: tui.ActiveTheme(), bindings: bindings, showLogo: false,
+	}, bindings)
+	text := widthx.StripAnsi(strings.Join(lines, "\n"))
+	if !strings.Contains(text, "alt+m steer") {
+		t.Fatalf("collapsed startup help missing steering hint: %q", text)
 	}
 }

@@ -173,6 +173,7 @@ func drawBuiltInHeader(in builtInHeaderKey, bindings *tui.TUIKeybindingsManager)
 	} else {
 		instructions = join([]string{
 			rawHint(key("app.interrupt")+" twice", "interrupt"),
+			hint("app.message.steer", "steer"),
 			rawHint(key("app.clear")+"/"+key("app.exit"), "clear/exit"),
 			rawHint("/", "commands"),
 			unless(bashStripped, rawHint("!", "bash")),

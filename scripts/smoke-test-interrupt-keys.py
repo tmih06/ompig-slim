@@ -186,6 +186,9 @@ def steer_case(binary, port):
         process, master, screen, captured = launch(binary, root, port)
         try:
             start_work(process, master, screen, captured, root, b"Run: wait for release")
+            wait_screen(process, master, screen, captured,
+                        lambda text: "alt+m to steer" in text,
+                        "working status steering hint")
             draft = b"STEER_WHILE_WORKING"
             os.write(master, draft)
             wait_screen(process, master, screen, captured,
@@ -249,7 +252,7 @@ def main():
     finally:
         server.shutdown()
         server.server_close()
-    print("PASS interrupt-keys: Alt+M steering reaches the model; double Escape and double Ctrl+C interrupt; single presses do not; prompt clear wins; TUI stays alive")
+    print("PASS interrupt-keys: working status shows the Alt+M steering hint; Alt+M steering reaches the model; double Escape and double Ctrl+C interrupt; single presses do not; prompt clear wins; TUI stays alive")
 
 
 if __name__ == "__main__":

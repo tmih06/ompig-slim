@@ -929,6 +929,9 @@ func (m *InteractiveMode) refreshInterruptGuide(now time.Time) bool {
 		m.interruptGesture.reset()
 	}
 	hint := ""
+	if indicator.Kind == "working" {
+		hint = m.workingSteerHint()
+	}
 	if live {
 		hint = "Press " + m.interruptGestureKeyText(m.interruptGesture.key) + " again to interrupt"
 	}

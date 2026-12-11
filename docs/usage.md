@@ -57,8 +57,10 @@ appended to the conversation rather than rewriting its cached prefix.
 | `Ctrl+C` while working | clear a non-empty prompt; press again quickly with an empty prompt to interrupt |
 | `Ctrl+C` while idle | clear a non-empty prompt; press again quickly to exit |
 
-Default shortcuts are the same on every OS. Your `~/.pi/agent/keybindings.json`
-overrides still apply; the steering action ID is `app.message.steer`. macOS calls
+Default shortcuts are the same on every OS. While work is running, the working
+status shows the current steering key next to the spinner. Your
+`~/.pi/agent/keybindings.json` overrides still apply; the steering action ID is
+`app.message.steer`. macOS calls
 the Alt key Option. Terminal key mappings can intercept shortcuts before the
 application receives them. Ctrl+Z requests process suspension; native Windows
 reports that suspension is unsupported.

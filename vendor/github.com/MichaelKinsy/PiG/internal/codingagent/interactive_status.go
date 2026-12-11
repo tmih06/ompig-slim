@@ -86,6 +86,17 @@ func (m *InteractiveMode) statusInterruptHint() string {
 	return "(press " + key + " twice to cancel)"
 }
 
+func (m *InteractiveMode) workingSteerHint() string {
+	key := "alt+m"
+	if m.keybindings != nil {
+		key = m.keybindings.KeyText("app.message.steer")
+	}
+	if key == "" {
+		return ""
+	}
+	return key + " to steer"
+}
+
 func (m *InteractiveMode) showCompactionStatusIndicator(reason, model string) {
 	label := "Auto-compacting... "
 	switch reason {
