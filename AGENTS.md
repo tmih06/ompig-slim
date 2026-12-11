@@ -306,6 +306,14 @@ with errors". If a rule can't be made specific enough to check, don't add it.
   **Enforced by**: `scripts/smoke-test-subagent-ui.py` (fullscreen wait_gone),
   `scripts/smoke-test-compaction-info.py`.
 
+- **Rule**: Record every PR's change with `vhs` (Before on the base branch and After on the branch whenever the same tape can drive both), attach the recordings to the PR with `gh --attach`, and never commit recording media (`.gif`/`.mp4`/`.webm`/`.mov`) to the repo; keep the PR glanceable (one-line TL;DR, Demo above the fold, then diff, evidence table, merge danger).
+  **Why**: reviewers judge terminal changes from prose and final frames; a labelled before/after recording shows the actual user path, and committed media bloats the repo forever (user directive, 2026-12-11).
+  **Enforced by**: `.agents/skills/pr/SKILL.md` (Demo recording step + template), `.agents/skills/pr/helpers/record-pr-demo.sh` (refuses in-repo media output), `.gitignore` recording-media patterns.
+
+- **Rule**: When diff-check needs a `go.mod` justification outside a PR event (push-to-main runs have no `PR_BODY`), take it from the diff's own commit messages — a `Deps:`/`Justification:` line or a conventional `deps`-scoped subject; never re-gate a merged commit against an empty PR body.
+  **Why**: push-to-main CI for merged `2d22d07` (#181) set `PR_BASE` to the pre-merge SHA with an empty `PR_BODY`, so a `go.mod` change whose PR body carried `Deps:` failed diff-check on `main`.
+  **Enforced by**: `scripts/quality/diff-check.py` `has_justification`/`commit_messages` fallback, `scripts/quality/test-diff-check.py` (run by `gate.sh` step 5).
+
 - **Rule**: When driving a PTY, keep draining the master while waiting for
   the child to exit; never use a bare `process.wait()` after the final key.
   **Why**: the macOS interrupt-gesture smoke run left shutdown terminal writes

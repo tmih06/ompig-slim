@@ -1,27 +1,39 @@
-# Subagent identity and live thinking
+# Subagents
 
-Run `make build`, then run:
+Subagents let the user watch child agents work live: a footer count while a child runs, a tree (and Agent Hub) showing each child's role, name, task, and thinking text as it updates, and a focused transcript on demand — all before the child finishes.
 
-```sh
-python3 scripts/smoke-test-subagent-ui.py ./bin/ompig-slim
-```
+## Sub-features
 
-The helper uses an isolated profile, a PTY, and a loopback SSE model. It keeps
-the child running while it checks the following user-visible behavior:
+- `subagent-footer` counts live children (`N subagent · M working ↓`) while the tree stays hidden.
+- `subagent-tree` opens below the footer with Down on an empty prompt; rows show role, name, task, and usage in that order.
+- `subagent-hub` shows the Agent Hub (Alt+A) with the child's configured role color matching the main view.
+- `subagent-thinking` updates thinking text under the row, in the hub inspector, and in the child transcript while the child runs.
+- `subagent-expiry` drops the child from tree and footer 30 seconds after it finishes.
 
-- The footer counts the child (`N subagent · M working ↓`) while the tree
-  stays hidden until Down on an empty prompt. The count returns to zero
-  working when the child completes without reopening the tree.
-- Down draws the tree below the footer; the row shows the role, child name,
-  task, and usage in that order, and Enter on the highlighted row opens the
-  child's focused transcript.
-- The Agent Hub role color matches the configured role color in the main view.
-- Thinking text updates beneath the child row, in the hub inspector, and in
-  the opened child transcript before the child completes.
-- History Up/Down restores the draft before the extra Down reopens the tree,
-  and a nonempty prompt never opens it.
-- Thirty seconds after the child finishes, the tree and footer count drop it.
+## How to get to it (user POV)
 
-The helper runs in fullscreen and regular modes. It releases the fixture
-stream and terminates only its own process during cleanup. The check is part
-of `make smoke`.
+- With subagents enabled for the project (`/subagents on`), start a prompt that spawns a child.
+- Press Down on an empty prompt to open the tree below the footer; Up/Down select, Enter opens the child's focused transcript, Esc closes.
+- Press Alt+A to open the Agent Hub.
+
+## Driving it with the repository PTY harness
+
+Preconditions:
+
+- `./bin/ompig-slim` built from this checkout (`make build`) and Doctor passes.
+- Python 3 available.
+- The harness uses an isolated temp profile (`HOME`/`PIG_HOME`/`PI_HOME` = a `TemporaryDirectory`, `PI_OFFLINE=1`) and a loopback SSE model that holds the child stream open deterministically.
+
+- **Footer count.** Spawn a child and observe the footer. Run `python3 scripts/smoke-test-subagent-ui.py ./bin/ompig-slim`. Observable result: `N subagent · M working ↓` appears while the tree stays hidden; when the child completes the count returns to zero working without reopening the tree.
+- **Tree.** Press Down on an empty prompt. Observable result: the tree draws below the footer; the highlighted row shows role, child name, task, and usage in that order.
+- **Inspect child.** Press Enter on the highlighted row. Observable result: the child's focused transcript opens; History Up/Down restores the draft, and a nonempty prompt never opens the tree on extra Down.
+- **Hub and thinking.** Press Alt+A and watch the inspector. Observable result: role color matches the configured color, and thinking text updates in the row, the inspector, and the transcript before the child finishes.
+- **Expiry.** Finish the child and wait 30 seconds. Observable result: tree and footer count drop the child (constant-height dock — no stale line left painted).
+- **Proof.** Capture output to `../evidence/subagents.txt` (`python3 scripts/smoke-test-subagent-ui.py ./bin/ompig-slim 2>&1 | tee .agents/skills/verify-ompig-slim/evidence/subagents.txt`). The harness runs in fullscreen and regular modes and releases the fixture stream in cleanup (exact-child-PID only). A final-frame screenshot alone is not proof; the PASS lines must cover footer, tree, hub, and thinking.
+
+## Gotchas
+
+- The dock must stay constant-height: a toggling status row that shifts the dock or leaves a stale `N subagents · N working` line is the regression this journey exists to catch (`wait_gone` in fullscreen).
+- Down only opens the tree on an empty prompt; with a draft it is history navigation.
+- Do not assert against the final screen only — thinking updates must be observed while the child is still running, which needs the loopback fixture holding the stream.
+- This check is part of `make smoke`; if it cannot run (no PTY/python3), report it skipped with the reason.
