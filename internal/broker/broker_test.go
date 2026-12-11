@@ -94,14 +94,14 @@ func TestStorageSecurity(t *testing.T) {
 			t.Fatal(response.StatusCode)
 		}
 	}
-	var item Item
-	if err := c.request(context.Background(), "GET", "/v1/items/settings.json", "", nil, &item); err != nil {
+	var doc item
+	if err := c.request(context.Background(), "GET", "/v1/items/settings.json", "", nil, &doc); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.request(context.Background(), "PUT", "/v1/items/settings.json", item.Revision, Item{Data: []byte(`{}`)}, nil); err != nil {
+	if err := c.request(context.Background(), "PUT", "/v1/items/settings.json", doc.Revision, item{Data: []byte(`{}`)}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.request(context.Background(), "PUT", "/v1/items/settings.json", item.Revision, Item{Data: []byte(`{"stale":true}`)}, nil); err == nil {
+	if err := c.request(context.Background(), "PUT", "/v1/items/settings.json", doc.Revision, item{Data: []byte(`{"stale":true}`)}, nil); err == nil {
 		t.Fatal("accepted stale overwrite")
 	}
 	for _, path := range []string{"/v1/messages", "/v1/items/agent.db", "/v1/items/secrets"} {
@@ -121,13 +121,13 @@ func TestPreferencesSync(t *testing.T) {
 	mustWrite(t, filepath.Join(a.dir, "settings.json"), settings)
 	mustWrite(t, filepath.Join(a.dir, "models.json"), models)
 	mustWrite(t, filepath.Join(a.dir, "keybindings.json"), `{"app.interrupt":"ctrl+c"}`)
-	if err := a.SyncFiles(ctx); err != nil {
+	if err := a.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.SyncFiles(ctx); err != nil {
+	if err := b.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range SharedFiles {
+	for _, name := range sharedFiles() {
 		first, _ := os.ReadFile(filepath.Join(a.dir, name))
 		second, _ := os.ReadFile(filepath.Join(b.dir, name))
 		if string(first) != string(second) {
@@ -136,10 +136,10 @@ func TestPreferencesSync(t *testing.T) {
 	}
 	changed := `{"modelRoles":{"smol":"custom/new-model"}}`
 	mustWrite(t, filepath.Join(b.dir, "settings.json"), changed)
-	if err := b.SyncFiles(ctx); err != nil {
+	if err := b.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.SyncFiles(ctx); err != nil {
+	if err := a.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
 	data, _ := os.ReadFile(filepath.Join(a.dir, "settings.json"))
@@ -147,10 +147,10 @@ func TestPreferencesSync(t *testing.T) {
 		t.Fatal("client edit not synchronized")
 	}
 	os.Remove(filepath.Join(b.dir, "keybindings.json"))
-	if err := b.SyncFiles(ctx); err != nil {
+	if err := b.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.SyncFiles(ctx); err != nil {
+	if err := a.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(a.dir, "keybindings.json")); !os.IsNotExist(err) {
@@ -165,21 +165,21 @@ func TestUnchangedPreferencesKeepAncestry(t *testing.T) {
 	client, _, _ := testClients(t)
 	ctx := context.Background()
 	mustWrite(t, filepath.Join(client.dir, "settings.json"), `{"base":true}`)
-	if err := client.SyncFiles(ctx); err != nil {
+	if err := client.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
-	before := make(map[string]os.FileInfo, len(SharedFiles))
-	for _, name := range SharedFiles {
+	before := make(map[string]os.FileInfo, len(sharedFiles()))
+	for _, name := range sharedFiles() {
 		info, err := os.Stat(client.statePath(name))
 		if err != nil {
 			t.Fatal(err)
 		}
 		before[name] = info
 	}
-	if err := client.SyncFiles(ctx); err != nil {
+	if err := client.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range SharedFiles {
+	for _, name := range sharedFiles() {
 		after, err := os.Stat(client.statePath(name))
 		if err != nil {
 			t.Fatal(err)
@@ -196,11 +196,11 @@ func TestConfigConflict(t *testing.T) {
 	a, b, _ := testClients(t)
 	ctx := context.Background()
 	mustWrite(t, filepath.Join(a.dir, "settings.json"), `{"base":true}`)
-	if err := a.SyncFiles(ctx); err != nil {
+	if err := a.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
 	mustWrite(t, filepath.Join(b.dir, "settings.json"), `{"original":true}`)
-	if err := b.SyncFiles(ctx); err != nil {
+	if err := b.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
 	backup, err := os.ReadFile(b.statePath("settings.json.backup"))
@@ -209,10 +209,10 @@ func TestConfigConflict(t *testing.T) {
 	}
 	mustWrite(t, filepath.Join(a.dir, "settings.json"), `{"a":true}`)
 	mustWrite(t, filepath.Join(b.dir, "settings.json"), `{"b":true}`)
-	if err = a.SyncFiles(ctx); err != nil {
+	if err = a.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err = b.SyncFiles(ctx); err == nil {
+	if err = b.syncFiles(ctx); err == nil {
 		t.Fatal("lost conflicting edit")
 	}
 	data, _ := os.ReadFile(filepath.Join(b.dir, "settings.json"))
@@ -242,7 +242,7 @@ func TestDirectProviderTraffic(t *testing.T) {
 	sa := &remoteStore{client: a}
 	sa.SaveAccount(ctx, "fixture", nil, ai.Credential{Type: ai.CredentialAPIKey, Key: "provider-secret"})
 	for _, c := range []*Client{a, b} {
-		if err := c.SyncFiles(ctx); err != nil {
+		if err := c.syncFiles(ctx); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -2,34 +2,17 @@
 // shares with PiG and Pi.
 //
 // The root is the directory that holds `settings.json`, `sessions/`, `state/`,
-// and the install marker. Everything in this repository that must find one of
-// those uses this package, so a change to the resolution rule (a new
-// environment variable, a platform default) happens once.
+// and the install marker. Resolution itself has one owner — PiG's public
+// coding.ResolveConfigRoot, including PIG_HOME and tilde expansion — and this
+// package is the error-returning leaf own packages import, so the agent state
+// and the installer marker cannot disagree about where the root is.
 package configroot
 
-import (
-	"os"
-	"path/filepath"
-	"strings"
-)
+import "github.com/MichaelKinsy/PiG/coding"
 
-// Dir returns the configuration root: PIG_HOME with a leading ~ or ~/ expanded,
-// as PiG's configroot.Resolve does, else ~/.pi. It reports an error only when
-// the home directory is needed and cannot be resolved.
+// Dir returns the configuration root: PIG_HOME (with a leading ~ or ~/
+// expanded) when set, else ~/.pi. It reports an error only when the home
+// directory is needed and cannot be resolved.
 func Dir() (string, error) {
-	root := os.Getenv("PIG_HOME")
-	if root != "~" && !strings.HasPrefix(root, "~/") && root != "" {
-		return root, nil
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	if root == "~" {
-		return home, nil
-	}
-	if root != "" {
-		return filepath.Join(home, strings.TrimPrefix(root, "~/")), nil
-	}
-	return filepath.Join(home, ".pi"), nil
+	return coding.ResolveConfigRoot()
 }

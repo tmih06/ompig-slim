@@ -17,11 +17,6 @@ import (
 // records in job.json. The link accepts no other.
 const ExtensionID = "nightshift-worker@1"
 
-const (
-	defaultControlFile = "control.jsonl"
-	defaultEventsFile  = "events.jsonl"
-)
-
 // Link runs the controller link as a standalone command until ctx ends, the
 // controller says stop, or it refuses the token. Diagnostics go to the given
 // writer as one JSON object per distinct failure.

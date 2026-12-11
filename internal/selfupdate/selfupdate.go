@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/MichaelKinsy/PiG/coding"
 	semver "github.com/MichaelKinsy/PiG/third_party/semver"
 )
 
@@ -157,7 +158,7 @@ func updateLocked(ctx context.Context, o Options, savePreference func() error) i
 		fmt.Fprintf(o.Stderr, "Update failed: %v\n%s\n", err, fallback())
 		return 1
 	}
-	defer func() { _ = os.Remove(archive) }()
+	defer func() { removeQuietly(archive) }()
 
 	if err := o.replace(ctx, archive, artifact); err != nil {
 		fmt.Fprintf(o.Stderr, "Update failed: %v\n%s\n", err, fallback())
@@ -302,32 +303,32 @@ func (o Options) download(ctx context.Context, archiveURL string, progressOut io
 	// The checksum is small, so fetch it without progress reporting.
 	checksumFile, err := o.fetch(ctx, archiveURL+".sha256", nil, maxChecksumBytes)
 	if err != nil {
-		_ = os.Remove(archive)
+		removeQuietly(archive)
 		return "", err
 	}
 	raw, err := os.ReadFile(checksumFile)
-	_ = os.Remove(checksumFile)
+	removeQuietly(checksumFile)
 	if err != nil {
-		_ = os.Remove(archive)
+		removeQuietly(archive)
 		return "", fmt.Errorf("read checksum for %s: %w", archiveURL, err)
 	}
 	fields := strings.Fields(string(raw))
 	if len(fields) == 0 || len(fields[0]) != sha256.Size*2 {
-		_ = os.Remove(archive)
+		removeQuietly(archive)
 		return "", fmt.Errorf("published checksum for %s is not a SHA-256 digest", filepath.Base(archiveURL))
 	}
 	expected := fields[0]
 	if _, err := hex.DecodeString(expected); err != nil {
-		_ = os.Remove(archive)
+		removeQuietly(archive)
 		return "", fmt.Errorf("published checksum for %s is not a SHA-256 digest", filepath.Base(archiveURL))
 	}
 	actual, err := fileSHA256(archive)
 	if err != nil {
-		_ = os.Remove(archive)
+		removeQuietly(archive)
 		return "", err
 	}
 	if !strings.EqualFold(actual, expected) {
-		_ = os.Remove(archive)
+		removeQuietly(archive)
 		return "", fmt.Errorf("checksum mismatch for %s: refusing to install", filepath.Base(archiveURL))
 	}
 	return archive, nil
@@ -369,11 +370,11 @@ func (o Options) fetch(ctx context.Context, url string, report func(done, total 
 	written, copyErr := io.Copy(file, io.LimitReader(body, maxBytes+1))
 	closeErr := file.Close()
 	if copyErr != nil || closeErr != nil {
-		_ = os.Remove(name)
+		removeQuietly(name)
 		return "", errors.Join(copyErr, closeErr)
 	}
 	if written > maxBytes {
-		_ = os.Remove(name)
+		removeQuietly(name)
 		return "", fmt.Errorf("%s exceeds the %d-byte limit", url, maxBytes)
 	}
 	return name, nil
@@ -384,7 +385,7 @@ func (o Options) replace(ctx context.Context, archive string, artifact releaseAr
 	if err != nil {
 		return err
 	}
-	defer func() { _ = os.Remove(staged) }()
+	defer func() { removeQuietly(staged) }()
 	if err := exec.CommandContext(ctx, staged, StageReplacementArg).Run(); err != nil {
 		return fmt.Errorf("prepare replacement SDKs: %w", err)
 	}
@@ -399,12 +400,7 @@ func (o Options) replace(ctx context.Context, archive string, artifact releaseAr
 // When either side is not a semantic version, any difference counts as newer,
 // so an odd tag still offers an update instead of silently reporting success.
 func isNewer(candidate, current string) bool {
-	left, leftErr := semver.StrictNewVersion(candidate)
-	right, rightErr := semver.StrictNewVersion(current)
-	if leftErr != nil || rightErr != nil {
-		return candidate != current
-	}
-	return left.Compare(right) > 0
+	return coding.IsNewerVersion(candidate, current)
 }
 
 // countingReader reports byte progress while a response body streams past. It
@@ -427,7 +423,11 @@ func (c *countingReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// fileSHA256 returns the lowercase hex SHA-256 of the file at name.
+// removeQuietly deletes a staged file on a cleanup path. Cleanup runs on
+// error paths where the original error matters more than a leftover temp
+// file, so a failed removal is deliberately silent here and nowhere else.
+func removeQuietly(name string) { _ = os.Remove(name) }
+
 func fileSHA256(name string) (string, error) {
 	file, err := os.Open(name)
 	if err != nil {
@@ -616,7 +616,13 @@ func readInstalledVersion(ctx context.Context, executable string) (string, error
 	command.Env = make([]string, 0, len(environment))
 	for _, entry := range environment {
 		key, _, _ := strings.Cut(entry, "=")
-		if !strings.EqualFold(key, "PIG_VERSION_FORMAT") {
+		switch {
+		case strings.EqualFold(key, "PIG_VERSION_FORMAT"),
+			strings.EqualFold(key, "PIG_PACKAGE_DIR"),
+			strings.EqualFold(key, "PI_PACKAGE_DIR"):
+			// Scrubbed exactly as the bundled updater scrubs its version probe,
+			// so a package-dir leak cannot make us read another binary's version.
+		default:
 			command.Env = append(command.Env, entry)
 		}
 	}
@@ -682,16 +688,11 @@ type marker struct {
 	Channel string
 }
 
-// configRoot mirrors PiG's own resolution, which internal/configroot owns so the
-// installer marker and the published agent state cannot disagree about where the
-// configuration root is.
-func configRoot() (string, error) { return configroot.Dir() }
-
 // readMarker reads the archive-install marker written by scripts/install.sh.
 // A missing, unreadable, or foreign marker returns an error, which callers read
 // as "this package does not own the installation".
 func readMarker() (marker, error) {
-	root, err := configRoot()
+	root, err := configroot.Dir()
 	if err != nil {
 		return marker{}, err
 	}
@@ -726,7 +727,7 @@ func readMarker() (marker, error) {
 // preserving ownership and mirror metadata. Call only after a successful
 // update (including a no-op); failed downloads must retain the old preference.
 func saveChannel(channel string) error {
-	root, err := configRoot()
+	root, err := configroot.Dir()
 	if err != nil {
 		return err
 	}
@@ -747,7 +748,7 @@ func saveChannel(channel string) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = os.Remove(staged.Name()) }()
+	defer func() { removeQuietly(staged.Name()) }()
 	_, writeErr := staged.WriteString(strings.Join(lines, "\n") + "\n")
 	closeErr := staged.Close()
 	if err := errors.Join(writeErr, closeErr); err != nil {

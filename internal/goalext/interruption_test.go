@@ -26,8 +26,8 @@ func TestInterruptDuringContinuationStartsNoFurtherTurn(t *testing.T) {
 		t.Run(control.name, func(t *testing.T) {
 			g := newGoalSession(t)
 			go func() { _ = g.session.Prompt(g.ctx, "/goal set finish the fixture") }()
-			g.model.answer(5 * time.Second)                // goal turn 1 settles, queues poke 1
-			g.model.answerNoRelease(5 * time.Second)       // poke 1 is now in flight
+			g.model.answer(5 * time.Second)          // goal turn 1 settles, queues poke 1
+			g.model.answerNoRelease(5 * time.Second) // poke 1 is now in flight
 			control.act(g)
 			g.model.releaseOne()
 			pokesAtInterrupt := countPokes(g.model.snapshot())

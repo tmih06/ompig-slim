@@ -10,13 +10,13 @@ import (
 func BenchmarkSyncFilesUnchanged(b *testing.B) {
 	client, _, _ := testClients(b)
 	ctx := context.Background()
-	if err := client.SyncFiles(ctx); err != nil {
+	if err := client.syncFiles(ctx); err != nil {
 		b.Fatal(err)
 	}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		if err := client.SyncFiles(ctx); err != nil {
+		if err := client.syncFiles(ctx); err != nil {
 			b.Fatal(err)
 		}
 	}

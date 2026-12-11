@@ -154,7 +154,7 @@ func TestValidationAndPrivacy(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, path := range []string{state, filepath.Join(state, "job.json"), filepath.Join(state, "session.sqlite")} {
-		assertPrivatePath(t, path)
+		assertStatePrivatePath(t, path)
 	}
 	conflicting := append([]string{}, run...)
 	conflicting[len(conflicting)-1] = "Different assignment"

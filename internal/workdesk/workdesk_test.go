@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -76,6 +77,11 @@ func TestRunAcceptsControlFileWhileActive(t *testing.T) {
 		answer(w, "handled")
 	}))
 	defer server.Close()
+	var releaseOnce sync.Once
+	releaseFirstResponse := func() {
+		releaseOnce.Do(func() { close(release) })
+	}
+	defer releaseFirstResponse()
 	raw, _ := json.Marshal(map[string]any{"providers": map[string]any{"desk-fixture": map[string]any{
 		"api": "openai-completions", "baseUrl": server.URL + "/v1", "apiKey": "fixture-key",
 		"models": []any{map[string]any{"id": "fixture", "name": "fixture", "contextWindow": 128000, "maxTokens": 1024}},
@@ -96,8 +102,22 @@ func TestRunAcceptsControlFileWhileActive(t *testing.T) {
 `), 0600); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(400 * time.Millisecond)
-	close(release)
+	// Synchronize on the admission itself, not on a guessed poll delay:
+	// Inspect counts input submissions, so a second input submission means
+	// the watcher consumed the control line while the first turn ran.
+	admitted := false
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if inspection, err := workdesk.Inspect(context.Background(), state, "", workdesk.Extension{}); err == nil && inspection.Result.Turn >= 2 {
+			admitted = true
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if !admitted {
+		t.Fatal("control input was not admitted while the run was active")
+	}
+	releaseFirstResponse()
 	select {
 	case err := <-result:
 		if err != nil {
@@ -195,7 +215,7 @@ func TestRunResumeAndStatus(t *testing.T) {
 		t.Fatalf("duplicate execution: %d requests", calls.Load())
 	}
 	for _, path := range []string{state, filepath.Join(state, "job.json"), filepath.Join(state, "session.sqlite")} {
-		assertPrivatePath(t, path)
+		assertStatePrivatePath(t, path)
 	}
 	events, err := os.ReadFile(eventsPath)
 	if err != nil {
@@ -219,7 +239,7 @@ func TestEventsFilePreservesExistingParentPermissions(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertWidePath(t, existingDir)
-	assertPrivatePath(t, eventsPath)
+	assertStatePrivatePath(t, eventsPath)
 
 	state2, cwd2 := fixture(t, func(w http.ResponseWriter, r *http.Request) { answer(w, "ok") })
 	missingDir := filepath.Join(t.TempDir(), "nested-events")
@@ -229,8 +249,8 @@ func TestEventsFilePreservesExistingParentPermissions(t *testing.T) {
 	if err := workdesk.Run(context.Background(), args2, &out); err != nil {
 		t.Fatal(err)
 	}
-	assertPrivatePath(t, missingDir)
-	assertPrivatePath(t, nestedEventsPath)
+	assertStatePrivatePath(t, missingDir)
+	assertStatePrivatePath(t, nestedEventsPath)
 }
 
 func unsetEnvForTest(t *testing.T, key string) {

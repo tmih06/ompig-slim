@@ -14,6 +14,12 @@ import threading
 import time
 
 
+# RPC startup includes TypeScript extension loading, which competes with the
+# other parallel smoke scenarios on macOS CI. This scenario verifies
+# compatibility, not startup latency.
+RPC_RESPONSE_TIMEOUT = 30
+
+
 EXTENSION = r'''
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { writeFileSync } from "node:fs";
@@ -188,7 +194,7 @@ def read_matching(process, predicate, label, timeout=10, on_record=None):
     raise AssertionError(f"no {label}; exit={process.poll()} stderr={stderr[-1000:]}")
 
 
-def read_response(process, command, timeout=10):
+def read_response(process, command, timeout=RPC_RESPONSE_TIMEOUT):
     response, _ = read_matching(
         process,
         lambda record: record.get("type") == "response" and record.get("command") == command,

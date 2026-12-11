@@ -33,7 +33,6 @@ const (
 	bytesPerToken         = 4
 )
 
-// policy holds the pruning thresholds for one extension instance.
 type policy struct {
 	triggerPercent        int
 	targetPercent         int
@@ -54,7 +53,6 @@ func defaultPolicy() policy {
 	}
 }
 
-// pruner owns sticky pruned-result placeholders for one session.
 type pruner struct {
 	cfg    policy
 	pruned map[string]string

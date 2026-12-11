@@ -10,7 +10,7 @@ import (
 
 func openInspectionStorage(state string) (*durablesqlite.SqliteStorage, error) {
 	const busyTimeout = 5 * time.Second
-	path := filepath.Join(state, "session.sqlite")
+	path := filepath.Join(state, SessionFile)
 	db, err := sqlitenode.NewDatabaseSync(path, sqlitenode.DatabaseSyncOptions{
 		ReadOnly: true, TimeoutMs: int(busyTimeout.Milliseconds()),
 	})

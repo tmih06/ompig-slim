@@ -64,7 +64,7 @@ func delayedBroker(t testing.TB, rtt time.Duration) (*Client, *Store, *latencyTr
 func TestRemoteLatencyIndependentPreferencesOverlap(t *testing.T) {
 	client, _, traffic := delayedBroker(t, 50*time.Millisecond)
 	start := time.Now()
-	if err := client.SyncFiles(t.Context()); err != nil {
+	if err := client.syncFiles(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("preference startup: %s, requests=%d, peak=%d", time.Since(start), traffic.requests.Load(), traffic.peak.Load())
@@ -186,7 +186,7 @@ func TestRemoteLatencyPreferencesPreserveIndependentFailures(t *testing.T) {
 	ctx := t.Context()
 	mustWrite(t, filepath.Join(host.dir, "settings.json"), `{"host":true}`)
 	mustWrite(t, filepath.Join(client.dir, "settings.json"), `{"local":true}`)
-	if err := client.SyncFiles(ctx); err != nil {
+	if err := client.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
 	backup, err := readLocal(client.statePath("settings.json.backup"))
@@ -196,7 +196,7 @@ func TestRemoteLatencyPreferencesPreserveIndependentFailures(t *testing.T) {
 	mustWrite(t, filepath.Join(host.dir, "settings.json"), `{"hostEdit":true}`)
 	mustWrite(t, filepath.Join(client.dir, "settings.json"), `{"localEdit":true}`)
 	mustWrite(t, filepath.Join(host.dir, "keybindings.json"), `{"app.interrupt":"ctrl+x"}`)
-	if err := client.SyncFiles(ctx); err == nil {
+	if err := client.syncFiles(ctx); err == nil {
 		t.Fatal("simultaneous edits must conflict")
 	}
 	settings, err := readLocal(filepath.Join(client.dir, "settings.json"))
@@ -208,13 +208,13 @@ func TestRemoteLatencyPreferencesPreserveIndependentFailures(t *testing.T) {
 		t.Fatalf("conflict stopped independent file: %s, %v", keybindings, err)
 	}
 	mustWrite(t, filepath.Join(client.dir, "settings.json"), `{"hostEdit":true}`)
-	if err := client.SyncFiles(ctx); err != nil {
+	if err := client.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(filepath.Join(client.dir, "keybindings.json")); err != nil {
 		t.Fatal(err)
 	}
-	if err := client.SyncFiles(ctx); err != nil {
+	if err := client.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if data, err := readLocal(filepath.Join(host.dir, "keybindings.json")); err != nil || data != nil {
@@ -222,10 +222,10 @@ func TestRemoteLatencyPreferencesPreserveIndependentFailures(t *testing.T) {
 	}
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	if err := client.SyncFiles(canceled); err == nil {
+	if err := client.syncFiles(canceled); err == nil {
 		t.Fatal("canceled sync must report failure")
 	}
-	if err := client.SyncFiles(ctx); err != nil {
+	if err := client.syncFiles(ctx); err != nil {
 		t.Fatal("cancellation retained profile lock:", err)
 	}
 }
@@ -247,7 +247,7 @@ func BenchmarkRemoteLatency(b *testing.B) {
 						b.Fatal(err)
 					}
 					if path != "startup" && path != "ready" {
-						if err := client.SyncFiles(ctx); err != nil {
+						if err := client.syncFiles(ctx); err != nil {
 							b.Fatal(err)
 						}
 					}
@@ -281,9 +281,9 @@ func BenchmarkRemoteLatency(b *testing.B) {
 						var err error
 						switch path {
 						case "startup", "idle-sync", "push", "pull":
-							err = client.SyncFiles(ctx)
+							err = client.syncFiles(ctx)
 						case "ready":
-							err = client.SyncFiles(ctx)
+							err = client.syncFiles(ctx)
 							if err == nil {
 								var services *coding.AgentSessionServices
 								services, err = coding.CreateAgentSessionServices(coding.CreateAgentSessionServicesOptions{AgentDir: client.dir, CWD: client.dir, ProjectTrusted: new(false)})
