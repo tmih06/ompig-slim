@@ -104,8 +104,6 @@ func (m *InteractiveMode) handleAgentEvent(ev agent.AgentEvent) {
 				m.refreshThinkingLevel()
 			}
 		}
-		// interactive-mode.ts:3520-3521: agent_start resets the run's timer, so a retried run reports once, from its own start.
-		m.agentStartAt = throughputNow()
 		m.toolMu.Lock()
 		clear(m.toolByID)
 		clear(m.toolStarts)
@@ -136,8 +134,8 @@ func (m *InteractiveMode) handleAgentEvent(ev agent.AgentEvent) {
 		clear(m.toolByID)
 		clear(m.pendingArgs)
 		m.toolMu.Unlock()
-		// interactive-mode.ts:3771: the finished run reports its throughput from the agent_start timer in one transcript
-		// line; a run that will retry is skipped, since the retried run starts its own timer.
+		// The finished run reports throughput from its responses' stream durations in one transcript line; a run that will
+		// retry is skipped, since the retried run reports its own responses.
 		m.showThroughput(e.Messages, e.WillRetry)
 		m.tuiInst.RequestRender()
 

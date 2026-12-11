@@ -509,9 +509,6 @@ type InteractiveMode struct {
 	eventCh            <-chan agent.AgentEvent
 	evCurrentBlock     *tui.AssistantMessageComponent
 	bugReportHintShown bool
-	// agentStartAt is the wall-clock start of the current run, set by agent_start and cleared by agent_end, which reports the
-	// run's throughput from it (interactive-mode.ts:529 agentStartMs). Owner loop only, like the other event state.
-	agentStartAt time.Time
 	// installChanges holds what this process recorded at startup; nil records nothing.
 	installChanges            *installchange.Tracker
 	installChangeWarningShown bool
