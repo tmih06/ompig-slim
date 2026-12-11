@@ -12,6 +12,8 @@ fails (exit 1) when the diff:
   * modifies disposable ``vendor/`` files outside ``vendor/modules.txt`` and
     maintained ``vendor/github.com/MichaelKinsy/PiG/``
   * changes ``go.mod`` without a justification line in the PR description
+    or in a commit message included in the diff (the fallback covers
+    push-to-main gate runs, where no PR body exists for merged commits)
 
 Emit one ``file:line`` finding per violation so the agent can fix it.
 
@@ -46,6 +48,26 @@ TEST_ASSERT_RE = re.compile(
     r")"
 )
 TEST_FILE_RE = re.compile(r"_test\.go$")
+
+JUSTIFICATION_RE = re.compile(r"(?im)^\s*(deps?|dependenc(?:y|ies)|justif(?:ication)?)[:\-]")
+# A conventional-commit subject declaring a deps change ("fix(deps): bump
+# x/net") is the same declaration in commit metadata.
+DEPS_SUBJECT_RE = re.compile(r"(?im)^(?:[a-z][a-z-]*\([^)]*\bdeps\b[^)]*\)|deps?)\s*:\s*\S")
+
+
+def has_justification(text):
+    return bool(text and (JUSTIFICATION_RE.search(text) or DEPS_SUBJECT_RE.search(text)))
+
+
+def commit_messages(base_ref):
+    """Messages of commits in base_ref..HEAD (fallback justification source)."""
+    if base_ref == "HEAD":
+        return ""
+    out = subprocess.run(
+        ["git", "-C", REPO, "log", "--format=%B", f"{base_ref}..HEAD"],
+        capture_output=True, text=True,
+    )
+    return out.stdout if out.returncode == 0 else ""
 
 
 def resolve_merge_base(base):
@@ -203,12 +225,16 @@ def main():
             "vendor/github.com/MichaelKinsy/PiG/ are maintained in git"
         )
 
-    if touched_gomod:
-        if not re.search(r"(?im)^\s*(deps?|dependenc(?:y|ies)|justif(?:ication)?)[:\-]", body):
-            findings.append(
-                "go.mod: changed without a justification line in the PR "
-                "description (add `Deps: <reason>` or `Justification: <reason>`)"
-            )
+    # Push-to-main runs have no PR body (PR_BODY is only set for PR events);
+    # the merged commits' own messages are the reviewed metadata available.
+    justified = has_justification(body)
+    if touched_gomod and not justified and "--stdin" not in args:
+        justified = has_justification(commit_messages(resolve_merge_base(base)))
+    if touched_gomod and not justified:
+        findings.append(
+            "go.mod: changed without a justification line in the PR "
+            "description (add `Deps: <reason>` or `Justification: <reason>`)"
+        )
 
     if findings:
         print("diff-check FAIL:", file=sys.stderr)
