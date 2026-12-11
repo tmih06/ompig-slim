@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -172,18 +173,46 @@ func NewThemeSymbols(config *ThemeSymbolsJSON) *ThemeSymbols {
 	return symbols
 }
 
-var settingsSymbolPreset atomic.Pointer[SymbolPreset]
+type settingsSymbolPresetState struct {
+	preset     SymbolPreset
+	present    bool
+	generation uint64
+}
+
+var (
+	// settingsSymbolPreset publishes the mutable preset and its generation in
+	// one immutable state, so a renderer never pairs a new preset with an old
+	// cache generation.
+	settingsSymbolPreset   atomic.Pointer[settingsSymbolPresetState]
+	settingsSymbolPresetMu sync.Mutex
+)
+
+func settingsSymbolPresetSnapshot() (preset SymbolPreset, present bool, generation uint64) {
+	state := settingsSymbolPreset.Load()
+	if state == nil {
+		return "", false, 0
+	}
+	return state.preset, state.present, state.generation
+}
+
+func currentSymbolPresetGeneration() uint64 {
+	_, _, generation := settingsSymbolPresetSnapshot()
+	return generation
+}
 
 // SetSymbolPresetOverride installs the process-wide settings override. An
 // empty or invalid value clears it. Environment variables still outrank this
 // settings value for one process invocation.
 func SetSymbolPresetOverride(value string) {
 	preset, ok := NormalizeSymbolPreset(value)
-	if value == "" || !ok {
-		settingsSymbolPreset.Store(nil)
+	settingsSymbolPresetMu.Lock()
+	defer settingsSymbolPresetMu.Unlock()
+	previous, hadPrevious, generation := settingsSymbolPresetSnapshot()
+	present := value != "" && ok
+	if hadPrevious == present && (!present || previous == preset) {
 		return
 	}
-	settingsSymbolPreset.Store(&preset)
+	settingsSymbolPreset.Store(&settingsSymbolPresetState{preset: preset, present: present, generation: generation + 1})
 }
 
 // SymbolPresetOverride reports the explicit non-theme selection: first the
@@ -196,8 +225,8 @@ func SymbolPresetOverride() (SymbolPreset, bool) {
 			}
 		}
 	}
-	if override := settingsSymbolPreset.Load(); override != nil {
-		return *override, true
+	if override, present, _ := settingsSymbolPresetSnapshot(); present {
+		return override, true
 	}
 	return "", false
 }

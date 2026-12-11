@@ -103,13 +103,14 @@ type Container struct {
 	// identity. renderedLines is the immutable concatenation consumed by the
 	// package renderers; settled frames reuse it without copying Session history.
 	// Render clones it to preserve upstream's fresh-array ownership for callers.
-	cacheWidth     int
-	cacheTheme     *Theme
-	childCache     map[Component]cachedChild
-	renderLineHint int
-	renderedLines  []string
-	renderedValid  bool
-	renderVersion  uint64
+	cacheWidth            int
+	cacheTheme            *Theme
+	cacheSymbolGeneration uint64
+	childCache            map[Component]cachedChild
+	renderLineHint        int
+	renderedLines         []string
+	renderedValid         bool
+	renderVersion         uint64
 	// structureGen counts the changes of the children. A render that finds it changed when its loop ends knows a child's Render changed the children
 	// (a subprocess extension's component calls the screen's addChild or removeChild, as Pi's render may), so what it built is not the children now.
 	structureGen uint64
@@ -482,16 +483,19 @@ func (c *Container) recordLocked(kept int) {
 // into the array the render two back returned; without it the rebuild
 // allocates. c.mu must be held.
 func (c *Container) renderBorrowedLocked(width int, recycle bool) []string {
-	if c.cacheWidth != width || c.cacheTheme != ActiveTheme() {
+	theme := ActiveTheme()
+	symbolGeneration := currentSymbolPresetGeneration()
+	if c.cacheWidth != width || c.cacheTheme != theme || c.cacheSymbolGeneration != symbolGeneration {
 		c.childCache = nil
 		c.cacheWidth = width
-		if c.cacheTheme != nil && c.cacheTheme != ActiveTheme() {
-			// Upstream's UI invalidates every component when the theme changes (container.ts invalidate forwards to its children); components that bake theme colors into their strings, like ThemedText, rebuild on the next render.
+		if c.cacheTheme != nil && (c.cacheTheme != theme || c.cacheSymbolGeneration != symbolGeneration) {
+			// Upstream's UI invalidates every component when the theme changes (container.ts invalidate forwards to its children); components that bake theme colors or live symbols into their strings rebuild on the next render.
 			for _, child := range c.children {
 				child.Invalidate()
 			}
 		}
-		c.cacheTheme = ActiveTheme()
+		c.cacheTheme = theme
+		c.cacheSymbolGeneration = symbolGeneration
 		c.renderedValid = false
 		c.dropWindowLocked()
 	}

@@ -387,3 +387,21 @@ func TestThemeFileRejectsNonSingleCellStructuralOverrides(t *testing.T) {
 		t.Fatalf("structural override error = %v", err)
 	}
 }
+
+type symbolProbeComponent struct{ BaseComponent }
+
+func (c *symbolProbeComponent) Render(width int) []string {
+	return []string{SymbolsForWidth(width).Symbol("status.success")}
+}
+
+func TestContainerRendersUpdatedSymbolPresetWithoutManualChildInvalidation(t *testing.T) {
+	resetSymbolPresetState(t)
+	container := NewContainer(&symbolProbeComponent{})
+	if got := container.Render(80)[0]; got != "✔" {
+		t.Fatalf("unicode probe = %q", got)
+	}
+	SetSymbolPresetOverride("nerd-font")
+	if got := container.Render(80)[0]; got != "\uf00c" {
+		t.Fatalf("cached probe after live preset change = %q", got)
+	}
+}
