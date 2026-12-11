@@ -32,8 +32,5 @@
     "blank-error-assign": 8,
     "context-in-request": 7
   },
-  "govulncheck": [
-    "GO-2026-6888",
-    "GO-2026-6865"
-  ]
+  "govulncheck": []
 }

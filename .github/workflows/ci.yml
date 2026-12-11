@@ -21,7 +21,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'pull_request_review' }}
 
 env:
-  GO_VERSION: '1.27.4'
+  GO_VERSION: '1.27.5'
   GOTOOLCHAIN: local
 
 jobs:
