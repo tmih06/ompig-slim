@@ -52,7 +52,14 @@ func (t *Tool) Execute(ctx context.Context, toolCallID string, params json.RawMe
 	}
 	switch parsed.Action {
 	case "list":
-		return TextResult(formatList(t.Manager.List()), false), nil
+		items := t.Manager.List()
+		result := TextResult(formatList(items), false)
+		tasks := make([]map[string]any, 0, len(items))
+		for _, item := range items {
+			tasks = append(tasks, snapshotDetails(item))
+		}
+		result.Details = map[string]any{"action": "list", "tasks": tasks}
+		return result, nil
 	case "output":
 		if strings.TrimSpace(parsed.TaskID) == "" {
 			return TextResult("task_id is required for action=\"output\"", true), nil
@@ -61,7 +68,9 @@ func (t *Tool) Execute(ctx context.Context, toolCallID string, params json.RawMe
 		if err != nil {
 			return TextResult(err.Error(), true), nil
 		}
-		return TextResult(formatOutput(s), s.Status == StatusFailed || s.Status == StatusCancelled), nil
+		result := TextResult(formatOutput(s), s.Status == StatusFailed || s.Status == StatusCancelled)
+		result.Details = map[string]any{"action": "output", "task": snapshotDetails(s)}
+		return result, nil
 	case "cancel":
 		if strings.TrimSpace(parsed.TaskID) == "" {
 			return TextResult("task_id is required for action=\"cancel\"", true), nil
@@ -71,11 +80,24 @@ func (t *Tool) Execute(ctx context.Context, toolCallID string, params json.RawMe
 			return TextResult(err.Error(), true), nil
 		}
 		if s.Status == StatusRunning {
-			return TextResult(fmt.Sprintf("Cancellation requested for %s. You will be notified when it exits.", s.ID), false), nil
+			result := TextResult(fmt.Sprintf("Cancellation requested for %s. You will be notified when it exits.", s.ID), false)
+			result.Details = map[string]any{"action": "cancel", "task": snapshotDetails(s), "requested": true}
+			return result, nil
 		}
-		return TextResult(fmt.Sprintf("Task %s is already %s.", s.ID, s.Status), false), nil
+		result := TextResult(fmt.Sprintf("Task %s is already %s.", s.ID, s.Status), false)
+		result.Details = map[string]any{"action": "cancel", "task": snapshotDetails(s), "requested": false}
+		return result, nil
 	default:
 		return TextResult(fmt.Sprintf("unknown action %q; expected list, output, or cancel", parsed.Action), true), nil
+	}
+}
+
+func snapshotDetails(s Snapshot) map[string]any {
+	return map[string]any{
+		"id":      s.ID,
+		"tool":    s.Tool,
+		"status":  string(s.Status),
+		"summary": s.Summary,
 	}
 }
 

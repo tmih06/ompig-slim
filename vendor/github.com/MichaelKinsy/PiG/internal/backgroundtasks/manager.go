@@ -205,7 +205,27 @@ func notificationXML(s Snapshot) string {
 	if output == "" {
 		output = "(no output)"
 	}
-	return "<background-task-notification>\n<task-id>" + html.EscapeString(s.ID) + "</task-id>\n<tool>" + html.EscapeString(s.Tool) + "</tool>\n<status>" + html.EscapeString(string(s.Status)) + "</status>\n<summary>" + html.EscapeString(s.Summary) + "</summary>\n<output>\n" + html.EscapeString(output) + "\n</output>\nUse background_task with action=\"output\" for the exact stored output if needed.\n</background-task-notification>"
+	return "<background-task-notification>\n<task-id>" + notificationText(s.ID) + "</task-id>\n<tool>" + notificationText(s.Tool) + "</tool>\n<status>" + notificationText(string(s.Status)) + "</status>\n<summary>" + notificationText(s.Summary) + "</summary>\n<output>\n" + notificationText(output) + "\n</output>\nUse background_task with action=\"output\" for the exact stored output if needed.\n</background-task-notification>"
+}
+
+// notificationText makes arbitrary terminal output valid XML character data
+// without letting its control bytes repaint the transcript. The exact output
+// remains available through background_task output; only the notification
+// preview is escaped this way.
+func notificationText(s string) string {
+	s = strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n' || r == '\r' || r == '\t':
+			return r
+		case r == '\x1b':
+			return '␛'
+		case r < 0x20 || r == 0x7f:
+			return '�'
+		default:
+			return r
+		}
+	}, s)
+	return html.EscapeString(s)
 }
 
 func clipHeadTail(s string, head, tail int) string {

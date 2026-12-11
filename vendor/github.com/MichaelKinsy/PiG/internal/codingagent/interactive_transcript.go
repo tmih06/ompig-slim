@@ -685,6 +685,12 @@ func (m *InteractiveMode) appendCustomMessage(message CustomMessageEntry) {
 			return &subagentNotificationCard{text: text, expanded: options.Expanded, manager: m.subagentManager()}
 		}
 	}
+	if renderer == nil && message.CustomType == "background:notification" {
+		renderer = func(msg *tui.CustomMessage, options tui.MessageRenderOptions) tui.Component {
+			text, _ := msg.Content.(string)
+			return &backgroundNotificationCard{text: text, expanded: options.Expanded}
+		}
+	}
 	component := tui.NewCustomMessageComponent(&tui.CustomMessage{CustomType: message.CustomType, Content: message.Content}, renderer, m.markdownThemeWithSettings(), m.outputPad)
 	component.SetExpanded(m.toolsExpanded)
 	m.customMessageOrder = append(m.customMessageOrder, component)

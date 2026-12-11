@@ -2,6 +2,7 @@ package backgroundtasks
 
 import (
 	"context"
+	"encoding/xml"
 	"strings"
 	"testing"
 	"time"
@@ -127,5 +128,21 @@ func TestManagerCloseCancelsRunningTasks(t *testing.T) {
 	case <-finished:
 	case <-time.After(2 * time.Second):
 		t.Fatal("close did not cancel task")
+	}
+}
+
+func TestNotificationXMLEscapesTerminalControlOutput(t *testing.T) {
+	text := notificationXML(Snapshot{ID: "bg_1", Tool: "bash", Status: StatusCompleted, Summary: "ansi", Output: "\x1b[31mred\x00"})
+	if strings.Contains(text, "\x1b") || strings.Contains(text, "\x00") {
+		t.Fatalf("raw control bytes leaked into notification: %q", text)
+	}
+	if !strings.Contains(text, "␛[31mred�") {
+		t.Fatalf("control bytes were not visibly escaped: %q", text)
+	}
+	var root struct {
+		Output string `xml:"output"`
+	}
+	if err := xml.Unmarshal([]byte(text), &root); err != nil {
+		t.Fatalf("notification is not valid XML: %v\n%s", err, text)
 	}
 }

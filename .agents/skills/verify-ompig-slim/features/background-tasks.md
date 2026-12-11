@@ -7,7 +7,7 @@
 - `background-receipt` — a background shell call returns a `bg_*` task id without waiting for process exit.
 - `completion-wakeup` — task completion injects a notification that triggers a follow-up turn.
 - `print-settlement` — print mode waits for completion work, subject to `OMPIG_PRINT_BG_WAIT_CEILING_MS`.
-- `task-control` — `background_task` lists, inspects output, and cancels session tasks.
+- `task-control` — `background_task` lists, inspects output, and cancels session tasks; interactive cards hide machine envelopes/raw metadata and fold long output.
 
 ## How to get to it (user POV)
 

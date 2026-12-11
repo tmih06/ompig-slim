@@ -20,6 +20,10 @@ are batched into one notification where possible.
 
 ## Inspecting and cancelling tasks
 
+In the interactive TUI, background receipts, task notifications, and `background_task` calls render as
+compact cards rather than machine envelopes. Long output previews are folded;
+use the normal tool expansion key (`ctrl+o`) to expand them.
+
 The `background_task` tool is registered in sessions that allow built-in tools:
 
 - `{"action":"list"}` lists session tasks and their states.
@@ -27,6 +31,9 @@ The `background_task` tool is registered in sessions that allow built-in tools:
   running task or consumes the stored result of a finished task.
 - `{"action":"cancel","task_id":"bg_1"}` requests cancellation. Cancellation is
   asynchronous; the terminal completion notification still reports the outcome.
+
+A user does not need to write that JSON directly: ask the agent to show running
+background tasks or to cancel one by id/description, and it can use the tool.
 
 Do not poll `output` in a loop. Completion is pushed automatically. Use `output`
 only when partial output is needed to make a decision before the task finishes.
