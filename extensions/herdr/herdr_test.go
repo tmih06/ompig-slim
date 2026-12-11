@@ -497,7 +497,7 @@ func TestSessionReplacementDoesNotReportFinished(t *testing.T) {
 	}
 }
 
-// TestAgentRootFollowsPigHome mirrors internal/configroot's cases: the
+// TestAgentRootFollowsPigHome mirrors the shared config-root resolution cases: the
 // extension must read the directory the harness writes.
 func TestAgentRootFollowsPigHome(t *testing.T) {
 	home := t.TempDir()

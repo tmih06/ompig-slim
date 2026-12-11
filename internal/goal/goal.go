@@ -19,7 +19,6 @@ const (
 	StatusActive   Status = "active"
 	StatusPaused   Status = "paused"
 	StatusComplete Status = "complete"
-	StatusDropped  Status = "dropped"
 )
 
 const (
@@ -33,16 +32,12 @@ const (
 	maxBlockerRunes = 240
 )
 
-// State describes the current objective, its optional token budget, and the
-// blocker it last reported.
+// State describes the current objective and the blocker it last reported.
 type State struct {
-	ID              string `json:"id"`
-	Objective       string `json:"objective"`
-	Status          Status `json:"status"`
-	TokenBudget     int    `json:"tokenBudget,omitempty"`
-	TokensUsed      int    `json:"tokensUsed"`
-	TimeUsedSeconds int64  `json:"timeUsedSeconds"`
-	Pokes           int    `json:"pokes"`
+	ID        string `json:"id"`
+	Objective string `json:"objective"`
+	Status    Status `json:"status"`
+	Pokes     int    `json:"pokes"`
 	// Blocker is the last reported blocker as normalized for display, kept after
 	// resume so the status still explains why the goal paused.
 	Blocker string `json:"blocker,omitempty"`
@@ -72,14 +67,11 @@ func (t *Tracker) Get() *State {
 	return clone(t.state)
 }
 
-// Create starts a goal with a non-empty objective and optional positive budget.
-func (t *Tracker) Create(objective string, tokenBudget int) error {
+// Create starts a goal with a non-empty objective.
+func (t *Tracker) Create(objective string) error {
 	objective = strings.TrimSpace(objective)
 	if objective == "" {
 		return errors.New("goal objective must not be empty")
-	}
-	if tokenBudget < 0 {
-		return errors.New("goal token budget must not be negative")
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -87,7 +79,7 @@ func (t *Tracker) Create(objective string, tokenBudget int) error {
 		return errors.New("a goal is already active; drop it before creating another")
 	}
 	now := time.Now().UnixMilli()
-	t.state = &State{ID: fmt.Sprintf("goal-%d", nextID.Add(1)), Objective: objective, Status: StatusActive, TokenBudget: tokenBudget, CreatedAt: now, UpdatedAt: now}
+	t.state = &State{ID: fmt.Sprintf("goal-%d", nextID.Add(1)), Objective: objective, Status: StatusActive, CreatedAt: now, UpdatedAt: now}
 	return nil
 }
 

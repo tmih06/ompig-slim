@@ -23,7 +23,7 @@ const (
 )
 
 // connection is device-local bootstrap configuration, deliberately excluded
-// from SharedFiles and the credential snapshot so the sync secret never syncs.
+// from sharedFiles() and the credential snapshot so the sync secret never syncs.
 type connection struct {
 	URL    string `json:"url"`
 	Secret string `json:"secret"`
@@ -136,7 +136,7 @@ func Login(ctx context.Context, dir string, interaction ai.AuthInteraction) erro
 	if err != nil {
 		return err
 	}
-	var item Item
+	var item item
 	if err = client.request(ctx, http.MethodGet, "/v1/items/settings.json", "", nil, &item); err != nil {
 		return fmt.Errorf("could not verify broker connection: %w", err)
 	}
@@ -167,16 +167,16 @@ func HasSavedConnection(dir string) (bool, error) {
 	return data != nil, nil
 }
 
-// DisconnectResult describes the outcome of removing the device-local saved
+// disconnectResult describes the outcome of removing the device-local saved
 // broker connection.
-type DisconnectResult struct {
+type disconnectResult struct {
 	Removed      bool
 	EnvOverrides []string
 }
 
 // Message formats the user-facing status for a profile logout, noting restart
 // semantics and any environment overrides that still keep broker configuration active.
-func (r DisconnectResult) Message() string {
+func (r disconnectResult) Message() string {
 	if len(r.EnvOverrides) > 0 {
 		prefix := "No saved " + LoginProviderName + " connection was present, and"
 		if r.Removed {
@@ -206,23 +206,23 @@ func activeEnvOverrides() []string {
 	return overrides
 }
 
-// Disconnect removes the device-local saved broker connection and its secret
+// disconnect removes the device-local saved broker connection and its secret
 // without contacting the broker or modifying synchronized preferences or local
 // credentials. Repeated calls and missing connections are safe no-ops.
-func Disconnect(ctx context.Context, dir string) (DisconnectResult, error) {
+func disconnect(ctx context.Context, dir string) (disconnectResult, error) {
 	if ctx != nil {
 		if err := context.Cause(ctx); err != nil {
-			return DisconnectResult{}, fmt.Errorf("disconnect broker: %w", err)
+			return disconnectResult{}, fmt.Errorf("disconnect broker: %w", err)
 		}
 	}
 	if strings.TrimSpace(dir) == "" {
-		return DisconnectResult{EnvOverrides: activeEnvOverrides()}, nil
+		return disconnectResult{EnvOverrides: activeEnvOverrides()}, nil
 	}
 	removed, err := removeSavedConnection(filepath.Join(dir, connectionFile))
 	if err != nil {
-		return DisconnectResult{}, err
+		return disconnectResult{}, err
 	}
-	return DisconnectResult{
+	return disconnectResult{
 		Removed:      removed,
 		EnvOverrides: activeEnvOverrides(),
 	}, nil
@@ -231,7 +231,7 @@ func Disconnect(ctx context.Context, dir string) (DisconnectResult, error) {
 // Logout removes the device-local saved broker connection for /logout and
 // returns the user-facing status message.
 func Logout(ctx context.Context, dir string) (string, error) {
-	result, err := Disconnect(ctx, dir)
+	result, err := disconnect(ctx, dir)
 	if err != nil {
 		return "", err
 	}

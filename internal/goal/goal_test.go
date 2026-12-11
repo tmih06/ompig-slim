@@ -4,7 +4,7 @@ import "testing"
 
 func TestLifecycleKeepsObjectiveUntilDropped(t *testing.T) {
 	tracker := New()
-	if err := tracker.Create("Ship the release", 100); err != nil {
+	if err := tracker.Create("Ship the release"); err != nil {
 		t.Fatal(err)
 	}
 	state := tracker.Get()
@@ -41,7 +41,7 @@ func TestLifecycleKeepsObjectiveUntilDropped(t *testing.T) {
 
 func TestPokeCountsGoalContinuations(t *testing.T) {
 	tracker := New()
-	if err := tracker.Create("finish the work", 0); err != nil {
+	if err := tracker.Create("finish the work"); err != nil {
 		t.Fatal(err)
 	}
 	if got := tracker.Poke(); got != 1 {
@@ -54,11 +54,8 @@ func TestPokeCountsGoalContinuations(t *testing.T) {
 
 func TestCreateRejectsInvalidGoal(t *testing.T) {
 	tracker := New()
-	if err := tracker.Create(" ", 0); err == nil {
+	if err := tracker.Create(" "); err == nil {
 		t.Fatal("empty objective was accepted")
-	}
-	if err := tracker.Create("work", -1); err == nil {
-		t.Fatal("negative budget was accepted")
 	}
 }
 
@@ -66,7 +63,7 @@ func TestCreateRejectsInvalidGoal(t *testing.T) {
 // one place that can enforce it.
 func TestRepeatedBlockerPausesAtThreshold(t *testing.T) {
 	tracker := New()
-	if err := tracker.Create("finish the work", 0); err != nil {
+	if err := tracker.Create("finish the work"); err != nil {
 		t.Fatal(err)
 	}
 	for i := 1; i < BlockerThreshold; i++ {
@@ -102,7 +99,7 @@ func TestRepeatedBlockerPausesAtThreshold(t *testing.T) {
 // TestBlockerIdentityIgnoresCaseAndWhitespace pins what "the same blocker" means.
 func TestBlockerIdentityIgnoresCaseAndWhitespace(t *testing.T) {
 	tracker := New()
-	if err := tracker.Create("finish the work", 0); err != nil {
+	if err := tracker.Create("finish the work"); err != nil {
 		t.Fatal(err)
 	}
 	reports := []string{"Needs the API token", "  needs   the API\ttoken ", "NEEDS THE API TOKEN"}
@@ -122,7 +119,7 @@ func TestBlockerIdentityIgnoresCaseAndWhitespace(t *testing.T) {
 
 func TestProgressAndDifferentBlockerResetTheStreak(t *testing.T) {
 	tracker := New()
-	if err := tracker.Create("finish the work", 0); err != nil {
+	if err := tracker.Create("finish the work"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := tracker.Blocked("needs the API token"); err != nil {
@@ -152,7 +149,7 @@ func TestProgressAndDifferentBlockerResetTheStreak(t *testing.T) {
 
 func TestBlockedRejectsEmptyReason(t *testing.T) {
 	tracker := New()
-	if err := tracker.Create("finish the work", 0); err != nil {
+	if err := tracker.Create("finish the work"); err != nil {
 		t.Fatal(err)
 	}
 	for _, reason := range []string{"", "   ", "\n\t"} {
@@ -174,7 +171,7 @@ func TestLateReportsCannotRestartASettledGoal(t *testing.T) {
 	} {
 		t.Run(settle.name, func(t *testing.T) {
 			tracker := New()
-			if err := tracker.Create("finish the work", 0); err != nil {
+			if err := tracker.Create("finish the work"); err != nil {
 				t.Fatal(err)
 			}
 			if err := settle.do(tracker); err != nil {
@@ -196,7 +193,7 @@ func TestLateReportsCannotRestartASettledGoal(t *testing.T) {
 // TestNewGoalDoesNotInheritTheStreak keeps a dropped goal's blocker out of the next one.
 func TestNewGoalDoesNotInheritTheStreak(t *testing.T) {
 	tracker := New()
-	if err := tracker.Create("first objective", 0); err != nil {
+	if err := tracker.Create("first objective"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := tracker.Blocked("needs the API token"); err != nil {
@@ -205,7 +202,7 @@ func TestNewGoalDoesNotInheritTheStreak(t *testing.T) {
 	if err := tracker.Drop(); err != nil {
 		t.Fatal(err)
 	}
-	if err := tracker.Create("second objective", 0); err != nil {
+	if err := tracker.Create("second objective"); err != nil {
 		t.Fatal(err)
 	}
 	if state := tracker.Get(); state.BlockerCount != 0 || state.Blocker != "" {
@@ -225,7 +222,7 @@ func mustStatus(name string) Status {
 // command submits it instead of only flipping the status.
 func TestResumeRestartsAPausedObjective(t *testing.T) {
 	tracker := New()
-	if err := tracker.Create("finish the work", 0); err != nil {
+	if err := tracker.Create("finish the work"); err != nil {
 		t.Fatal(err)
 	}
 	if restart, err := tracker.Resume(); err == nil || restart {

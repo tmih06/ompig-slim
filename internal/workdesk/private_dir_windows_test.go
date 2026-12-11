@@ -10,57 +10,57 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func assertPrivatePath(t testing.TB, path string) {
-	t.Helper()
+func assertStatePrivatePath(tb testing.TB, path string) {
+	tb.Helper()
 	info, err := os.Stat(path)
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
-	sd, dacl, ace := testDACL(t, path)
+	sd, dacl, ace := testDACL(tb, path)
 	if dacl.AceCount != 1 || ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE || ace.Header.AceFlags&windows.INHERIT_ONLY_ACE != 0 {
-		t.Fatalf("path DACL is not one allowed user entry: %s", sd)
+		tb.Fatalf("path DACL is not one allowed user entry: %s", sd)
 	}
 	const fileAllAccess = windows.ACCESS_MASK(0x001F01FF)
 	if ace.Mask != fileAllAccess {
-		t.Fatalf("path ACE mask = %#x, want %#x", ace.Mask, fileAllAccess)
+		tb.Fatalf("path ACE mask = %#x, want %#x", ace.Mask, fileAllAccess)
 	}
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 	if sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart)); !sid.Equals(user.User.Sid) {
-		t.Fatalf("path ACE SID %v is not current user %v", sid, user.User.Sid)
+		tb.Fatalf("path ACE SID %v is not current user %v", sid, user.User.Sid)
 	}
 	control, _, err := sd.Control()
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 	if info.IsDir() {
 		inherit := uint8(windows.OBJECT_INHERIT_ACE | windows.CONTAINER_INHERIT_ACE)
 		if control&windows.SE_DACL_PROTECTED == 0 || ace.Header.AceFlags&inherit != inherit || ace.Header.AceFlags&windows.INHERITED_ACE != 0 {
-			t.Fatalf("directory DACL does not protect an explicit inheritable user ACE: %s", sd)
+			tb.Fatalf("directory DACL does not protect an explicit inheritable user ACE: %s", sd)
 		}
 	} else if control&windows.SE_DACL_PROTECTED == 0 && ace.Header.AceFlags&windows.INHERITED_ACE == 0 {
-		t.Fatalf("file DACL does not have a protected or inherited private user ACE: %s", sd)
+		tb.Fatalf("file DACL does not have a protected or inherited private user ACE: %s", sd)
 	}
 }
 
-func testDACL(t testing.TB, path string) (*windows.SECURITY_DESCRIPTOR, *windows.ACL, *windows.ACCESS_ALLOWED_ACE) {
-	t.Helper()
+func testDACL(tb testing.TB, path string) (*windows.SECURITY_DESCRIPTOR, *windows.ACL, *windows.ACCESS_ALLOWED_ACE) {
+	tb.Helper()
 	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 	dacl, _, err := sd.DACL()
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 	if dacl == nil || dacl.AceCount == 0 {
-		t.Fatalf("path has no DACL entries: %s", sd)
+		tb.Fatalf("path has no DACL entries: %s", sd)
 	}
 	var ace *windows.ACCESS_ALLOWED_ACE
 	if err := windows.GetAce(dacl, 0, &ace); err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 	return sd, dacl, ace
 }

@@ -12,15 +12,15 @@ import (
 	"ompig-slim/internal/workdesk"
 )
 
-func assertPrivatePath(t testing.TB, path string) {
-	t.Helper()
+func assertStatePrivatePath(tb testing.TB, path string) {
+	tb.Helper()
 	info, err := os.Stat(path)
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 	perm := info.Mode().Perm()
 	if info.IsDir() && perm != 0700 || !info.IsDir() && perm&0077 != 0 {
-		t.Fatalf("path is not private: %s (%o)", path, perm)
+		tb.Fatalf("path is not private: %s (%o)", path, perm)
 	}
 }
 

@@ -11,7 +11,6 @@ import (
 	"github.com/MichaelKinsy/PiG/coding/extension"
 )
 
-// agentName is the program identifier published in agentstate documents.
 const agentName = "ompig-slim"
 
 // Extension returns the PiG extension factory that publishes agent state.
@@ -135,7 +134,6 @@ func (t *tracker) identify(ctx context.Context) {
 	t.publishLocked()
 }
 
-// idle reports whether the runner is idle, defaulting to true when unavailable.
 func (t *tracker) idle(ctx context.Context) bool {
 	extCtx := extension.FromContext(ctx)
 	if extCtx == nil {
@@ -185,7 +183,6 @@ func (t *tracker) unblock() {
 	t.publishLocked()
 }
 
-// exit publishes the terminal exited state for process shutdown.
 func (t *tracker) exit() {
 	t.mu.Lock()
 	defer t.mu.Unlock()

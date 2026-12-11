@@ -147,6 +147,7 @@ func (g *guard) record(event extension.TurnEndEvent) (*detection, error) {
 			*g = guard{}
 			return nil, err
 		}
+		// Marshaling a []string cannot fail; the discard is deliberate.
 		key, _ := json.Marshal([]string{call.Name, args})
 		keys = append(keys, string(key))
 		if call.ID == report.ID {
@@ -154,6 +155,7 @@ func (g *guard) record(event extension.TurnEndEvent) (*detection, error) {
 		}
 	}
 	sort.Strings(keys)
+	// Marshaling a []string cannot fail; the discard is deliberate.
 	encoded, _ := json.Marshal(keys)
 	key := string(encoded)
 	if key == g.last {
