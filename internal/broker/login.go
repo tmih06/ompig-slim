@@ -86,6 +86,15 @@ func loadConnection(dir string) (connection, error) {
 	return saved, nil
 }
 
+// HasConfiguredConnection reports whether broker state (via environment override
+// or saved connection file) makes the hosted vault the authoritative credential
+// store. A read or parse error is treated as configured: with authority unknown,
+// callers must not use stale local rows to delete machine-local credential artifacts.
+func HasConfiguredConnection(dir string) bool {
+	saved, err := loadConnection(dir)
+	return err != nil || saved.URL != ""
+}
+
 // environmentSecret reads the secret from EnvToken or, when set, EnvTokenFile.
 // The file form wins because an operator mounting a secret is rotating it without
 // changing the process definition. Surrounding whitespace is trimmed: a secret

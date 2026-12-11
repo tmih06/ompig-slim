@@ -58,6 +58,9 @@ func FormatProviderName(provider string) string {
 		runes := []rune(part)
 		parts[i] = strings.ToUpper(string(runes[0])) + string(runes[1:])
 	}
+	if ai.IsACPProvider(provider) {
+		parts[0] = "ACP" // ompig-slim addition
+	}
 	return strings.Join(parts, " ")
 }
 

@@ -621,7 +621,7 @@ func capMaxTokens(budget int, model *ai.Model) int {
 // maxTokens: summaries use the model's output limit (#9512, Pi 6fcb4867).
 // Mirrors upstream createSummarizationOptions (compaction.ts).
 func createSummarizationOptions(model *ai.Model, apiKey string, headers, env map[string]string, thinkingLevel ai.ModelThinkingLevel, sessionID string) ai.StreamOptions {
-	options := ai.StreamOptions{APIKey: apiKey, Headers: ai.ProviderHeadersFromStrings(headers), Env: env, SessionID: sessionID}
+	options := ai.StreamOptions{APIKey: apiKey, Headers: ai.ProviderHeadersFromStrings(headers), Env: env, SessionID: sessionID, OneShot: true}
 	if model != nil && model.Capabilities.MaxThinking != "" {
 		options.IsReasoning = true
 		options.Thinking = thinkingLevel.ReasoningOption()
@@ -645,6 +645,9 @@ func completeSummarization(
 	options ai.StreamOptions,
 ) (string, *ai.Usage, error) {
 	requestOptions := options
+	// Summarization is a stateless completion even when its SessionID preserves
+	// cache and account affinity across retries.
+	requestOptions.OneShot = true
 	if model != nil {
 		requestOptions.ModelCost = model.CostRates()
 	}

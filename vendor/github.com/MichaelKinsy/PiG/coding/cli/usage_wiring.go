@@ -56,6 +56,9 @@ func newSessionUsageService(build *cliBuild, auth *codingagent.RequestAuthRuntim
 	}
 	options := usageServiceOptions(credentials, requestAuthGetAuth(auth, credentials), sessionProviderBaseURL(build))
 	options.AccountRouter = build.Services.Registry().AccountRouter()
+	if build.usageProviders != nil {
+		options.Providers = append(ai.DefaultUsageProviders(), build.usageProviders()...)
+	}
 	return codingagent.NewUsageService(options)
 }
 

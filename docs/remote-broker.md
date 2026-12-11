@@ -159,10 +159,16 @@ ompig-slim broker migrate --from-local
 This imports enabled local stored accounts, including their real refresh tokens.
 Existing broker identities, including logout tombstones, are skipped: repeating
 migration cannot roll back a rotation or revive logout. Local credentials remain
-untouched for recovery, but broker-configured runtimes never read them. Stop old
-local-only clients before transferring ownership; they could otherwise spend an
-old refresh token. Remove obsolete local secrets/backups when recovery is no
-longer needed. Environment-only keys are not migrated.
+untouched for recovery, and broker-configured runtimes never read them for
+authentication. Machine-local credential artifacts are the one ownership
+exception: broker snapshot reconciliation uses the union of broker rows and
+those surviving local recovery rows, so migration cannot make another client's
+snapshot delete an ACP profile the recovery row still owns. If the recovery
+vault cannot be read, artifact deletion is skipped rather than acting on a
+partial ownership view. Stop old local-only clients before transferring
+ownership; they could otherwise spend an old refresh token. Remove obsolete
+local secrets/backups when recovery is no longer needed. Environment-only keys
+are not migrated.
 
 The broker has one current credential protocol: SQLite-backed vault APIs and
 redacted snapshots. Local accounts are transferred explicitly with

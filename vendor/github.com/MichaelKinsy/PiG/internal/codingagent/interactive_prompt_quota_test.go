@@ -129,6 +129,37 @@ func TestPromptQuotaWeightsCapacityAndFiltersModels(t *testing.T) {
 	}
 }
 
+func TestPromptQuotaUsesOnlyTheACPHarnessModelGroup(t *testing.T) {
+	gemini := promptTestLimit("agy:gemini:5h", .2, 0)
+	gemini.Scope.Provider, gemini.Scope.Tier = "acp-agy", "Gemini"
+	claude := promptTestLimit("agy:claude:5h", .8, 0)
+	claude.Scope.Provider, claude.Scope.Tier = "acp-agy", "Claude"
+	snapshot := ai.UsageSnapshot{Reports: []ai.UsageReport{{Provider: "acp-agy", Limits: []ai.UsageLimit{gemini, claude}}}}
+	windows := promptQuotaWindows(snapshot, "acp-agy", "claude-sonnet-4-5")
+	if len(windows) != 1 || windows[0].used != .8 {
+		t.Fatalf("Claude model did not select only the Claude quota group: %+v", windows)
+	}
+	windows = promptQuotaWindows(snapshot, "acp-agy", "gemini-3-pro")
+	if len(windows) != 1 || windows[0].used != .2 {
+		t.Fatalf("Gemini model did not select only the Gemini quota group: %+v", windows)
+	}
+}
+
+func TestPromptQuotaShowsUnkeyedAmbientReportWithoutAccount(t *testing.T) {
+	m := &InteractiveMode{
+		opts: InteractiveModeOptions{Model: &ai.Model{ID: "selected", ProviderMeta: ai.ProviderMetadata{ProviderID: "acp-test"}}},
+		promptQuota: &promptQuotaState{
+			loaded: true,
+			snapshot: ai.UsageSnapshot{Reports: []ai.UsageReport{
+				{Provider: "acp-test", Limits: []ai.UsageLimit{promptTestLimit("5h", .4, 0)}},
+			}},
+		},
+	}
+	if label := m.promptQuotaLabel(100); !strings.HasPrefix(label, "5h ") || !strings.Contains(label, "60% left") {
+		t.Fatalf("ambient unkeyed quota hidden: %q", label)
+	}
+}
+
 func TestPromptQuotaDoesNotGuessTierForUnresolvedSelection(t *testing.T) {
 	for _, tc := range []struct {
 		name      string

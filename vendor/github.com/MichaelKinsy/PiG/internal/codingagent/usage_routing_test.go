@@ -304,3 +304,81 @@ func TestModelRegistryRebuildsUsageCacheAfterStoreReplacement(t *testing.T) {
 		t.Fatal("credential store replacement replaced the live account router")
 	}
 }
+
+func TestACPSessionUsageMatchesHarnessModelGroups(t *testing.T) {
+	limit := func(tier, windowID string, remaining float64) ai.UsageLimit {
+		return ai.UsageLimit{
+			ID:     tier + ":" + windowID,
+			Label:  tier,
+			Scope:  ai.UsageScope{Provider: "acp-agy", Tier: tier, WindowID: windowID},
+			Window: &ai.UsageWindow{ID: windowID},
+			Amount: ai.UsageAmount{RemainingFraction: &remaining, Unit: ai.UsageUnitPercent},
+			Status: ai.UsageStatusOK,
+		}
+	}
+	accountKey := "fixture-account"
+	report := ai.UsageReport{
+		Provider: "acp-agy", AccountKey: &accountKey, AccountKeySet: true,
+		FetchedAt: time.Now().UnixMilli(),
+		Limits: []ai.UsageLimit{
+			limit("Gemini Models", "5h", 0.8),
+			limit("Gemini Models", "weekly", 0.7),
+			limit("Claude and GPT models", "5h", 0.6),
+			limit("Claude and GPT models", "weekly", 0.5),
+		},
+	}
+	gemini, ok := accountSessionUsageFromReport(report, "acp-agy", "gemini-4-hydrogen")
+	if !ok || len(gemini.Windows) != 2 {
+		t.Fatalf("gemini route windows = %+v, ok=%t", gemini.Windows, ok)
+	}
+	for _, window := range gemini.Windows {
+		if window.RemainingFraction == nil || (*window.RemainingFraction != 0.8 && *window.RemainingFraction != 0.7) {
+			t.Fatalf("gemini route used non-Gemini window %+v", window)
+		}
+	}
+	claude, ok := accountSessionUsageFromReport(report, "acp-agy", "claude-opus-4-7")
+	if !ok || len(claude.Windows) != 2 {
+		t.Fatalf("claude route windows = %+v, ok=%t", claude.Windows, ok)
+	}
+	for _, window := range claude.Windows {
+		if window.RemainingFraction == nil || (*window.RemainingFraction != 0.6 && *window.RemainingFraction != 0.5) {
+			t.Fatalf("claude route used wrong window %+v", window)
+		}
+	}
+}
+
+func TestACPClaudeSessionUsageScopesOpusWindows(t *testing.T) {
+	limit := func(id, windowID string, remaining float64) ai.UsageLimit {
+		return ai.UsageLimit{
+			ID:     id,
+			Label:  id,
+			Scope:  ai.UsageScope{Provider: "acp-claude", Tier: id, WindowID: windowID},
+			Window: &ai.UsageWindow{ID: windowID},
+			Amount: ai.UsageAmount{RemainingFraction: &remaining, Unit: ai.UsageUnitPercent},
+			Status: ai.UsageStatusOK,
+		}
+	}
+	accountKey := "fixture-account"
+	report := ai.UsageReport{
+		Provider: "acp-claude", AccountKey: &accountKey, AccountKeySet: true,
+		FetchedAt: time.Now().UnixMilli(),
+		Limits: []ai.UsageLimit{
+			limit("five_hour", "5h", 0.8),
+			limit("seven_day", "7d", 0.7),
+			limit("seven_day_opus", "7d", 0.6),
+		},
+	}
+	opus, ok := accountSessionUsageFromReport(report, "acp-claude", "claude-opus-4-7")
+	if !ok || len(opus.Windows) != 3 {
+		t.Fatalf("opus route windows = %+v, ok=%t", opus.Windows, ok)
+	}
+	sonnet, ok := accountSessionUsageFromReport(report, "acp-claude", "claude-sonnet-4-6")
+	if !ok || len(sonnet.Windows) != 2 {
+		t.Fatalf("sonnet route windows = %+v, ok=%t", sonnet.Windows, ok)
+	}
+	for _, window := range sonnet.Windows {
+		if window.RemainingFraction == nil || *window.RemainingFraction == 0.6 {
+			t.Fatalf("sonnet route used opus-only window %+v", window)
+		}
+	}
+}

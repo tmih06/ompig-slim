@@ -772,9 +772,10 @@ func NewSession(svcs *AgentSessionServices, opts SessionOptions) (*Session, erro
 		return nil, err
 	}
 
-	// Wire session ID for prompt caching (OpenAI prompt_cache_key).
-	// Must be set after inner is created/loaded so the stable ID is known.
+	// Wire session identity and workspace for providers that consume either.
+	// Both must be set after inner is created/loaded so the stable ID is known.
 	agent.SetSessionID(inner.ID())
+	agent.SetWorkingDir(inner.CWD())
 
 	sess = &Session{
 		backgroundTasksAllowed:  opts.NoTools != "all" && !opts.SkipBuiltinTools && opts.NoTools != "builtin",
@@ -1574,6 +1575,7 @@ func (s *Session) ReplaceInner(sess *icodingagent.Session) {
 	}
 	s.noSession = sess.Path() == ""
 	s.agent.SetSessionID(sess.ID())
+	s.agent.SetWorkingDir(sess.CWD())
 	s.refreshReplacementContext()
 	model, thinking := restoreSessionRuntimeState(sess, s.services, s.Model(), s.agent.ThinkingLevel(), true)
 	role := branchModelRole(sess.GetContextBranch(), model)

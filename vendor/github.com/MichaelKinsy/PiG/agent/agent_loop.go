@@ -29,6 +29,7 @@ func (a *Agent) createLoopConfig(skipInitialSteeringPoll bool) AgentLoopConfig {
 		Thinking:              thinking.ReasoningOption(),
 		ThinkingBudgets:       a.opts.ThinkingBudgets,
 		SessionID:             a.opts.SessionID,
+		WorkingDir:            a.opts.WorkingDir,
 		Transport:             a.opts.Transport,
 		OnProviderStreamEvent: a.opts.OnProviderStreamEvent,
 		OnResponse:            a.opts.OnResponse,

@@ -44,3 +44,16 @@ func TestBrokerStartupSkipsNonInteractiveFastPaths(t *testing.T) {
 		}
 	}
 }
+
+func TestArtifactMaintenanceSkipsStartupFastPaths(t *testing.T) {
+	for _, args := range [][]string{{"--version"}, {"--help"}, {"durable", "status"}, {"durable"}} {
+		if appinit.ArtifactMaintenanceNeeded(args) {
+			t.Fatalf("artifact maintenance enabled for %v", args)
+		}
+	}
+	for _, args := range [][]string{{"--no-session"}, {"durable", "run"}} {
+		if !appinit.ArtifactMaintenanceNeeded(args) {
+			t.Fatalf("artifact maintenance skipped for %v", args)
+		}
+	}
+}

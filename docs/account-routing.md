@@ -55,6 +55,22 @@ it previews the account for the current model without reserving it. If the
 preview fails, the view does not label the provider's selected account as the
 session account.
 
+## ACP harness accounts
+
+Claude Code and Antigravity ACP providers join the same account pool after
+their sign-ins are imported with `/login`. Their rows carry no reusable token:
+they identify a machine-local harness profile, and the harness CLI reads and
+refreshes that profile itself. A synchronized row whose profile is absent on
+this machine is not a usable candidate and does not write a shared auth block.
+
+ACP routing uses fresh harness quota windows but no Codex plan entitlement.
+Claude's generic windows apply to every model; Opus- and Sonnet-scoped weekly
+windows apply only to those model families. Antigravity windows apply to the
+reported model group. Exhaustion in any applicable window disqualifies the
+account before transport. Once a row exists, the harness's ambient CLI sign-in
+is not a silent fallback. See [ACP harnesses](acp.md) for import, isolation,
+process, and cleanup semantics.
+
 ## Stickiness and fallback
 
 Assignments and cursors persist in namespaced records in the existing SQLite
@@ -74,7 +90,10 @@ window observations do not prove that a new window is exhausted. Recognized
 quota, policy, and authentication rejections can trigger fallback before any
 response content escapes. The router persists the
 fallback assignment before starting its transport. It never replays a partial
-response on another account. An available free account still outranks a paid pin.
+response on another account, and a provider can mark an otherwise empty failure
+as replay-unsafe when hidden tool work may already have run; those failures are
+reported instead of retried on a sibling credential. An available free account
+still outranks a paid pin.
 
 When the pool is exhausted, a failure reports the earliest known reset among
 accounts that can become usable at that reset. Auth and policy blocks do not

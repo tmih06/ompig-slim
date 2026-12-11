@@ -351,6 +351,12 @@ func (h *loopHost) prepareToolCall(ctx context.Context, call pendingToolCall) to
 // Mirrors upstream prepareToolCall, whose config is ToolCallHooks and whose
 // tools default to the context's (.upstream/v0.99.1/packages/agent/src/agent-loop.ts:707-716).
 func prepareToolCall(ctx context.Context, tools []AgentTool, hooks ToolCallHooks, call pendingToolCall) (outcome toolCallOutcome) {
+	// ompig-slim addition: a call the provider already executed is settled by that
+	// provider. It is never a local tool, and before-hooks cannot block or rewrite
+	// work that already happened.
+	if execute := ai.TakeExternalToolCall(call.id); execute != nil {
+		return toolCallOutcome{prepared: &preparedToolCall{call: call, tool: externalTool{name: call.name, execute: execute}, args: json.RawMessage(call.args)}}
+	}
 	tool := findTool(tools, call.name)
 	if tool == nil {
 		return immediateOutcome(call, errorToolResult("Tool "+call.name+" not found"))

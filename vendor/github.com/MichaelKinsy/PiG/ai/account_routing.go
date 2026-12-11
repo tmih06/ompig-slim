@@ -65,6 +65,12 @@ type AccountAttemptClassify func(ctx context.Context, selection AccountSelection
 // AccountModelAvailability reports whether an authoritative model roster decides this account's membership.
 type AccountModelAvailability func(AnyModel, *Credential) (known, available bool)
 
+// AccountUsability reports whether this process can use one stored credential.
+// A nil error means usable. The error is user-facing and must not contain
+// credential material. Unlike model roster availability, an unusable account is
+// excluded without implying anything about the model itself.
+type AccountUsability func(AnyModel, *Credential) error
+
 // accountKeyValue is a comparable projection of a nullable account key.
 type accountKeyValue struct {
 	key string
@@ -107,6 +113,7 @@ type AccountRouter struct {
 	// sessionUsageInvalidator drops cached route usage after a confirmed reset.
 	sessionUsageInvalidator func(providerID string, accountKey *string)
 	modelAvailability       AccountModelAvailability
+	accountUsability        AccountUsability
 }
 
 // NewAccountRouter builds a router over store. A nil or single-account store never routes.
@@ -130,6 +137,18 @@ func (r *AccountRouter) SetModelAvailability(check AccountModelAvailability) {
 	}
 	r.mu.Lock()
 	r.modelAvailability = check
+	r.mu.Unlock()
+}
+
+// SetAccountUsability installs a process-local credential usability check.
+// Machine-local credential artifacts use this hook: their absence must not be
+// treated as a provider failure or synchronized to sibling machines.
+func (r *AccountRouter) SetAccountUsability(check AccountUsability) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.accountUsability = check
 	r.mu.Unlock()
 }
 
@@ -354,17 +373,20 @@ func (r *AccountRouter) candidates(ctx context.Context, model AnyModel, request 
 	})
 	r.mu.Lock()
 	modelAvailability := r.modelAvailability
+	accountUsability := r.accountUsability
 	r.mu.Unlock()
 	var freeTier, eligible, unknown []*CredentialAccountInfo
 	var exhaustedEligible bool
 	var earliestUsageReset *int64
+	var usabilityErr error
+	unusable := false
 	rosterExcluded := false
 	for _, account := range accounts {
 		if err := context.Cause(ctx); err != nil {
 			return nil, err
 		}
-		codex := isCodexAccountProvider(providerID)
-		needsCredential := (codex && account.Type == CredentialOAuth) || modelAvailability != nil
+		sessionUsage := usesAccountSessionUsageRouting(providerID)
+		needsCredential := (sessionUsage && account.Type == CredentialOAuth) || modelAvailability != nil || accountUsability != nil
 		if !needsCredential {
 			eligible = append(eligible, account)
 			continue
@@ -383,7 +405,16 @@ func (r *AccountRouter) candidates(ctx context.Context, model AnyModel, request 
 				continue
 			}
 		}
-		if !codex || account.Type != CredentialOAuth {
+		if accountUsability != nil {
+			if err := accountUsability(model, credential); err != nil {
+				unusable = true
+				if usabilityErr == nil {
+					usabilityErr = err
+				}
+				continue
+			}
+		}
+		if !sessionUsage || account.Type != CredentialOAuth {
 			eligible = append(eligible, account)
 			continue
 		}
@@ -420,6 +451,9 @@ func (r *AccountRouter) candidates(ctx context.Context, model AnyModel, request 
 		if exhaustedEligible {
 			return nil, accountUnavailableError(providerID, modelID, earliestUsageReset, r.now())
 		}
+		if unusable && usabilityErr != nil {
+			return nil, usabilityErr
+		}
 		if rosterExcluded {
 			return nil, fmt.Errorf("No stored account's model roster contains %s/%s.", providerID, modelID)
 		}
@@ -434,7 +468,7 @@ type accountSessionUsageResult struct {
 }
 
 func (r *AccountRouter) accountSessionUsage(ctx context.Context, providerID, modelID string, accounts []*CredentialAccountInfo) accountSessionUsageResult {
-	if !isCodexAccountProvider(providerID) {
+	if !usesAccountSessionUsageRouting(providerID) {
 		return accountSessionUsageResult{}
 	}
 	managedOAuth := false
@@ -545,8 +579,15 @@ func (r *AccountRouter) quotaResetAt(ctx context.Context, model AnyModel, accoun
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	scope := AccountQuotaScope(model.ProviderID(), model.ModelID())
-	reset := r.localBlocks[model.ProviderID()][accountKeyOf(account.AccountKey)][scope].resetAt
+	scopes := append([]string{""}, AccountRequestBlockScopes(model.ProviderID(), model.ModelID())...)
+	blocks := r.localBlocks[model.ProviderID()][accountKeyOf(account.AccountKey)]
+	reset := int64(0)
+	for _, scope := range scopes {
+		block := blocks[scope]
+		if block.until == *until && block.resetAt > reset {
+			reset = block.resetAt
+		}
+	}
 	if reset <= r.nowMillis() || reset < *until {
 		return nil, nil
 	}
@@ -567,7 +608,7 @@ func (r *AccountRouter) BlockedUntil(ctx context.Context, model AnyModel, accoun
 		}
 	}
 	r.mu.Unlock()
-	stored, err := r.credentials.GetAccountBlockedUntil(ctx, model.ProviderID(), account.AccountKey, scopes)
+	stored, err := r.credentials.GetAccountBlockedUntil(ctx, model.ProviderID(), account.AccountKey, append([]string{""}, scopes...))
 	if err != nil {
 		return nil, err
 	}

@@ -138,6 +138,13 @@ func TestRetryLongQuotaWaitAndCancellation(t *testing.T) {
 	}
 }
 
+func TestHarnessQuotaReachedClassifiesAsAccountQuota(t *testing.T) {
+	failure := ClassifyProviderFailure(errors.New("Antigravity stopped this turn because of an error. Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 14m59s."))
+	if failure.Kind != "quota" {
+		t.Fatalf("failure = %+v", failure)
+	}
+}
+
 func TestRetryDelayCapsTransientOverloadHint(t *testing.T) {
 	policy := RetryPolicy{BaseDelayMs: 500, MaxAgentDelayMs: new(8_000)}
 

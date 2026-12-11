@@ -781,6 +781,9 @@ type AgentOptions struct {
 	// (OpenAI prompt_cache_key). Set by the session wrapper when
 	// the session has a stable identifier.
 	SessionID string
+	// ompig-slim addition: WorkingDir is the working directory the owning session operates in. It is
+	// forwarded to providers with their own workspace concept; HTTP providers ignore it.
+	WorkingDir string
 	// SessionFile, when set, reports the session file tools may expose as
 	// PI_SESSION_FILE. Nil or an empty result exports nothing.
 	SessionFile func() string
@@ -1434,6 +1437,14 @@ func (a *Agent) SetSessionID(id string) {
 	a.opts.SessionID = id
 }
 
+// SetWorkingDir updates the working directory forwarded to providers that own
+// a workspace. The coding session refreshes it when a replacement session is installed.
+func (a *Agent) SetWorkingDir(dir string) {
+	a.stateMu.Lock()
+	defer a.stateMu.Unlock()
+	a.opts.WorkingDir = dir
+}
+
 // SetModel swaps the active LLM model. The next run uses the new
 // provider/model; a run in flight keeps the model it started with (agent.ts:471). The agent's tools, system prompt, and
 // message history are unchanged. Mid-session model switch.
@@ -1463,10 +1474,21 @@ func (a *Agent) StreamFunction() StreamFn {
 func (a *Agent) EffectiveStreamFunction() StreamFn {
 	a.stateMu.RLock()
 	defer a.stateMu.RUnlock()
-	if a.opts.StreamFn != nil {
-		return a.opts.StreamFn
+	streamFn := a.opts.StreamFn
+	if streamFn == nil {
+		streamFn = a.opts.DefaultStreamFn
 	}
-	return a.opts.DefaultStreamFn
+	if streamFn == nil {
+		return nil
+	}
+	return func(ctx context.Context, model *ai.Model, transcript ai.TranscriptContext, options ai.StreamOptions) (*ai.AssistantMessageEventStream, error) {
+		if options.WorkingDir == "" {
+			a.stateMu.RLock()
+			options.WorkingDir = a.opts.WorkingDir
+			a.stateMu.RUnlock()
+		}
+		return streamFn(ctx, model, transcript, options)
+	}
 }
 
 // GetAPIKeyFunc returns the credential resolver the next run uses, or nil. Mirrors upstream Agent.getApiKey.

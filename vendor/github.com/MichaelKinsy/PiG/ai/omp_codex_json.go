@@ -52,6 +52,13 @@ var errCodexJSONExpired = errors.New("Codex JSON token expired or revoked; impor
 // isCodexAccountProvider identifies providers sharing Codex entitlement and quota semantics.
 func isCodexAccountProvider(id string) bool { return id == "openai-codex" || id == codexJSONProviderID }
 
+// usesAccountSessionUsageRouting identifies providers whose stored accounts
+// are preflighted against fresh cached quota facts. Codex combines those facts
+// with plan entitlements; ACP harnesses use quota only.
+func usesAccountSessionUsageRouting(id string) bool {
+	return isCodexAccountProvider(id) || IsACPProvider(id)
+}
+
 // parseCodexJSON imports request/refresh material and non-secret account identity.
 // It never persists the input object or idToken; only the email and plan claims
 // needed for account labels and routing are retained.

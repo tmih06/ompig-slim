@@ -551,6 +551,11 @@ func ToolDetailFields(name string, fields map[string]any) string {
 	}
 	detail := ""
 	switch name {
+	case "Read", "Edit", "Delete", "Move":
+		// ompig-slim addition: ACP harness tool calls name their file in "path".
+		detail = stringOf("path")
+	case "Search", "Fetch", "Tool", "Think":
+		detail = stringOf("title")
 	case "read", "write", "edit":
 		detail = stringOf("file_path", "path")
 		if name == "read" && detail != "" {

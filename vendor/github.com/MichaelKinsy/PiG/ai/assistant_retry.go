@@ -151,7 +151,7 @@ func RetryDelayMs(policy RetryPolicy, attempt int) int {
 }
 
 // Legacy provider errors and session records carry retry timing only in text.
-var providerRetryHintPattern = lazyregexp.New(`(?i)(?:retry[-_ ]after(?:[-_ ]ms)?["'\s:=~]+|try again in\s+|retry in\s+|limits? (?:will )?resets? in\s+)(~\s*)?([0-9]+(?:\.[0-9]+)?)\s*(milliseconds?|ms|seconds?|s|minutes?|min|m|hours?|hr|h)?`)
+var providerRetryHintPattern = lazyregexp.New(`(?i)(?:retry[-_ ]after(?:[-_ ]ms)?["'\s:=~]+|try again in\s+|retry in\s+|(?:limits? (?:will )?)?resets? in\s+)(~\s*)?([0-9]+(?:\.[0-9]+)?)\s*(milliseconds?|ms|seconds?|s|minutes?|min|m|hours?|hr|h)?`)
 
 // ProviderRetryHintDelay parses explicit provider retry timing; zero means absent.
 func ProviderRetryHintDelay(message string) time.Duration {
@@ -312,6 +312,9 @@ func sleepContext(ctx context.Context, delay time.Duration) error {
 // like a transient provider or transport error. It does not implement retry
 // policy; callers handle context overflow first.
 func IsRetryableAssistantError(message AssistantMessage) bool {
+	if message.ReplayUnsafe {
+		return false
+	}
 	if message.StopReason != StopReasonError || message.ErrorMessage == "" {
 		return false
 	}

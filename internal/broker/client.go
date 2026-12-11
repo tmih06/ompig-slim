@@ -140,10 +140,75 @@ func (c *Client) snapshot(ctx context.Context) ([]vaultEntry, error) {
 	if err := c.request(ctx, "GET", "/v1/snapshot", "", nil, &entries); err != nil {
 		return nil, err
 	}
+	if err := reconcileSnapshotArtifacts(context.WithoutCancel(ctx), c.dir, entries); err != nil {
+		return nil, err
+	}
 	c.snapshotData = entries
 	c.snapshotAt = c.now()
 	c.snapshotLoad = true
 	return entries, nil
+}
+
+// reconcileSnapshotArtifacts lets credential owners remove machine-local files
+// whose rows disappeared on another client. entries is authoritative because it
+// is a successful complete snapshot; a failed or partial load never reaches it.
+func reconcileSnapshotArtifacts(ctx context.Context, agentDir string, entries []vaultEntry) error {
+	byProvider := map[string][]ai.Credential{}
+	for _, entry := range entries {
+		byProvider[entry.Info.ProviderID] = append(byProvider[entry.Info.ProviderID], entry.Credential)
+	}
+	// Broker rows are authoritative for authentication, but an explicit
+	// migration deliberately leaves enabled local rows behind for recovery. Those
+	// rows still own their machine-local credential artifacts, so artifact
+	// reconciliation must use the union of both ownership views. If the recovery
+	// database cannot be read, skip deletion entirely: a partial ownership view
+	// must never remove live credential files.
+	local, complete := localArtifactCredentials(ctx, agentDir)
+	if !complete {
+		return nil
+	}
+	for provider, credentials := range local {
+		byProvider[provider] = append(byProvider[provider], credentials...)
+	}
+	return ai.ReconcileRegisteredCredentialArtifacts(ctx, agentDir, byProvider)
+}
+
+// localArtifactCredentials reads pre-existing enabled ACP rows from the local
+// recovery vault without creating or migrating it. Broker-configured runtime
+// authentication never reads these rows; this is only artifact ownership. Its
+// boolean is false when the recovery view is incomplete, in which case the
+// caller must not delete artifacts from a partial ownership view.
+func localArtifactCredentials(ctx context.Context, agentDir string) (map[string][]ai.Credential, bool) {
+	path := ai.SQLiteAuthPath(agentDir)
+	if _, err := os.Stat(path); err != nil {
+		if os.IsNotExist(err) {
+			return map[string][]ai.Credential{}, true
+		}
+		return nil, false
+	}
+	store, err := ai.OpenReadOnlySQLiteAuthStorage(path)
+	if err != nil {
+		return nil, false
+	}
+	defer store.Close()
+	accounts, err := store.ListAccounts(ctx)
+	if err != nil {
+		return nil, false
+	}
+	out := map[string][]ai.Credential{}
+	for _, account := range accounts {
+		if !ai.IsACPProvider(account.ProviderID) {
+			continue
+		}
+		credential, err := store.ReadAccount(ctx, account.ProviderID, account.AccountKey)
+		if err != nil {
+			return nil, false
+		}
+		if credential != nil {
+			out[account.ProviderID] = append(out[account.ProviderID], *credential)
+		}
+	}
+	return out, true
 }
 
 // invalidateSnapshot prevents a successful local mutation from returning the

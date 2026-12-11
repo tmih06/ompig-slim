@@ -104,7 +104,11 @@ func (c ProviderCompleter) completeTranscript(
 		if detail == "" {
 			detail = "Unknown error"
 		}
-		return "", nil, errors.New(detail)
+		err := errors.New(detail)
+		if message.ReplayUnsafe {
+			return "", nil, &replayUnsafeError{err: err}
+		}
+		return "", nil, err
 	}
 	if message.StopReason == ai.StopReasonLength {
 		return "", nil, errors.New("generation hit the token cap and the summary is incomplete")

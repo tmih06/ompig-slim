@@ -4,6 +4,7 @@ package codingagent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"runtime"
@@ -207,6 +208,11 @@ func (m *InteractiveMode) runOAuthLogin(loginCtx context.Context, loginProvider 
 		return m.runLoginOpenAICodex(loginCtx)
 	default:
 		oauthProvider, ok := m.lookupOAuthProvider(provider)
+		if !ok {
+			if method, isNative := loginProvider.Method.(*ai.OAuthAuth); isNative && method != nil && method.Login != nil {
+				oauthProvider, ok = nativeOAuthLoginProvider{id: provider, name: loginProvider.Name, method: method}, true
+			}
+		}
 		if !ok {
 			return fmt.Errorf("unknown OAuth provider %q", provider)
 		}
@@ -465,16 +471,38 @@ func (m *InteractiveMode) runLoginRegisteredOAuth(loginCtx context.Context, prov
 			return
 		}
 
+		var credential ai.Credential
+		haveCredential := false
 		if store, ok := provider.(ai.OAuthCredentialStore); ok {
 			// pig additive (D40): a contributed credential store reports its own saved location.
 			authPath, err = store.StoreOAuthCredentials(cred)
 		} else {
-			var credential ai.Credential
 			if credential, err = ai.CredentialFromOAuth(cred); err == nil {
+				haveCredential = true
 				err = saveLoginCredential(loginCtx, auth, provider.ID(), credential)
 			}
 		}
+		if err == nil && haveCredential {
+			// The artifact copy and credential row are one logical login. Finish the
+			// artifact transaction only after the row is durable; the failure branch
+			// below uses the same marker to restore a replaced profile instead of
+			// deleting it.
+			if commitErr := ai.CommitCredentialArtifacts(context.WithoutCancel(loginCtx), m.opts.AgentDir, provider.ID(), credential); commitErr != nil {
+				failed.Store(true)
+				dlg.ShowProgress(fmt.Sprintf("Credentials stored, but finalizing the local credential files failed: %v", commitErr))
+				notify()
+				return
+			}
+		}
 		if err != nil {
+			if haveCredential {
+				// A login whose profile was copied but whose row was not committed
+				// must restore the artifact it replaced, not delete the still-live
+				// account's previous profile as ordinary deletion cleanup would.
+				if cleanupErr := ai.RollbackCredentialArtifacts(context.WithoutCancel(loginCtx), m.opts.AgentDir, provider.ID(), credential); cleanupErr != nil {
+					err = errors.Join(err, cleanupErr)
+				}
+			}
 			failed.Store(true)
 			dlg.ShowProgress(fmt.Sprintf("Failed to store credentials: %v", err))
 			notify()

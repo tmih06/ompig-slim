@@ -898,6 +898,13 @@ type StreamOptions struct {
 	CacheRetention CacheRetention
 	// SessionID is passed to the provider for prompt caching (OpenAI prompt_cache_key). When non-empty and the provider supports it, repeated calls with the same session ID can reuse cached prompt processing. Mirrors upstream openai-completions.ts:449.
 	SessionID string
+	// ompig-slim addition: WorkingDir is the caller-owned working directory of the request. Providers
+	// with their own workspace concept use it; HTTP providers ignore it.
+	WorkingDir string `json:"-"`
+	// ompig-slim addition: OneShot marks a stateless completion whose SessionID is only cache/account
+	// affinity. Providers with conversational sessions must not continue or mutate
+	// a persistent conversation for it.
+	OneShot bool `json:"-"`
 	// ToolChoice selects provider-neutral automatic/no-tool behavior (a ToolChoice or its string) or a
 	// provider-specific choice object. Anthropic and Bedrock also accept "any" and
 	// {"type":"tool","name":...}.
