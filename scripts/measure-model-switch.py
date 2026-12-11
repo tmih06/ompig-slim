@@ -117,6 +117,11 @@ def measure(binary, rtt, profile_dir):
         settings = {"quietStartup": True, "tuiMode": "regular",
                     "modelRoles": {"default": "anthropic/claude-sonnet-4-5",
                                    "smol": "anthropic/claude-haiku-4-5"},
+                    # The subscription warning is an asynchronous owner-loop
+                    # notification, not part of the switch being measured.
+                    # Leave it enabled in product use; disable only this fixture
+                    # so its credential probe cannot race the measurement window.
+                    "warnings": {"anthropicExtraUsage": False},
                     "cycleOrder": ["default", "smol"]}
         path = agent / "settings.json"
         path.write_text(json.dumps(settings))
