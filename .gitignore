@@ -7,6 +7,12 @@ node_modules/
 __pycache__/
 *.test
 
+# PR demo recordings: record with vhs, attach with gh --attach, never commit media.
+*.gif
+*.mp4
+*.webm
+*.mov
+
 # Only the patched PiG runtime and the dependency manifest belong in Git.
 /vendor/*
 !/vendor/modules.txt
