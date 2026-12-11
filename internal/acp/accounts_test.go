@@ -3,6 +3,8 @@ package acp
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -265,6 +267,10 @@ func TestFailedReimportRollbackPreservesItsBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	backupDir := filepath.Join(agentDir, filepath.FromSlash(state.Backup))
+	backupCredential, err := os.ReadFile(filepath.Join(backupDir, ".credentials.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Remove(filepath.Join(backupDir, ".credentials.json")); err != nil {
 		t.Fatal(err)
 	}
@@ -280,6 +286,28 @@ func TestFailedReimportRollbackPreservesItsBackup(t *testing.T) {
 	}
 	if state.Backup == "" {
 		t.Fatal("failed rollback closed its transaction marker before restoring every file")
+	}
+
+	writeFixtureFile(t, filepath.Join(backupDir, ".credentials.json"), string(backupCredential))
+	if err := rollbackProfileImport(profile, state.Backup); err != nil {
+		t.Fatalf("retrying rollback with its preserved backup: %v", err)
+	}
+	restored, err := os.ReadFile(filepath.Join(profile.dir, ".credentials.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(restored), "old-refresh") || strings.Contains(string(restored), "new-refresh") {
+		t.Fatalf("rollback restored credential %s", restored)
+	}
+	state, err = readAccountProfileState(profile.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Backup != "" {
+		t.Fatalf("completed rollback left transaction marker %+v", state)
+	}
+	if _, err := os.Stat(backupDir); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("completed rollback left backup directory: %v", err)
 	}
 }
 
