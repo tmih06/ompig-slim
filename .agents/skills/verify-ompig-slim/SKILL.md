@@ -128,7 +128,7 @@ See `features/README.md` for the maintained index and driving conventions:
 - `features/quit-summary.md` — post-teardown logo + session totals on `/quit`.
 - `features/headless-modes.md` — `-p`, `--mode json`, `--mode rpc`.
 - `features/durable-execution.md` — `durable run/status/resume`, events file.
-- `features/interrupt-gesture.md` — double-Esc / Ctrl+C interrupt gestures.
+- `features/interrupt-gesture.md` — double-Esc / Ctrl+C interrupt gestures and Alt+M steering.
 
 Update the map when commands, keys, prompts, or observable side effects
 change. Use `/maintain-verification-skill` to keep it honest as the app
