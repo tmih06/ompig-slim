@@ -6,8 +6,8 @@ This SDK is a **language bridge** into the same extension API that upstream
 pi exposes to TypeScript extensions: the wire protocol, register payload,
 tool/command/event semantics, request/response and host-call shapes are
 identical to the Go SDK (`extensions/sdk`) and the Rust SDK (`extensions/sdk-rs`).
-See [`docs/extension-api-parity.md`](../../docs/extension-api-parity.md) for the host API parity matrix and
-[`docs/extension-runtime-cells.md`](../../docs/extension-runtime-cells.md) for how factory extensions are packed
+See [`docs/extension-api-parity.md`](https://github.com/MichaelKinsy/PiG/blob/v0.7.0/docs/extension-api-parity.md) for the host API parity matrix and
+[`docs/extension-runtime-cells.md`](https://github.com/MichaelKinsy/PiG/blob/v0.7.0/docs/extension-runtime-cells.md) for how factory extensions are packed
 into generated runner subprocesses.
 
 ## Breaking changes in 0.3.0
@@ -107,7 +107,7 @@ spec:
 
 Two or more factory-style Python extensions with `isolation: shared-ok`
 are automatically packed into a single generated runner subprocess by
-`PlanCells` (see [`docs/extension-runtime-cells.md`](../../docs/extension-runtime-cells.md)).
+`PlanCells` (see [`docs/extension-runtime-cells.md`](https://github.com/MichaelKinsy/PiG/blob/v0.7.0/docs/extension-runtime-cells.md)).
 
 ## The upstream 0.99.1 extension API
 
@@ -190,4 +190,4 @@ MIT: see `LICENSE`.
 
 ## Child agent sessions
 
-`ctx.create_agent_session(CreateAgentSessionOptions(...))` is Pi's `createAgentSession`: a child agent session over the host's model runtime that the extension prompts (`prompt`, `steer`, `follow_up`), observes (`subscribe`), aborts (`abort`) and disposes (`dispose`), with `custom_tools` served by this extension. Calls block as Pi's Promises resolve; the session ends with the connection. See [Child agent sessions](../../docs/extension-authoring.md#child-agent-sessions-createagentsession).
+`ctx.create_agent_session(CreateAgentSessionOptions(...))` is Pi's `createAgentSession`: a child agent session over the host's model runtime that the extension prompts (`prompt`, `steer`, `follow_up`), observes (`subscribe`), aborts (`abort`) and disposes (`dispose`), with `custom_tools` served by this extension. Calls block as Pi's Promises resolve; the session ends with the connection. See [Child agent sessions](https://github.com/MichaelKinsy/PiG/blob/v0.7.0/docs/extension-authoring.md#child-agent-sessions-createagentsession).

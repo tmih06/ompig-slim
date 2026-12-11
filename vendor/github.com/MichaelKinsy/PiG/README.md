@@ -3,7 +3,7 @@ SPDX-License-Identifier: MIT
 -->
 
 <p align="center">
-  <img src="docs/assets/pig-project-banner.png" alt="PiG project banner: There are many agent harnesses, but this one is yours. Meet Pi-in-Go.">
+  <img src="https://raw.githubusercontent.com/MichaelKinsy/PiG/v0.7.0/docs/assets/pig-project-banner.png" alt="PiG project banner: There are many agent harnesses, but this one is yours. Meet Pi-in-Go.">
 </p>
 
 # PiG
@@ -14,23 +14,23 @@ SPDX-License-Identifier: MIT
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/14941/badge)](https://www.bestpractices.dev/projects/14941)
 [![REUSE status](https://api.reuse.software/badge/github.com/MichaelKinsy/PiG)](https://api.reuse.software/info/github.com/MichaelKinsy/PiG)
 [![Go Reference](https://pkg.go.dev/badge/github.com/MichaelKinsy/PiG.svg)](https://pkg.go.dev/github.com/MichaelKinsy/PiG)
-[![Minimum Go version](https://img.shields.io/github/go-mod/go-version/MichaelKinsy/PiG?label=Go%20%E2%89%A5)](go.mod)
+[![Minimum Go version](https://img.shields.io/github/go-mod/go-version/MichaelKinsy/PiG?label=Go%20%E2%89%A5)](https://github.com/MichaelKinsy/PiG/blob/v0.7.0/go.mod)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Latest release](https://img.shields.io/github/v/release/MichaelKinsy/PiG?sort=semver)](https://github.com/MichaelKinsy/PiG/releases)
 [![Pi pin 1.5.0](https://img.shields.io/badge/Pi%20pin-1.5.0-8A2BE2)](https://github.com/earendil-works/pi/releases/tag/v1.5.0)
-[![Pi port progress](.github/badges/parity-coverage.svg)](test/parity/coverage.md)
+[![Pi port progress](https://raw.githubusercontent.com/MichaelKinsy/PiG/v0.7.0/.github/badges/parity-coverage.svg)](https://github.com/MichaelKinsy/PiG/blob/v0.7.0/test/parity/coverage.md)
 [![Follow PiG on X](https://img.shields.io/badge/X-%40PiGCodingAgent-000000?logo=x&logoColor=white)](https://x.com/PiGCodingAgent)
 [![Join r/PiGCodingAgent](https://img.shields.io/badge/Reddit-r%2FPiGCodingAgent-FF4500?logo=reddit&logoColor=white)](https://www.reddit.com/r/PiGCodingAgent/)
 
 PiG is [Pi](https://github.com/earendil-works/pi), the minimal and extensible coding agent for the terminal, rebuilt in Go as one native binary. It starts quickly, needs no Node.js, and runs Pi's TypeScript extensions unchanged. You can also write extensions in Go, Rust, or Python, and bundle extensions, skills, and prompts into a Piglet: one named agent you can share or build into its own executable.
 
-PiG is a pre-stable 0.x release. Core paths are ported and checked against Pi 1.5.0 with paired parity scenarios; edge cases are still hardening. See the [port status](test/parity/coverage.md) and [file map](docs/parity/PORT_MAP.md) for current scope and evidence.
+PiG is a pre-stable 0.x release. Core paths are ported and checked against Pi 1.5.0 with paired parity scenarios; edge cases are still hardening. See the [port status](https://github.com/MichaelKinsy/PiG/blob/v0.7.0/test/parity/coverage.md) and [file map](https://github.com/MichaelKinsy/PiG/blob/v0.7.0/docs/parity/PORT_MAP.md) for current scope and evidence.
 
 If PiG behaves differently from Pi, that is either a bug or a documented divergence. Windows support is a preview.
 
 ## Install
 
-On macOS, Linux, or Android with [Termux](docs/site/docs/termux.md) (arm64):
+On macOS, Linux, or Android with [Termux](https://github.com/MichaelKinsy/PiG/blob/v0.7.0/docs/site/docs/termux.md) (arm64):
 
 ```bash
 curl -fsSL https://pi-in-go.dev/install.sh | sh
@@ -71,7 +71,7 @@ cd /path/to/project
 pig
 ```
 
-Interactive `/login` masks secret input by default. Turn off **Mask secret input** in `/settings` to restore Pi's plain-text typing and submitted input (D80). See [login privacy](docs/site/docs/providers.md#authentication).
+Interactive `/login` masks secret input by default. Turn off **Mask secret input** in `/settings` to restore Pi's plain-text typing and submitted input (D80). See [login privacy](https://github.com/MichaelKinsy/PiG/blob/v0.7.0/docs/site/docs/providers.md#authentication).
 
 The [documentation](https://pi-in-go.dev/docs/latest) covers everything else, starting with the [quickstart](https://pi-in-go.dev/docs/latest/quickstart). You can also ask PiG to explain itself.
 
@@ -92,7 +92,7 @@ PiG is not an official Pi release. The Pi maintainers do not endorse PiG.
 
 Michael Kinsy created PiG working at Hewlett Packard Enterprise.
 
-PiG is maintained as an independent open-source project. Project decisions, issues, and contributions belong in this repository. See [docs/project/GOVERNANCE.md](docs/project/GOVERNANCE.md) and [docs/project/MAINTAINERS.md](docs/project/MAINTAINERS.md).
+PiG is maintained as an independent open-source project. Project decisions, issues, and contributions belong in this repository. See [docs/project/GOVERNANCE.md](https://github.com/MichaelKinsy/PiG/blob/v0.7.0/docs/project/GOVERNANCE.md) and [docs/project/MAINTAINERS.md](https://github.com/MichaelKinsy/PiG/blob/v0.7.0/docs/project/MAINTAINERS.md).
 
 ## Compatibility philosophy
 
@@ -105,12 +105,12 @@ PiG adds a Go implementation to the Pi ecosystem and follows the Pi reference im
 - Prefer changes that reduce the cost of the next upstream sync.
 - Share generally useful findings with the broader ecosystem when the contribution route permits it.
 
-The pinned Pi release is 1.5.0 at commit `f9a26365568127461c47a07a37dcb42c140a3ac5`. The pin names the behavior oracle. It does not claim that every upstream change is already ported: [`test/parity/coverage.md`](test/parity/coverage.md) reports verified behavior, and the upgrade ledgers under [`test/parity/upstream-sync/`](test/parity/upstream-sync/) list each upstream change and its disposition.
+The pinned Pi release is 1.5.0 at commit `f9a26365568127461c47a07a37dcb42c140a3ac5`. The pin names the behavior oracle. It does not claim that every upstream change is already ported: [`test/parity/coverage.md`](https://github.com/MichaelKinsy/PiG/blob/v0.7.0/test/parity/coverage.md) reports verified behavior, and the upgrade ledgers under [`test/parity/upstream-sync/`](https://github.com/MichaelKinsy/PiG/blob/v0.7.0/test/parity/upstream-sync) list each upstream change and its disposition.
 
 PiG's current package scope covers Pi's agent, AI, coding-agent, and TUI
 packages. It does not implement Pi's experimental remote Session packages or
 its standalone telemetry and evaluation packages. See
-[`docs/parity/PORT_MAP.md`](docs/parity/PORT_MAP.md) for the exact boundary.
+[`docs/parity/PORT_MAP.md`](https://github.com/MichaelKinsy/PiG/blob/v0.7.0/docs/parity/PORT_MAP.md) for the exact boundary.
 
 ## Project facts
 
@@ -118,7 +118,7 @@ its standalone telemetry and evaluation packages. See
 - Go module: `github.com/MichaelKinsy/PiG`
 - Configuration root: `~/.pig/`, or `PIG_HOME`
 - Agent directory: `~/.pig/agent`, or `PIG_CODING_AGENT_DIR`
-- Pi version pin: [`.upstream/pin`](.upstream/pin) (a release tag or a pinned commit; `PI_UPSTREAM_REF=<tag|commit>` overrides it for one run, `make pin-bump` moves it)
+- Pi version pin: [`.upstream/pin`](https://github.com/MichaelKinsy/PiG/blob/v0.7.0/.upstream/pin) (a release tag or a pinned commit; `PI_UPSTREAM_REF=<tag|commit>` overrides it for one run, `make pin-bump` moves it)
 - Local upstream mirror: `.upstream/current/`
 - Main verification gate: `make check`
 - Full verification and coverage refresh: `make verify`
@@ -157,7 +157,7 @@ deployment-specific behavior.
 A Piglet explicitly selects Resources, tools, discovery, defaults, and environment requirements for one agent. A Package distributes Resources. A Package never owns or activates a Piglet. A Piglet Binary is a direct executable build output for one pinned Piglet composition.
 
 PiG Standard is the explicit Piglet at
-[`piglets/standard/pig-standard.yaml`](piglets/standard/pig-standard.yaml).
+[`piglets/standard/pig-standard.yaml`](https://github.com/MichaelKinsy/PiG/blob/v0.7.0/piglets/standard/pig-standard.yaml).
 It currently selects the extension-provided PiG login, sprite catalogue, and
 PiG Runner. Run it from source with:
 
@@ -168,13 +168,13 @@ pig --piglet piglets/standard/pig-standard.yaml
 Stock PiG never selects this composition implicitly. A Package can distribute
 its Resources, but a Package cannot own or activate the Piglet.
 
-See [CONTEXT.md](docs/project/CONTEXT.md) and [docs/README.md](docs/README.md) for the project terms and documentation map.
+See [CONTEXT.md](https://github.com/MichaelKinsy/PiG/blob/v0.7.0/docs/project/CONTEXT.md) and [docs/README.md](https://github.com/MichaelKinsy/PiG/blob/v0.7.0/docs/README.md) for the project terms and documentation map.
 
 ## Security boundary
 
 PiG runs with the permissions of the user who starts it. PiG does not provide a security sandbox for model output, tools, extensions, skills, hooks, or shell commands.
 
-Use a container, virtual machine, or another operating-system boundary when you need isolation. Load extensions and project instructions only from sources you trust. See [.github/SECURITY.md](.github/SECURITY.md).
+Use a container, virtual machine, or another operating-system boundary when you need isolation. Load extensions and project instructions only from sources you trust. See [.github/SECURITY.md](https://github.com/MichaelKinsy/PiG/blob/v0.7.0/.github/SECURITY.md).
 
 ## Install with npm
 
@@ -267,16 +267,16 @@ Run the main local gate:
 make check
 ```
 
-The `upstream-mirror` target installs the Pi comparator of the pin: the lockfile-pinned package for a release tag, or a build of the pinned commit. It retrieves the exact Pi source and verifies its commit against [`.upstream/pin`](.upstream/pin).
+The `upstream-mirror` target installs the Pi comparator of the pin: the lockfile-pinned package for a release tag, or a build of the pinned commit. It retrieves the exact Pi source and verifies its commit against [`.upstream/pin`](https://github.com/MichaelKinsy/PiG/blob/v0.7.0/.upstream/pin).
 
 ## Contract model
 
 - `.upstream/current/` is the local source-language mirror.
 - Go code is the target implementation.
-- [`docs/parity/PORT_MAP.md`](docs/parity/PORT_MAP.md) maps tracked upstream files.
+- [`docs/parity/PORT_MAP.md`](https://github.com/MichaelKinsy/PiG/blob/v0.7.0/docs/parity/PORT_MAP.md) maps tracked upstream files.
 - `test/parity/scenarios/` records observed behavior.
-- [`test/parity/coverage.md`](test/parity/coverage.md) reports generated verification status.
-- [`docs/parity/DIVERGENCES.md`](docs/parity/DIVERGENCES.md) records intentional differences.
+- [`test/parity/coverage.md`](https://github.com/MichaelKinsy/PiG/blob/v0.7.0/test/parity/coverage.md) reports generated verification status.
+- [`docs/parity/DIVERGENCES.md`](https://github.com/MichaelKinsy/PiG/blob/v0.7.0/docs/parity/DIVERGENCES.md) records intentional differences.
 - [`AGENTS.md`](AGENTS.md) defines maintenance rules.
 - [`Makefile`](Makefile) defines build, test, parity, and release gates.
 
@@ -292,9 +292,9 @@ for PiG-only extension capabilities without replacing Pi's TypeScript runtime.
 
 Start with:
 
-- [Extension authoring](docs/extension-authoring.md)
-- [Extension API parity](docs/extension-api-parity.md)
-- [Extension runtime cells](docs/extension-runtime-cells.md)
+- [Extension authoring](https://github.com/MichaelKinsy/PiG/blob/v0.7.0/docs/extension-authoring.md)
+- [Extension API parity](https://github.com/MichaelKinsy/PiG/blob/v0.7.0/docs/extension-api-parity.md)
+- [Extension runtime cells](https://github.com/MichaelKinsy/PiG/blob/v0.7.0/docs/extension-runtime-cells.md)
 
 Use `pig extension init <directory>` to scaffold an extension. Use `pig install <path> --validate-only --json` to validate it.
 
@@ -302,21 +302,21 @@ Use `pig extension init <directory>` to scaffold an extension. Use `pig install 
 
 PiG treats scanner output as evidence input, not as proof by itself. Release preparation builds a validated dependency inventory and artifact-specific SPDX SBOMs. Reviewers reconcile scanner findings with Go modules, npm locks, Python metadata, Rust locks, embedded assets, generated data, and release contents.
 
-See [docs/supply-chain.md](docs/supply-chain.md) for the inventory, SBOM, vulnerability, license, signing, and provenance requirements.
+See [docs/supply-chain.md](https://github.com/MichaelKinsy/PiG/blob/v0.7.0/docs/supply-chain.md) for the inventory, SBOM, vulnerability, license, signing, and provenance requirements.
 
 ## Project policies
 
-- Read [.github/CONTRIBUTING.md](.github/CONTRIBUTING.md) before proposing a change.
-- Read [.github/SECURITY.md](.github/SECURITY.md) before reporting a vulnerability.
-- Read [.github/SUPPORT.md](.github/SUPPORT.md) before requesting support.
-- Read [docs/project/GOVERNANCE.md](docs/project/GOVERNANCE.md) and [docs/project/MAINTAINERS.md](docs/project/MAINTAINERS.md) for project ownership.
+- Read [.github/CONTRIBUTING.md](https://github.com/MichaelKinsy/PiG/blob/v0.7.0/.github/CONTRIBUTING.md) before proposing a change.
+- Read [.github/SECURITY.md](https://github.com/MichaelKinsy/PiG/blob/v0.7.0/.github/SECURITY.md) before reporting a vulnerability.
+- Read [.github/SUPPORT.md](https://github.com/MichaelKinsy/PiG/blob/v0.7.0/.github/SUPPORT.md) before requesting support.
+- Read [docs/project/GOVERNANCE.md](https://github.com/MichaelKinsy/PiG/blob/v0.7.0/docs/project/GOVERNANCE.md) and [docs/project/MAINTAINERS.md](https://github.com/MichaelKinsy/PiG/blob/v0.7.0/docs/project/MAINTAINERS.md) for project ownership.
 - Read [LICENSE](LICENSE), [NOTICE](NOTICE), and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for licensing and attribution.
 
 ## Acknowledgements
 
 PiG would not exist without Pi and the work of its maintainers and contributors. Their design and open-source work provide the reference that PiG follows.
 
-Thank you to everyone who contributes to Pi and PiG. Maintainers are listed in [`docs/project/MAINTAINERS.md`](docs/project/MAINTAINERS.md), every contributor appears on [GitHub's contributors page](https://github.com/MichaelKinsy/PiG/graphs/contributors), and the [changelog](CHANGELOG.md) credits each fix to the person who reported or contributed it.
+Thank you to everyone who contributes to Pi and PiG. Maintainers are listed in [`docs/project/MAINTAINERS.md`](https://github.com/MichaelKinsy/PiG/blob/v0.7.0/docs/project/MAINTAINERS.md), every contributor appears on [GitHub's contributors page](https://github.com/MichaelKinsy/PiG/graphs/contributors), and the [changelog](CHANGELOG.md) credits each fix to the person who reported or contributed it.
 
 ## Star History
 
