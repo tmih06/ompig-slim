@@ -673,3 +673,56 @@ func TestFooterNerdFontIconsAndFallback(t *testing.T) {
 		t.Fatalf("default footer emitted private-use glyphs: %q", off)
 	}
 }
+
+func TestFooterNerdFontChromeFormsStatusBar(t *testing.T) {
+	previous := tui.ActiveTheme()
+	t.Cleanup(func() {
+		tui.SetThemeInstance(previous)
+		tui.SetSymbolPresetOverride("")
+	})
+	theme := footerTheme(t)
+	tui.SetThemeInstance(theme)
+	tui.SetSymbolPresetOverride("nerd-font")
+
+	lines := renderFooter(footerLayoutFixture(t), 100)
+	if len(lines) != 2 {
+		t.Fatalf("footer has %d lines", len(lines))
+	}
+	symbols := tui.SymbolsForWidth(100)
+	background := theme.GetBgAnsi("statusLineBg")
+	capForeground := strings.Replace(background, "48;", "38;", 1)
+	leftCap := symbols.Symbol("sep.powerlineCapLeft")
+	rightCap := symbols.Symbol("sep.powerlineCapRight")
+	if background == "" || leftCap == "" || rightCap == "" {
+		t.Fatalf("status chrome assets missing: bg=%q left=%q right=%q", background, leftCap, rightCap)
+	}
+	for _, line := range lines {
+		if got := widthx.VisibleWidth(line); got != 100 {
+			t.Fatalf("chrome row width = %d, want 100: %q", got, line)
+		}
+		if !strings.HasPrefix(line, capForeground+leftCap+background) {
+			t.Fatalf("chrome row does not open with its rounded cap and status background: %q", line)
+		}
+		if !strings.HasSuffix(line, rightCap+tui.SGRFgReset) {
+			t.Fatalf("chrome row does not close with its rounded cap: %q", line)
+		}
+	}
+	plain := widthx.StripTerminalSequences(strings.Join(lines, "\n"))
+	for _, glyph := range []string{leftCap, rightCap, symbols.Icon("cache"), symbols.Icon("cost"), symbols.Icon("auto")} {
+		if !strings.Contains(plain, glyph) {
+			t.Fatalf("chrome footer missing %q:\n%s", glyph, plain)
+		}
+	}
+	if strings.Contains(plain, "(feat-project-dir-collapse)") {
+		t.Fatalf("nerd footer still groups its branch in plain parentheses: %s", plain)
+	}
+
+	for _, preset := range []string{"", "ascii"} {
+		tui.SetSymbolPresetOverride(preset)
+		for _, line := range renderFooter(footerLayoutFixture(t), 100) {
+			if strings.Contains(line, background) || strings.Contains(widthx.StripTerminalSequences(line), leftCap) {
+				t.Fatalf("preset %q received nerd-font chrome: %q", preset, line)
+			}
+		}
+	}
+}

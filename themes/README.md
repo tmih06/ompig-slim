@@ -43,7 +43,10 @@ the active terminal font is not a Nerd Font or the multiplexer is stripping the
 glyphs; switch the font, update tmux/terminal support for UTF-8, or choose the
 `unicode` or `ascii` preset. `TERM=dumb` and very narrow rendering fall back to
 compatibility glyphs automatically, and the `unicode` default does not emit
-private-use Nerd Font codepoints.
+private-use Nerd Font codepoints. In the `nerd-font` preset the footer is drawn
+as a rounded powerline status bar on the theme's optional `statusLineBg`;
+themes without that token use their `userMessageBg` surface, while the other
+presets leave the footer unfilled.
 
 A custom theme can opt in without a settings override:
 

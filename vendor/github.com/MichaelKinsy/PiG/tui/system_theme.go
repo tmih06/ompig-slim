@@ -74,6 +74,7 @@ var systemTokenFamilies = []struct{ token, family string }{
 	{"selectedBg", "blue"},
 	{"searchMatchBg", "orange"},
 	{"userMessageBg", "blue"},
+	{"statusLineBg", "neutral"},
 	{"customMessageBg", "violet"},
 	{"toolPendingBg", "neutral"},
 	{"toolSuccessBg", "green"},
@@ -729,6 +730,11 @@ func GenerateSystemThemeColors(input SystemThemeInput) SystemThemeColors {
 		}
 	}
 
+	// The status bar starts as the same surface as a user message. Keeping it an
+	// alias rather than a newly solved panel preserves the generated theme's
+	// existing colors; themes can still give statusLineBg its own value.
+	result["statusLineBg"] = result["userMessageBg"]
+
 	for _, token := range systemForegroundTokens {
 		surfaces := surfacesOf(token)
 		// Body text uses the terminal's own foreground where it is clearly stronger than muted text; otherwise the foreground's hue at just enough lightness.
@@ -770,6 +776,10 @@ func systemIndexedColors(saturation float64, appearance TerminalTheme) SystemThe
 	colors := make(map[string]ThemeColorValue, len(systemTokenFamilies))
 	var dim []string
 	for _, entry := range systemTokenFamilies {
+		if entry.token == "statusLineBg" {
+			colors[entry.token] = colors["userMessageBg"]
+			continue
+		}
 		if slices.Contains(systemPanels, entry.token) {
 			colors[entry.token] = systemColorValue("")
 			continue

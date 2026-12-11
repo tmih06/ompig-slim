@@ -490,22 +490,39 @@ func footerUsageParts(u footerUsageTotals, usingSubscription bool, symbols *tui.
 	var parts []string
 	spend := tui.ThemeColorStatusLineSpend
 	if u.input != 0 {
-		parts = append(parts, footerToken(spend, symbols.Symbol("footer.input")+formatTokens(u.input)))
+		parts = append(parts, footerToken(spend, footerSymbolLabel(symbols, "footer.input", formatTokens(u.input))))
 	}
 	if u.output != 0 {
-		parts = append(parts, footerToken(tui.ThemeColorStatusLineOutput, symbols.Symbol("footer.output")+formatTokens(u.output)))
+		parts = append(parts, footerToken(tui.ThemeColorStatusLineOutput, footerSymbolLabel(symbols, "footer.output", formatTokens(u.output))))
 	}
 	if u.cacheRead != 0 {
-		parts = append(parts, footerToken(spend, "R"+formatTokens(u.cacheRead)))
+		label := "R" + formatTokens(u.cacheRead)
+		if footerUsesNerdFont(symbols) {
+			if icon := symbols.Icon("cache"); icon != "" {
+				label = icon + " R" + formatTokens(u.cacheRead)
+			}
+		}
+		parts = append(parts, footerToken(spend, label))
 	}
 	if u.cacheWrite != 0 {
-		parts = append(parts, footerToken(spend, "W"+formatTokens(u.cacheWrite)))
+		label := "W" + formatTokens(u.cacheWrite)
+		if footerUsesNerdFont(symbols) {
+			if icon := symbols.Icon("cache"); icon != "" {
+				label = icon + " W" + formatTokens(u.cacheWrite)
+			}
+		}
+		parts = append(parts, footerToken(spend, label))
 	}
 	if (u.cacheRead > 0 || u.cacheWrite > 0) && u.latestCacheHitRate != nil {
 		parts = append(parts, footerToken(spend, "CH"+jsstring.ToFixed(*u.latestCacheHitRate, 1)+"%"))
 	}
 	if (u.cost != 0 && !math.IsNaN(u.cost)) || usingSubscription {
 		costStr := "$" + jsstring.ToFixed(u.cost, 3)
+		if footerUsesNerdFont(symbols) {
+			if icon := symbols.Icon("cost"); icon != "" {
+				costStr = icon + " " + jsstring.ToFixed(u.cost, 3)
+			}
+		}
 		if usingSubscription {
 			costStr += " (sub)"
 		}
@@ -573,6 +590,66 @@ func footerSeparator(symbols *tui.ThemeSymbols) string {
 	return footerToken(tui.ThemeColorStatusLineSep, separator)
 }
 
+func footerUsesNerdFont(symbols *tui.ThemeSymbols) bool {
+	return symbols.Preset() == tui.SymbolPresetNerdFont
+}
+
+// footerChromeContentWidth reserves the two columns the rounded Nerd Font
+// status bar caps take. Laying the rows out for the interior rather than
+// clipping a finished row keeps right-aligned facts legible at the same width.
+func footerChromeContentWidth(width int, symbols *tui.ThemeSymbols) int {
+	if width >= 52 && footerUsesNerdFont(symbols) && symbols.Symbol("sep.powerlineCapLeft") != "" && symbols.Symbol("sep.powerlineCapRight") != "" {
+		return width - 2
+	}
+	return width
+}
+
+func footerChromeRow(line string, width, contentWidth int, symbols *tui.ThemeSymbols) string {
+	if !footerUsesNerdFont(symbols) {
+		return line
+	}
+	background := tui.ActiveTheme().StatusLineBg
+	if background == "" || background == tui.SGRBgReset {
+		return line
+	}
+	if visible := widthx.VisibleWidth(line); visible < contentWidth {
+		line += strings.Repeat(" ", contentWidth-visible)
+	}
+	bar := background + line + tui.SGRFgReset + tui.SGRBgReset
+	if contentWidth == width {
+		return bar
+	}
+	theme := tui.ActiveTheme()
+	color, ok := theme.Colors()["statusLineBg"]
+	if !ok {
+		return bar
+	}
+	capForeground := tui.ForegroundAnsi(color, theme.GetColorMode())
+	return capForeground + symbols.Symbol("sep.powerlineCapLeft") + bar + capForeground + symbols.Symbol("sep.powerlineCapRight") + tui.SGRFgReset
+}
+
+func footerSymbolLabel(symbols *tui.ThemeSymbols, key, text string) string {
+	label := symbols.Symbol(key)
+	if label == "" {
+		return text
+	}
+	if footerUsesNerdFont(symbols) {
+		return label + " " + text
+	}
+	return label + text
+}
+
+func footerStyledPath(symbols *tui.ThemeSymbols, path string) string {
+	if !footerUsesNerdFont(symbols) {
+		return footerToken(tui.ThemeColorStatusLinePath, path)
+	}
+	leafStart := strings.LastIndex(path, string(filepath.Separator)) + 1
+	if leafStart <= 0 || leafStart >= len(path) {
+		return tui.ChalkBold(footerToken(tui.ThemeColorStatusLinePath, path))
+	}
+	return footerToken(tui.ThemeColorStatusLinePath, path[:leafStart]) + tui.ChalkBold(footerToken(tui.ThemeColorStatusLinePath, path[leafStart:]))
+}
+
 // renderFooter produces the 2-line footer. Its segments come from upstream
 // footer.ts, but the model shares line 1 with the project so that a narrow
 // terminal still shows both on the row under the prompt:
@@ -589,14 +666,19 @@ func renderFooter(d footerData, width int) []string {
 		width = 80
 	}
 
-	line1, line2 := footerLines(d, width)
+	symbols := tui.SymbolsForWidth(width)
+	contentWidth := footerChromeContentWidth(width, symbols)
+	line1, line2 := footerLines(d, contentWidth)
 	result := []string{line1, line2}
 
 	// ── Line 3: extension statuses (optional) ──────────────────────────
 	// Mirrors upstream footer.ts:205-215: sorted by key, space-separated,
 	// sanitized (control chars → space), truncated to width.
-	if status, ok := renderExtensionStatuses(d.extensionStatuses, width); ok {
+	if status, ok := renderExtensionStatuses(d.extensionStatuses, contentWidth); ok {
 		result = append(result, status)
+	}
+	for i := range result {
+		result[i] = footerChromeRow(result[i], width, contentWidth, symbols)
 	}
 
 	return result
@@ -634,7 +716,7 @@ func footerLines(d footerData, width int) (string, string) {
 	// budget twice.
 	for _, model := range slices.Compact([]string{withProvider, plain}) {
 		modelWidth := widthx.VisibleWidth(model)
-		project, ok := footerProject(path, branch, name, width-minPad-modelWidth, compact, pathIcon)
+		project, ok := footerProject(path, branch, name, width-minPad-modelWidth, compact, pathIcon, symbols)
 		if !ok {
 			continue
 		}
@@ -645,7 +727,7 @@ func footerLines(d footerData, width int) (string, string) {
 	// rows carry one fact each: the project on line 1 and the model on line 2 beside
 	// the stats. Upstream's layout, reached only by terminals this narrow because a
 	// shared row is what keeps both visible at phone widths.
-	project, _ := footerProject(path, branch, name, width, compact, pathIcon)
+	project, _ := footerProject(path, branch, name, width, compact, pathIcon, symbols)
 	if project == "" {
 		// Widths too small for the compacted path still get its head: an empty row
 		// would read as a rendering fault rather than as a truncated footer.
@@ -666,7 +748,7 @@ func footerLines(d footerData, width int) (string, string) {
 // The bool reports whether the segment fit at all: false means budget cannot
 // show even the path's leaf, and the caller must widen it by taking line 1 for the
 // project alone.
-func footerProject(path, branch, name string, budget int, compact func(string, int, bool) (string, bool), pathIcon string) (string, bool) {
+func footerProject(path, branch, name string, budget int, compact func(string, int, bool) (string, bool), pathIcon string, symbols *tui.ThemeSymbols) (string, bool) {
 	// The decorations are already styled, and VisibleWidth ignores the escapes, so
 	// the suffix width is what it costs the path.
 	//
@@ -689,7 +771,7 @@ func footerProject(path, branch, name string, budget int, compact func(string, i
 		if !ok {
 			continue
 		}
-		return pathIcon + footerToken(tui.ThemeColorStatusLinePath, compacted) + stage.suffix, true
+		return pathIcon + footerStyledPath(symbols, compacted) + stage.suffix, true
 	}
 	return "", false
 }
@@ -729,7 +811,11 @@ func footerProjectDecorations(d footerData, symbols *tui.ThemeSymbols) (branch, 
 		if d.pullRequest.number > 0 {
 			branchText += " " + footerPullRequest(d.pullRequest, symbols)
 		}
-		branch = footerToken(tui.ThemeColorStatusLineSep, " (") + branchText + footerToken(tui.ThemeColorStatusLineSep, ")")
+		if footerUsesNerdFont(symbols) {
+			branch = footerSeparator(symbols) + branchText
+		} else {
+			branch = footerToken(tui.ThemeColorStatusLineSep, " (") + branchText + footerToken(tui.ThemeColorStatusLineSep, ")")
+		}
 	}
 	if d.sessionName != "" {
 		name = footerSeparator(symbols) + footerToken(tui.ThemeColorStatusLineModel, d.sessionName)
@@ -898,14 +984,26 @@ func footerStats(d footerData, symbols *tui.ThemeSymbols) string {
 		if d.agents == 1 {
 			label = "subagent"
 		}
-		parts = append([]string{footerToken(tui.ThemeColorStatusLineSubagents, fmt.Sprintf("%d %s%s%d working %s", d.agents, label, symbols.Symbol("sep.dot"), d.agentsWorking, symbols.Symbol("footer.running")))}, parts...)
+		text := fmt.Sprintf("%d %s%s%d working %s", d.agents, label, symbols.Symbol("sep.dot"), d.agentsWorking, symbols.Symbol("footer.running"))
+		if footerUsesNerdFont(symbols) {
+			if icon := symbols.Icon("agents"); icon != "" {
+				text = icon + " " + text
+			}
+		}
+		parts = append([]string{footerToken(tui.ThemeColorStatusLineSubagents, text)}, parts...)
 	}
 	if d.jobs > 0 {
 		label := "jobs"
 		if d.jobs == 1 {
 			label = "job"
 		}
-		parts = append([]string{footerToken(tui.ThemeColorStatusLineSubagents, fmt.Sprintf("%d background %s%s%d running %s", d.jobs, label, symbols.Symbol("sep.dot"), d.jobsRunning, symbols.Symbol("footer.running")))}, parts...)
+		text := fmt.Sprintf("%d background %s%s%d running %s", d.jobs, label, symbols.Symbol("sep.dot"), d.jobsRunning, symbols.Symbol("footer.running"))
+		if footerUsesNerdFont(symbols) {
+			if icon := symbols.Icon("job"); icon != "" {
+				text = icon + " " + text
+			}
+		}
+		parts = append([]string{footerToken(tui.ThemeColorStatusLineSubagents, text)}, parts...)
 	}
 
 	// Context usage: context%/window (auto). The percentage takes over the
@@ -915,6 +1013,11 @@ func footerStats(d footerData, symbols *tui.ThemeSymbols) string {
 	autoTag := ""
 	if d.autoCompactEnabled {
 		autoTag = " (auto)"
+		if footerUsesNerdFont(symbols) {
+			if icon := symbols.Icon("auto"); icon != "" {
+				autoTag = " " + icon + " auto"
+			}
+		}
 	}
 	display := jsstring.ToFixed(pct, 1) + "%/" + formatTokens(contextWindow) + autoTag
 	if d.contextUnknown {
@@ -946,7 +1049,7 @@ func footerStats(d footerData, symbols *tui.ThemeSymbols) string {
 // (footer.ts:165-174).
 func footerModelSide(d footerData, symbols *tui.ThemeSymbols) (withProvider, plain string) {
 	modelName, modelProvider, thinkingLevel := footerModel(d)
-	side := footerSelection(d.role, d.roleColor, modelName)
+	side := footerSelection(d.role, d.roleColor, modelName, symbols)
 	if icon := symbols.OptInIcon("model"); icon != "" {
 		side = footerToken(tui.ThemeColorStatusLineModel, icon+" ") + side
 	}
@@ -1093,8 +1196,11 @@ func footerContextUsage(d footerData) (contextWindow int, pct float64) {
 // undefined token falls back to statusLineContext, the hue this line already uses
 // for secondary facts: it reads as a qualifier on the model rather than competing
 // with statusLineModel.
-func footerSelection(role, roleColor, modelName string) string {
+func footerSelection(role, roleColor, modelName string, symbols *tui.ThemeSymbols) string {
 	model := footerToken(tui.ThemeColorStatusLineModel, modelName)
+	if footerUsesNerdFont(symbols) {
+		model = tui.ChalkBold(model)
+	}
 	if role == "" {
 		return model
 	}

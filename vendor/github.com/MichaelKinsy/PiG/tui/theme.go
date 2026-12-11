@@ -54,6 +54,7 @@ type Theme struct {
 	ToolPendingBg      string // tool running
 	ToolSuccessBg      string // tool completed successfully
 	ToolErrorBg        string // tool failed
+	StatusLineBg       string // status/footer bar
 	ToolTitle          string // tool header text
 	ToolOutput         string // tool output text (gray)
 	SelectedBg         string // selected item bg
@@ -1036,6 +1037,7 @@ func (t *Theme) populateFields() {
 	for token, dst := range map[string]*string{
 		"userMessageBg": &t.UserMessageBg, "toolPendingBg": &t.ToolPendingBg, "toolSuccessBg": &t.ToolSuccessBg,
 		"toolErrorBg": &t.ToolErrorBg, "selectedBg": &t.SelectedBg, "customMessageBg": &t.CustomMessageBg,
+		"statusLineBg": &t.StatusLineBg,
 	} {
 		*dst = t.GetBgAnsi(token)
 	}

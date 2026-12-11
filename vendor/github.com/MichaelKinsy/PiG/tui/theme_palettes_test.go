@@ -277,7 +277,7 @@ func TestThemeOptionalStatusLineTokens(t *testing.T) {
 	}
 	backgrounds := []ThemeTokenValue{}
 	for _, token := range themeColorTokens {
-		if themeBackgroundTokens[token.name] {
+		if themeBackgroundTokens[token.name] && token.name != "statusLineBg" {
 			backgrounds = append(backgrounds, ThemeTokenValue{Token: token.name, Value: ThemeColorValue{Text: "#101010", isSet: true}})
 		}
 	}
@@ -317,6 +317,9 @@ func TestThemeOptionalStatusLineTokens(t *testing.T) {
 		if got != want {
 			t.Fatalf("%s resolved to %q, want the borrowed token %q", token, got, want)
 		}
+	}
+	if theme.StatusLineBg != theme.UserMessageBg {
+		t.Fatalf("statusLineBg resolved to %q, want the user message surface %q", theme.StatusLineBg, theme.UserMessageBg)
 	}
 }
 

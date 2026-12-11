@@ -300,6 +300,7 @@ var themeColorFallbacks = []struct{ token, from string }{
 	{"thinkingMax", "thinkingXhigh"},
 	{"searchMatchBg", "selectedBg"},
 	{"searchMatchText", "text"},
+	{"statusLineBg", "userMessageBg"},
 	{"pythonMode", "bashMode"},
 	{"statusLineSep", "dim"},
 	{"statusLineModel", "accent"},
@@ -324,7 +325,7 @@ var themeColorFallbacks = []struct{ token, from string }{
 // themeBackgroundTokens are the tokens drawn as backgrounds (theme.ts BACKGROUND_TOKENS).
 var themeBackgroundTokens = map[string]bool{
 	"selectedBg": true, "searchMatchBg": true, "userMessageBg": true, "customMessageBg": true,
-	"toolPendingBg": true, "toolSuccessBg": true, "toolErrorBg": true,
+	"toolPendingBg": true, "toolSuccessBg": true, "toolErrorBg": true, "statusLineBg": true,
 }
 
 // resolveThemeWithMode mirrors theme.ts createTheme with an explicit color mode. The unmodified JSON is retained so the theme can be rebuilt in the other mode when truecolor support changes.

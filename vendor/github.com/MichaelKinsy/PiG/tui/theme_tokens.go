@@ -93,6 +93,7 @@ const (
 	ThemeBgToolPendingBg   ThemeBg = "toolPendingBg"
 	ThemeBgToolSuccessBg   ThemeBg = "toolSuccessBg"
 	ThemeBgToolErrorBg     ThemeBg = "toolErrorBg"
+	ThemeBgStatusLineBg    ThemeBg = "statusLineBg"
 )
 
 // ANSI palette slots a theme's "terminal.ansi" array names, in index order: the

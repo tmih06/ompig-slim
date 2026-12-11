@@ -331,7 +331,7 @@ func (s *ThemeSymbols) table() map[string]string {
 
 func structuralSymbolKey(key string) bool {
 	switch key {
-	case "tree.horizontal", "tree.folded", "tree.unfolded":
+	case "tree.horizontal", "tree.folded", "tree.unfolded", "sep.powerlineCapLeft", "sep.powerlineCapRight":
 		return true
 	default:
 		return strings.HasPrefix(key, "boxRound.") || strings.HasPrefix(key, "boxSharp.")

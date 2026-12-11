@@ -100,6 +100,7 @@ var themeColorTokens = []themeColorToken{
 	{"statusLineOutput", true, "Status line output-token counter (falls back to muted when omitted)"},
 	{"statusLineCost", true, "Status line spend (falls back to success when omitted)"},
 	{"statusLineSubagents", true, "Status line subagent counter (falls back to accent when omitted)"},
+	{"statusLineBg", true, "Status line background (falls back to userMessageBg when omitted)"},
 
 	// The assistant reply's prose. Upstream has it as OPTIONAL_THEME_COLOR_RECORD's
 	// only member, so it is optional here too; unset keeps the terminal default.
@@ -112,9 +113,9 @@ type ThemeColorToken struct {
 	Optional          bool
 }
 
-// themeTokenKnown reports whether name is a token this engine renders. Themes are shared with OMP, which defines color tokens of
-// its own (`statusLine*`, `pythonMode`); those validate and are then ignored (theme.ts splitThemeColors skips keys without a
-// THEME_TOKENS descriptor).
+// themeTokenKnown reports whether name is a token this engine renders. Themes shared with OMP can
+// carry color tokens this engine does not render; those validate and are then dropped (theme.ts
+// splitThemeColors skips keys without a THEME_TOKENS descriptor).
 func themeTokenKnown(name string) bool {
 	return slices.ContainsFunc(themeColorTokens, func(token themeColorToken) bool { return token.name == name })
 }
