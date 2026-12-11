@@ -56,7 +56,7 @@ func TestHubOpenCodeFreeWithoutCredentials(t *testing.T) {
 		"subq-savant-1.4-free": "chat", "muse-ember-1.1-free": "chat",
 		"flint-v1.1-free": "chat", "jev-1.13-free": "judge",
 	}
-	available, all := registry.hubCatalogItems(nil)
+	available, all := registry.hubCatalogItems(t.Context(), nil)
 	for name, items := range map[string][]tui.ModelSelectorItem{"available": available, "all": all} {
 		actual := map[string]string{}
 		for _, item := range items {
@@ -88,7 +88,7 @@ func TestHubCatalogUsesPublishedAuthWithoutCredentialIO(t *testing.T) {
 		func(string, string) bool { return true },
 		func(string, *ai.AuthCheck, func() []string) {},
 	)
-	_, _ = registry.hubCatalogItems(nil)
+	_, _ = registry.hubCatalogItems(t.Context(), nil)
 }
 
 // TestHubCatalogSnapshotMatchesRuntime protects the one-pass projection against
@@ -101,7 +101,7 @@ func TestHubCatalogSnapshotMatchesRuntime(t *testing.T) {
 	registry := NewModelRegistry(t.TempDir())
 	defer registry.CloseModelTasks()
 	disabled := []string{"anthropic"}
-	available, all := registry.hubCatalogItems(disabled)
+	available, all := registry.hubCatalogItems(t.Context(), disabled)
 	actual := map[string]bool{}
 	for _, item := range available {
 		if slices.Contains(disabled, item.Provider) {

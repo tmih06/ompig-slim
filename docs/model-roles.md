@@ -394,5 +394,6 @@ CLIs against isolated loopback-only fixtures and checks display cells plus
 nonblank-cell foreground/background/bold. It requires optional Python `pyte`;
 see `tui/testdata/README.md` in the vendored runtime for reproduction.
 
-Stock dark/system model overlays use OMP's Titanium palette; explicit custom
-and light themes remain authoritative, and transcript colors are unchanged.
+Model overlays, role colors, the footer, and transcript chrome all use the
+active theme. Built-in and custom themes therefore keep one consistent palette
+across every TUI surface.

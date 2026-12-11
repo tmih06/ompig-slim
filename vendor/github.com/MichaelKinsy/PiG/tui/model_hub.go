@@ -97,6 +97,10 @@ type ModelHub struct {
 	bodyRows, sideWidth, renderWidth, stripRow int
 	roleVisible                                int
 	sidebarHover, roleHover                    int
+	matchGeneration                            int
+	matchCacheQuery                            string
+	matchCacheGeneration                       int
+	matchCache                                 map[string]int
 }
 
 var hubKinds = []string{"all", "chat", "tiny", "image", "tts", "stt", "search", "judge", "embedding", "rerank", "video"}
@@ -134,6 +138,7 @@ func (h *ModelHub) Invalidate() { h.browser.Invalidate() }
 
 // reload preserves sidebar identity and row anchors after writes or refreshes.
 func (h *ModelHub) reload() {
+	h.matchGeneration++
 	active := "all"
 	if h.side < len(h.entries) {
 		active = h.entries[h.side].id
@@ -209,7 +214,7 @@ func (h *ModelHub) reload() {
 	h.resolvedRoles = resolved
 	h.browser.SetRoles(resolved)
 	h.browser.roleConfig = h.config
-	h.browser.recent = h.config.ModelRecent
+	h.browser.setRecent(h.config.ModelRecent)
 }
 
 // kindRole separates non-chat role tabs without coupling them to provider APIs.
@@ -621,21 +626,47 @@ func (h *ModelHub) moveSide(delta int) {
 	}
 }
 
-// matchCount uses the same haystack/ranker as browser rows, not substring counts.
-func (h *ModelHub) matchCount(entry hubScope) int {
-	count := 0
+// matchCounts scores each catalog row once for the current query, then projects
+// that result into the provider, recent, and unscoped sidebar counts. Provider
+// sorting asks for the same counts repeatedly, so per-entry rescans made every
+// keystroke quadratic in the sidebar size.
+func (h *ModelHub) matchCounts() map[string]int {
+	query := h.browser.Query()
+	if h.matchCache != nil && h.matchCacheQuery == query && h.matchCacheGeneration == h.matchGeneration {
+		return h.matchCache
+	}
+	prepared := NewFuzzyQuery(query)
+	recent := make(map[string]bool, len(h.config.ModelRecent))
+	for _, selector := range h.config.ModelRecent {
+		recent[selector] = true
+	}
+	counts := map[string]int{}
 	for _, item := range h.cfg.Models {
-		if entry.provider != "" && item.Provider != entry.provider {
+		if !NewFuzzyText(BrowserSearchText(item)).Match(prepared).Matches {
 			continue
 		}
-		if entry.id == "recent" && !slices.Contains(h.config.ModelRecent, item.FQ()) {
-			continue
-		}
-		if FuzzyMatchScore(h.browser.Query(), BrowserSearchText(item)).Matches {
-			count++
+		counts["all"]++
+		counts["provider:"+item.Provider]++
+		if recent[item.FQ()] {
+			counts["recent"]++
 		}
 	}
-	return count
+	h.matchCache = counts
+	h.matchCacheQuery = query
+	h.matchCacheGeneration = h.matchGeneration
+	return counts
+}
+
+// matchCount uses the same haystack/ranker as browser rows, not substring counts.
+func (h *ModelHub) matchCount(entry hubScope) int {
+	counts := h.matchCounts()
+	if entry.provider != "" {
+		return counts["provider:"+entry.provider]
+	}
+	if entry.id == "recent" {
+		return counts["recent"]
+	}
+	return counts["all"]
 }
 
 // startAssign opens the in-place browser and preserves sidebar navigation.

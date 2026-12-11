@@ -46,7 +46,7 @@ func NewModelPicker(cfg ModelPickerConfig) *ModelPicker {
 	p := &ModelPicker{cfg: cfg, browser: NewModelBrowser(cfg.Current)}
 	p.browser.contextTokens = cfg.ContextTokens
 	p.browser.roleConfig = cfg.RoleConfig
-	p.browser.recent = cfg.Recent
+	p.browser.setRecent(cfg.Recent)
 	p.browser.SetRoles(cfg.ResolvedRoles)
 	p.browser.SetItems(cfg.Models)
 	p.browser.Select(cfg.Current)

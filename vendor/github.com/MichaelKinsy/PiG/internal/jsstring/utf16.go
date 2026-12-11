@@ -64,3 +64,27 @@ func StreamText(text string) string {
 func ToUTF8(text string) []byte {
 	return []byte(string(utf16.Decode(ToUTF16(text))))
 }
+
+// ToLowerUTF16 is ToUTF16(ToLower(text)). ASCII input, the common model-id
+// path, lowercases directly into units without the intermediate string.
+func ToLowerUTF16(text string) []uint16 {
+	ascii := true
+	for i := 0; i < len(text); i++ {
+		if text[i] >= 0x80 {
+			ascii = false
+			break
+		}
+	}
+	if !ascii {
+		return ToUTF16(ToLower(text))
+	}
+	out := make([]uint16, len(text))
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		out[i] = uint16(c)
+	}
+	return out
+}
