@@ -83,6 +83,7 @@ github.com/MichaelKinsy/PiG/extensions/sdk-py
 github.com/MichaelKinsy/PiG/extensions/sdk-rs
 github.com/MichaelKinsy/PiG/internal/allocsize
 github.com/MichaelKinsy/PiG/internal/archivepath
+github.com/MichaelKinsy/PiG/internal/backgroundtasks
 github.com/MichaelKinsy/PiG/internal/bodyreadhook
 github.com/MichaelKinsy/PiG/internal/boundarywire
 github.com/MichaelKinsy/PiG/internal/buildprogress

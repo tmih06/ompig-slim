@@ -10,6 +10,7 @@ import (
 
 	"github.com/MichaelKinsy/PiG/agent"
 	"github.com/MichaelKinsy/PiG/ai"
+	"github.com/MichaelKinsy/PiG/coding/extension"
 	"github.com/MichaelKinsy/PiG/internal/codingagent/tools"
 	"github.com/MichaelKinsy/PiG/internal/orderedjson"
 	"github.com/MichaelKinsy/PiG/tui"
@@ -72,7 +73,15 @@ func toolBodyRenderer(toolName string, result agent.AgentToolResult, took *time.
 		elapsed = *took
 	}
 	switch toolName {
+	case "background_task":
+		return func(width int, expanded bool) []string {
+			component := backgroundTaskRenderResult(result, extension.ToolRenderResultOptions{Expanded: expanded}, nil, extension.ToolRenderContext{IsError: result.IsError})
+			return component.Render(width)
+		}
 	case "bash", "powershell":
+		if _, ok := backgroundReceiptDetails(result.Details); ok {
+			return func(width int, _ bool) []string { return backgroundReceiptComponent(result.Details).Render(width) }
+		}
 		// Both shell tools share upstream createShellRenderers
 		// (renderers/index.ts createAllToolRenderers).
 		return makeShellBodyRenderer(result.Text(), result.Details, false, took)

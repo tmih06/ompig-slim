@@ -45,5 +45,6 @@ Keep implementation details out of the map. Name only user paths, stable handles
 - [Subagents](./subagents.md) covers live child rows in the tree/footer, thinking text, and the Agent Hub.
 - [Quit summary](./quit-summary.md) covers the post-teardown logo and session totals after `/quit`.
 - [Headless modes](./headless-modes.md) covers `-p` text, `--mode json` JSONL, and `--mode rpc`.
+- [Background tasks](./background-tasks.md) covers `run_in_background`, completion wakeups, task control, the combined work tree, the Jobs hub, and print-mode settlement.
 - [Durable execution](./durable-execution.md) covers `durable run/status/resume`, the events file, and crash recovery.
 - [Interrupt and steering gestures](./interrupt-gesture.md) covers double-Escape and Ctrl+C interruption plus Alt+M steering while a run is active.

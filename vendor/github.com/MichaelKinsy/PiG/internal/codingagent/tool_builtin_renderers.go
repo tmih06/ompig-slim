@@ -160,6 +160,8 @@ func builtInToolRenderers(name string) (extension.ToolRenderCallFunc, extension.
 		return CodemodeRenderers.RenderCall, CodemodeRenderers.RenderResult
 	case "Agent":
 		return subagentRenderCall, subagentRenderResult
+	case "background_task":
+		return backgroundTaskRenderCall, backgroundTaskRenderResult
 	}
 	return nil, nil
 }
@@ -378,6 +380,9 @@ func shellRenderResult(result extension.AgentToolResult, options extension.ToolR
 		footer = themeFg(tui.ActiveTheme().Muted, timer)
 	}
 	value := renderResultValue(result)
+	if _, ok := backgroundReceiptDetails(value.Details); ok {
+		return backgroundReceiptComponent(value.Details)
+	}
 	view := state.shellView(toolResultTextOutput(value, context.ShowImages), shellDetailsFrom(value.Details), options.IsPartial, options.Expanded)
 	var footerText *tui.Text
 	if footer != "" {

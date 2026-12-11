@@ -244,11 +244,14 @@ siblings. Its envelope adds `<requested>true</requested>`, and the frozen
 
 ## Live inspection
 
-The footer reports `N subagents · M working` while eligible records exist.
-Press Down on an empty prompt to open the tree below the status line. Each row
-shows `@role name task usage`, with the configured role color. Up and Down move
-the highlight. Enter opens the child's transcript session. Escape or Up on the
-first row closes the tree. Alt+A opens the full Agent Hub.
+The footer reports `N subagents · M working` while eligible records exist;
+background jobs receive their own footer count and tree section when present.
+Press Down on an empty prompt to open the tree below the status line. Each
+subagent row shows `@role name task usage`, with the configured role color. Up
+and Down move one highlight across both sections. Enter opens a child's
+transcript session or the Background Jobs hub for a job row. Escape or Up on
+the first row closes the tree. Alt+A opens the full Agent Hub and Alt+J opens
+the Background Jobs hub.
 
 Prompt history keeps its normal Up and Down behavior. After Down restores an
 empty draft, another Down opens the tree. The Widget setting controls which

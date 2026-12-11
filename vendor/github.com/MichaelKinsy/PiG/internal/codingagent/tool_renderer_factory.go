@@ -21,7 +21,7 @@ type ToolRenderers = extension.ToolRenderers
 func CreateAllToolRenderers() map[string]ToolRenderers {
 	renderers := make(map[string]ToolRenderers)
 	// createAllToolRenderers: every built-in tool, codemode included (core/tools/renderers/index.ts).
-	for _, name := range []string{"read", "bash", "powershell", "edit", "write", "grep", "find", "ls", "codemode", "web_search"} {
+	for _, name := range []string{"read", "bash", "powershell", "edit", "write", "grep", "find", "ls", "codemode", "web_search", "background_task"} {
 		call, result := builtInToolRenderers(name)
 		renderers[name] = ToolRenderers{RenderShell: builtInRenderShell(name), RenderCall: call, RenderResult: result}
 	}

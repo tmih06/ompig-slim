@@ -326,10 +326,20 @@ func (w *nativeAgentTree) Render(width int) []string {
 	if w.m.subagentUI.treeSelected == "" {
 		return nil
 	}
-	rows, s := w.m.agentTreeRecords()
-	if len(rows) == 0 {
+	workRows, s := w.m.workTreeRows()
+	if len(workRows) == 0 {
 		w.m.subagentUI.treeSelected = ""
 		return nil
+	}
+	if len(workTreeRowsOfKind(workRows, workTreeJobRow)) > 0 {
+		selected := w.m.workTreeIndex(workRows)
+		w.m.subagentUI.treeSelected = workRows[selected].id
+		return renderCombinedWorkTree(w.m, workRows, s, width)
+	}
+
+	rows := make([]subagents.Record, 0, len(workRows))
+	for _, row := range workRows {
+		rows = append(rows, row.agent)
 	}
 	budget := 10
 	if w.m.tuiInst != nil {
@@ -398,10 +408,8 @@ func (w *nativeAgentTree) Render(width int) []string {
 
 func (m *InteractiveMode) handleAgentKey(data string) bool {
 	manager := m.subagentManager()
-	if manager == nil || !manager.Settings().Enabled {
-		return false
-	}
-	if tui.MatchesKeyID(data, "ctrl+b") && manager.Background("") {
+	agentsEnabled := manager != nil && manager.Settings().Enabled
+	if agentsEnabled && tui.MatchesKeyID(data, "ctrl+b") && manager.Background("") {
 		m.requestRender()
 		return true
 	}
@@ -411,8 +419,12 @@ func (m *InteractiveMode) handleAgentKey(data string) bool {
 		}
 		return tui.MatchesKeyID(data, fallback)
 	}
-	if matches("app.agents.hub", "alt+a") || matches("app.session.observe", "ctrl+s") {
+	if agentsEnabled && (matches("app.agents.hub", "alt+a") || matches("app.session.observe", "ctrl+s")) {
 		m.toggleAgentHub()
+		return true
+	}
+	if matches("app.jobs.hub", "alt+j") && m.backgroundTaskManager() != nil {
+		m.toggleBackgroundJobHub()
 		return true
 	}
 	if m.editor == nil || m.subagentUI == nil {
@@ -424,11 +436,11 @@ func (m *InteractiveMode) handleAgentKey(data string) bool {
 		return false
 	}
 	if m.subagentUI.treeSelected != "" {
-		rows, _ := m.agentTreeRecords()
+		rows, _ := m.workTreeRows()
 		if len(rows) == 0 {
 			m.subagentUI.treeSelected = ""
 		} else {
-			index := m.agentTreeIndex(rows)
+			index := m.workTreeIndex(rows)
 			switch {
 			case tui.MatchesKeyID(data, "escape"):
 				m.subagentUI.treeSelected = ""
@@ -436,13 +448,18 @@ func (m *InteractiveMode) handleAgentKey(data string) bool {
 				if index == 0 {
 					m.subagentUI.treeSelected = ""
 				} else {
-					m.subagentUI.treeSelected = rows[index-1].ID
+					m.subagentUI.treeSelected = rows[index-1].id
 				}
 			case tui.MatchesKeyID(data, "down"):
-				m.subagentUI.treeSelected = rows[min(index+1, len(rows)-1)].ID
+				m.subagentUI.treeSelected = rows[min(index+1, len(rows)-1)].id
 			case tui.MatchesKeyID(data, "enter"):
+				row := rows[index]
 				m.subagentUI.treeSelected = ""
-				m.openSubagentViewer(rows[index].ID, false, true)
+				if row.kind == workTreeJobRow {
+					m.toggleBackgroundJobHub()
+				} else {
+					m.openSubagentViewer(row.agent.ID, false, true)
+				}
 				return true
 			default:
 				m.subagentUI.treeSelected = ""
@@ -458,14 +475,14 @@ func (m *InteractiveMode) handleAgentKey(data string) bool {
 		}
 	}
 	if tui.MatchesKeyID(data, "down") && !m.editor.AutocompleteOpen() {
-		rows, _ := m.agentTreeRecords()
+		rows, _ := m.workTreeRows()
 		if len(rows) > 0 {
-			m.subagentUI.treeSelected = rows[0].ID
+			m.subagentUI.treeSelected = rows[0].id
 			m.requestRender()
 			return true
 		}
 	}
-	if tui.MatchesKeyID(data, "left") && len(manager.Records()) > 0 {
+	if agentsEnabled && tui.MatchesKeyID(data, "left") && len(manager.Records()) > 0 {
 		now := time.Now()
 		if !m.subagentUI.lastLeftTap.IsZero() && now.Sub(m.subagentUI.lastLeftTap) <= 500*time.Millisecond {
 			m.subagentUI.lastLeftTap = time.Time{}

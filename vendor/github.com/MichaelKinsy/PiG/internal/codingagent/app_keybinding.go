@@ -10,6 +10,7 @@ const (
 	AppSuspend                  AppKeybinding = "app.suspend"
 	AppThinkingCycle            AppKeybinding = "app.thinking.cycle"
 	AppThinkingSave             AppKeybinding = "app.thinking.save"
+	AppJobsHub                  AppKeybinding = "app.jobs.hub" // ompig-slim
 	AppModelCycleForward        AppKeybinding = "app.model.cycleForward"
 	AppModelCycleBackward       AppKeybinding = "app.model.cycleBackward"
 	AppModelSelect              AppKeybinding = "app.model.select"
@@ -55,6 +56,7 @@ var appKeybindingIDs = []AppKeybinding{
 	AppSuspend,
 	AppThinkingCycle,
 	AppThinkingSave,
+	AppJobsHub,
 	AppModelCycleForward,
 	AppModelCycleBackward,
 	AppModelSelect,

@@ -150,6 +150,9 @@ func codemodeRenderCall(args json.RawMessage, _ extension.Theme, context extensi
 func codemodeRenderResult(result extension.AgentToolResult, options extension.ToolRenderResultOptions, _ extension.Theme, context extension.ToolRenderContext) extension.Component {
 	timer, hasTimer := toolTimerText(context, options.IsPartial)
 	value := renderResultValue(result)
+	if _, ok := backgroundReceiptDetails(value.Details); ok {
+		return backgroundReceiptComponent(value.Details)
+	}
 	var details codemodeDetails
 	if raw, err := json.Marshal(value.Details); err == nil {
 		_ = json.Unmarshal(raw, &details)

@@ -12,8 +12,9 @@ import "slices"
 // internal/codingagent toolBodyRenderer the renderResult half.
 
 // builtInToolRendererNames lists the keys of upstream createAllToolRenderers. codemode is a built-in tool there
-// (core/tools/renderers/index.ts), not an extension.
-var builtInToolRendererNames = [...]string{"read", "bash", "powershell", "edit", "write", "grep", "find", "ls", "codemode"}
+// (core/tools/renderers/index.ts), not an extension. background_task is the ompig-slim
+// session control built-in added in this vendored tree.
+var builtInToolRendererNames = [...]string{"read", "bash", "powershell", "edit", "write", "grep", "find", "ls", "codemode", "background_task"}
 
 // HasBuiltInToolRenderers reports whether upstream createAllToolRenderers has
 // an entry for toolName. withBuiltInRenderers falls back to that entry for a

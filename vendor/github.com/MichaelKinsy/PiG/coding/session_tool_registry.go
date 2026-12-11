@@ -91,6 +91,9 @@ func (tool *sessionBoundTool) Execute(ctx context.Context, id string, args json.
 			ctx = runner.ToolCallContext(ctx, id)
 		}
 	}
+	if result, backgrounded := tool.executeInBackground(ctx, id, args); backgrounded {
+		return result, nil
+	}
 	return tool.AgentTool.Execute(ctx, id, args, update)
 }
 

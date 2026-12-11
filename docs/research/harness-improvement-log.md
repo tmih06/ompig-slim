@@ -221,3 +221,17 @@ Forensic audit of the first 8 completed `v4-frontier-3x` trials (`1,154` turns) 
 - **Stack PR 6 — PR #172 (`feat/harness-todo-ergonomics`, base: `feat/harness-thrash-precision`):** Accept singular `task` on `todo` `init`/`append`, strip rendered `[in_progress]`/`[pending]` status tags on fallback lookup, and update `prompts/system.md` to pair `todo` updates with real work, batch multi-hunk edits into `edits[]`, and keep files runnable after every step.
 - **Stack PR 7 — PR #173 (`feat/harness-edit-recovery`, base: `feat/harness-todo-ergonomics`):** Add strictly unique uniform-indentation-shifted fallback matching in `edit_indent.go` and append a bounded 7-line source excerpt around the top candidate on unmatched `edit` errors so the model can retry without an extra `read` turn.
 - **Stack PR 8 — `feat/harness-prune-superseded` (base: `feat/harness-edit-recovery`):** Prioritize pruning superseded `read` tool results (files later edited, written, or re-read) before unique tool outputs when a cache watermark triggers in `internal/contextprune`.
+
+---
+
+## Phase 7 — Explicit background tool execution research and implementation
+
+- **User requirement:** allow long-running `bash` work to run in the background without blocking concurrent agent work, research Claude Code, OpenAI Codex CLI, and OpenCode, and extend the same capability to `codemode` and other long-blocking tool work where practical.
+- **Research:** `docs/research/background-execution-harnesses.md` compares primary-source Claude Code, Codex CLI `84177a70`, and OpenCode `51ad7bc5` implementations. The portable common denominator adopted here is explicit backgrounding plus push-based completion notification, bounded previews, task inspection/cancellation, and session-owned cleanup. Codex-style persistent PTY polling and OpenCode-style durable process resurrection are deliberately not part of this first implementation.
+- **Implementation:**
+  - Added a session-scoped `internal/backgroundtasks` manager in vendored PiG. It starts tool execution on an owned goroutine with a detached but value-preserving context, tracks running/terminal state and latest partial output, batches terminal results, and injects them as `background:notification` steering messages with `TriggerTurn` using the same delivery pattern as subagents.
+  - Added `run_in_background` to `bash`, `powershell`, and `codemode` schemas and intercept those calls in `sessionBoundTool.Execute` after session environment and tool context binding. The original tool implementation and process/worker lifecycle remain unchanged.
+  - Added the `background_task` control tool with `list`, `output`, and `cancel` actions. Output is push-first; exact output retrieval consumes a terminal result so it is not notified twice.
+  - Print mode waits for background task quiescence and their result turns with a default ten-minute ceiling configurable through `OMPIG_PRINT_BG_WAIT_CEILING_MS` (`0` means unlimited).
+  - Session close/replacement cancels background tasks and joins their cleanup after aborting foreground work, preserving process-group and codemode-worker cancellation ownership.
+- **Boundary:** Background tasks are memory-only and session-scoped; they are not durable across process restart. Foreground shell timeout behavior is unchanged rather than auto-promoting to background.

@@ -28,8 +28,9 @@ const defaultShellTimeoutSeconds = 120.0
 // optional timeout in seconds. Timeout is a pointer because upstream rejects
 // an explicit zero or negative timeout while an omitted one uses the default.
 type shellParams struct {
-	Command string   `json:"command"`
-	Timeout *float64 `json:"timeout"`
+	Command         string   `json:"command"`
+	Timeout         *float64 `json:"timeout"`
+	RunInBackground bool     `json:"run_in_background"`
 }
 
 // shellToolConfig mirrors upstream ShellToolConfig plus the options
@@ -68,7 +69,8 @@ type PowerShellSpawnContext = BashSpawnContext
 type PowerShellSpawnHook = BashSpawnHook
 
 // shellToolSchema mirrors createShellToolDefinition's name, description,
-// parameters, guidelines, and constrained sampling request.
+// parameters, guidelines, and constrained sampling request, plus ompig-slim's
+// run_in_background flag.
 func shellToolSchema(name, shellName string, exposeSessionEnvironment bool) ai.ToolSchema {
 	var guidelines []string
 	if exposeSessionEnvironment {
@@ -84,7 +86,8 @@ func shellToolSchema(name, shellName string, exposeSessionEnvironment bool) ai.T
 		ConstrainedSampling: strictToolSampling(),
 	}, `{"type":"object","required":["command"],"properties":{
 		"command":{"type":"string","description":"Shell command to execute"},
-		"timeout":{"type":"number","description":"Timeout in seconds (optional, defaults to 120 seconds; pass a larger value for long-running builds or tests)"}
+		"timeout":{"type":"number","description":"Timeout in seconds (optional, defaults to 120 seconds; pass a larger value for long-running builds or tests)"},
+		"run_in_background":{"type":"boolean","description":"Run without blocking the agent. Returns a background task id immediately; completion arrives automatically as a notification."}
 	}}`)
 }
 
@@ -162,6 +165,9 @@ func executeShellTool(ctx context.Context, cwd string, cfg shellToolConfig, rawP
 	var p shellParams
 	if err := json.Unmarshal(rawParams, &p); err != nil {
 		return agent.AgentToolResult{}, fmt.Errorf("%s: invalid params: %w", cfg.name, err)
+	}
+	if p.RunInBackground {
+		return shellToolError("run_in_background requires a coding session background task manager"), nil
 	}
 	cwd, err := toolCWD(ctx, cwd)
 	if err != nil {

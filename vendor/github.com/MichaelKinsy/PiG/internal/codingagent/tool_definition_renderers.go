@@ -84,7 +84,7 @@ func (m *InteractiveMode) resolveToolRenderers(name string) *extension.ToolRende
 			definition = tools.StaticExtendedBuiltinDefinition(name)
 			ok = definition.Name != ""
 		}
-		if !ok && (name == "read" || name == "write" || name == "edit" || name == "codemode" || name == "Agent" || name == "get_subagent_result") {
+		if !ok && (name == "read" || name == "write" || name == "edit" || name == "codemode" || name == "Agent" || name == "get_subagent_result" || name == "background_task") {
 			// codemode is a built-in tool, not an extension, so the runner holds no registration of it: the card is drawn
 			// by the definition's own renderers (core/tools/codemode/renderer.ts).
 			definition, ok = extension.ToolDefinition{Name: name}, true
