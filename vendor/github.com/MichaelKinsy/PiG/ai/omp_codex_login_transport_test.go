@@ -64,8 +64,11 @@ func TestOMPCodexFreeTokenTransports(t *testing.T) {
 				codexLoginJWT(`{"https://api.openai.com/profile":{"email":"first@example.invalid"}}`),
 				codexLoginJWT(`{"https://api.openai.com/profile":{"email":"second@example.invalid"}}`),
 			}
+			// Explicit metadata keeps this transport fixture out of the catalog; resolving
+			// an unknown model parses that catalog inside the request deadline.
+			fixtureModel := &Model{ID: "fixture-model", ProviderMeta: ProviderMetadata{ProviderID: "openai-codex", API: APIOpenAICodexResponses}, Input: []ModelInputModality{ModelInputText}}
 			for _, token := range tokens {
-				provider := NewOpenAICodexResponsesProvider(OpenAICodexResponsesConfig{APIKey: token, Model: "fixture-model", BaseURL: server.URL, ProviderID: "openai-codex"})
+				provider := NewOpenAICodexResponsesProvider(OpenAICodexResponsesConfig{APIKey: token, Model: "fixture-model", ModelMetadata: fixtureModel, BaseURL: server.URL, ProviderID: "openai-codex"})
 				t.Cleanup(func() { _ = provider.Close() })
 				stream, err := provider.Stream(ctx, NormalizeContext(Context{Messages: []Message{UserMessage{Content: UserText("hi"), Timestamp: 1}}}), StreamOptions{Transport: transport, SessionID: session, MaxRetries: new(0)})
 				if err != nil {

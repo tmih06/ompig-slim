@@ -79,5 +79,90 @@ class MainGomodTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
 
 
+def added_file_diff(path):
+    return (
+        f"diff --git a/{path} b/{path}\n"
+        "--- /dev/null\n"
+        f"+++ b/{path}\n"
+        "@@ -0,0 +1,1 @@\n"
+        "+payload\n"
+    )
+
+
+def deleted_file_diff(path):
+    return (
+        f"diff --git a/{path} b/{path}\n"
+        f"--- a/{path}\n"
+        "+++ /dev/null\n"
+        "@@ -1,1 +0,0 @@\n"
+        "-payload\n"
+    )
+
+
+class RecordingMediaTest(unittest.TestCase):
+    def run_stdin(self, diff):
+        return subprocess.run(
+            [sys.executable, os.path.join(HERE, "diff-check.py"), "--stdin"],
+            input=diff, capture_output=True, text=True,
+        )
+
+    def test_added_recording_media_fails(self):
+        result = self.run_stdin(added_file_diff("demo.gif"))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("recording media must not be committed", result.stderr)
+
+    def test_added_binary_recording_media_fails(self):
+        binary_diff = (
+            "diff --git a/demo.gif b/demo.gif\n"
+            "new file mode 100644\n"
+            "index 0000000..1111111\n"
+            "Binary files /dev/null and b/demo.gif differ\n"
+        )
+        result = self.run_stdin(binary_diff)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("recording media must not be committed", result.stderr)
+
+    def test_added_non_media_file_passes(self):
+        result = self.run_stdin(added_file_diff("demo.txt"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+
+class StalePathReferenceTest(unittest.TestCase):
+    def run_stdin(self, diff):
+        return subprocess.run(
+            [sys.executable, os.path.join(HERE, "diff-check.py"), "--stdin"],
+            input=diff, capture_output=True, text=True,
+        )
+
+    def test_deleted_path_with_remaining_reference_fails(self):
+        import tempfile
+        import uuid
+        removed = f"docs/removed-{uuid.uuid4().hex}.md"
+        handle = tempfile.NamedTemporaryFile("w", dir=diff_check.REPO, prefix="stale-ref-", suffix=".md", delete=False)
+        try:
+            with handle:
+                handle.write(f"references {removed}\n")
+            result = self.run_stdin(deleted_file_diff(removed))
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(f"stale reference to {removed}", result.stderr)
+        finally:
+            os.unlink(handle.name)
+
+    def test_deleted_path_without_references_passes(self):
+        import uuid
+        removed = f"docs/removed-{uuid.uuid4().hex}.md"
+        result = self.run_stdin(deleted_file_diff(removed))
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_rename_is_reported_as_removed_old_path(self):
+        events = list(diff_check.parse_diff(
+            "diff --git a/docs/old.md b/docs/new.md\n"
+            "similarity index 100%\n"
+            "rename from docs/old.md\n"
+            "rename to docs/new.md\n"
+        ))
+        self.assertIn(("docs/old.md", "file_rename", None, "docs/new.md"), events)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

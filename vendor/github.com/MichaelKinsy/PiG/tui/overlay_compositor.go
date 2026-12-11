@@ -14,10 +14,6 @@ type overlaySize struct {
 	invalid bool
 }
 
-func overlayCells(cells int) overlaySize {
-	return overlaySize{value: float64(cells), set: true}
-}
-
 func overlayPercent(percent float64) overlaySize {
 	return overlaySize{value: percent, percent: true, set: true}
 }

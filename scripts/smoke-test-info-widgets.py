@@ -15,6 +15,7 @@ import tempfile
 import termios
 import threading
 import time
+from pty_harness import wait_or_kill, wait_captured
 
 
 class ModelServer(http.server.BaseHTTPRequestHandler):
@@ -129,7 +130,7 @@ def run(binary, server, mode):
             os.write(master, b"Exercise the task widget.\r")
             wait(b"WIDGET_DONE")
             for token in ("Tasks", "Widget task alpha", "Widget task beta", "☐"):
-                assert token.encode() in captured, f"{mode}: missing {token}\n{bytes(captured[-6000:])!r}"
+                wait_captured(process, master, captured, token.encode(), timeout=5)
             plain = re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", bytes(captured))
             assert b"Todo: init" in plain and b"0/27 done" in plain, "compact todo receipt missing"
             assert b"Validation failed" not in captured, "invalid tool fixture"
@@ -172,8 +173,7 @@ def run(binary, server, mode):
             work_start = len(captured)
             os.write(master, b"Start work near the end of the plan.\r")
             wait(b"WIDGET_WORK_DONE")
-            assert "☐ Scroll item 18".encode() in captured[work_start:], \
-                f"{mode}: advancing work did not reveal the active task"
+            wait_captured(process, master, captured, "☐ Scroll item 18".encode(), timeout=5, offset=work_start)
             os.write(master, b"\x1b[5;3~" * 12)
             wait(b"Widget task alpha")
             os.write(master, b"\x1bw")
@@ -188,11 +188,7 @@ def run(binary, server, mode):
         finally:
             if process.poll() is None:
                 process.terminate()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
+            wait_or_kill(process, master, 5, captured)
             os.close(master)
 
 

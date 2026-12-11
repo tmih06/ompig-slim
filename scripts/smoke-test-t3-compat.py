@@ -168,7 +168,7 @@ def check_versions(binary, env):
         raise AssertionError(f"harness --version {harness!r} != ompig-slim {fields.get('ompig-slim')!r}")
 
 
-def read_matching(process, predicate, label, timeout=10, on_record=None):
+def read_matching(process, predicate, label, timeout=RPC_RESPONSE_TIMEOUT, on_record=None):
     deadline = time.monotonic() + timeout
     records = []
     while time.monotonic() < deadline:
@@ -223,7 +223,7 @@ def prompt(process, message="Prove a T3 turn.", permission_confirmed=None):
             process.stdin.write(json.dumps(response) + "\n")
             process.stdin.flush()
 
-    end, records = read_matching(process, lambda record: record.get("type") == "agent_settled", "agent_settled", 20,
+    end, records = read_matching(process, lambda record: record.get("type") == "agent_settled", "agent_settled", RPC_RESPONSE_TIMEOUT,
                                  on_record=approve if permission_confirmed is not None else None)
     acknowledgements = [record for record in records if record.get("type") == "response"
                         and record.get("command") == "prompt"]

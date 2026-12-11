@@ -10,6 +10,7 @@ PATH except in one test that saves and restores the original user PATH.
 """
 import argparse
 import base64
+import concurrent.futures
 import ctypes
 import hashlib
 import http.server
@@ -258,6 +259,34 @@ def power_shell_executable():
     if candidate.is_file():
         return str(candidate)
     raise ValueError("Windows PowerShell 5.1 or PowerShell 7 is required")
+
+
+class ParallelTestSuite(unittest.TestSuite):
+    """Run independent test cases concurrently while preserving unittest reporting."""
+
+    def run(self, result):
+        tests = list(self._tests)
+        if not tests:
+            return result
+
+        def execute(test):
+            local = unittest.TestResult()
+            local.tb_locals = result.tb_locals
+            test(local)
+            return local
+
+        workers = min(len(tests), os.cpu_count() or 1)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            local_results = [future.result() for future in
+                             concurrent.futures.as_completed([pool.submit(execute, test) for test in tests])]
+        for local in local_results:
+            result.testsRun += local.testsRun
+            result.failures.extend(local.failures)
+            result.errors.extend(local.errors)
+            result.skipped.extend(local.skipped)
+            result.expectedFailures.extend(local.expectedFailures)
+            result.unexpectedSuccesses.extend(local.unexpectedSuccesses)
+        return result
 
 
 class WindowsInstallTests(unittest.TestCase):
@@ -787,7 +816,16 @@ def main():
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         parser.error(str(error))
 
-    unittest.main(argv=[sys.argv[0]])
+    loader = unittest.TestLoader()
+    names = loader.getTestCaseNames(WindowsInstallTests)
+    serial_name = "test_path_updates_are_additive_and_idempotent"
+    parallel = ParallelTestSuite(
+        WindowsInstallTests(name) for name in names if name != serial_name
+    )
+    serial = unittest.TestSuite([WindowsInstallTests(serial_name)])
+    runner = unittest.TextTestRunner(verbosity=1)
+    completed = runner.run(unittest.TestSuite([parallel, serial]))
+    raise SystemExit(0 if completed.wasSuccessful() else 1)
 
 
 if __name__ == "__main__":

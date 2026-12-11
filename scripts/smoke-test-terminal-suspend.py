@@ -11,6 +11,7 @@ import sys
 import tempfile
 import termios
 import time
+from pty_harness import wait_pid_exiting
 
 
 def supervise(binary, root):
@@ -80,12 +81,14 @@ def run(binary, root):
         for _ in range(2):
             offset = len(captured)
             os.kill(child, signal.SIGTSTP)
-            restored = wait_for(b"TERMINAL_RESTORED", offset)
-            assert b"\x1b[?1049l" in captured[offset:restored], "alternate screen remained active while stopped"
+            alternate_exit = wait_for(b"\x1b[?1049l", offset)
+            restored = wait_for(b"TERMINAL_RESTORED", alternate_exit)
             wait_for(b"\x1b[?1049h", restored)
         os.write(master, b"/quit\r")
         wait_for(b"Session summary")
-        _, status = os.waitpid(supervisor, 0)
+        exited, status = wait_pid_exiting(supervisor, master, 5, captured)
+        if not exited:
+            raise AssertionError(f"supervisor did not exit after quit: {captured[-3000:]!r}")
         supervisor = None
         child = None
         assert status == 0, status
@@ -97,7 +100,9 @@ def run(binary, root):
                 pass
         if supervisor is not None:
             os.kill(supervisor, signal.SIGKILL)
-            os.waitpid(supervisor, 0)
+            exited, _status = wait_pid_exiting(supervisor, master, 2, captured)
+            if not exited:
+                raise AssertionError("supervisor did not exit after SIGKILL")
         os.close(master)
 
 

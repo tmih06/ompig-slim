@@ -1385,6 +1385,3 @@ func (d *UsageDashboardComponent) View() usageDashboardView {
 	defer d.mu.Unlock()
 	return d.view
 }
-
-// waitBlocks is a test and host hook that waits for in-flight loaders.
-func (d *UsageDashboardComponent) waitBlocks() { d.background.Wait() }

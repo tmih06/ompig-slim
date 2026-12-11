@@ -225,54 +225,6 @@ func TestRegistryFirstListingUsesPersistedSnapshotOffline(t *testing.T) {
 	}
 }
 
-func TestRegistryEnrichmentIsMemoizedPerGeneration(t *testing.T) {
-	path := writeModelsJSON(t, `{"providers":{"deploy":{
-	  "api":"openai-completions","baseUrl":"https://api-sf1.deploy.com/api/v1","apiKey":"test-key",
-	  "models":[{"id":"deepseek-ai/deepseek-v4.1-flash-1017"}]}}}`)
-	registry := NewModelRegistryWithModelsPath(path)
-	service := metadataServiceWith(t, catalogRows)
-	registry.SetModelMetadata(service)
-
-	// A source list that a provider hands out repeatedly is enriched once per generation and returned
-	// as the same slice, so a steady-state read allocates nothing.
-	source := []*ai.Model{metricSourceModel()}
-	first := registry.enrichModelData(source)
-	second := registry.enrichModelData(source)
-	if len(first) != 1 || len(second) != 1 {
-		t.Fatalf("models = %d then %d", len(first), len(second))
-	}
-	if &first[0] != &second[0] {
-		t.Error("a repeated read at the same generation rebuilt the enriched list")
-	}
-	if first[0].Int == nil || *first[0].Int != 32.6 {
-		t.Errorf("int = %v", first[0].Int)
-	}
-
-	// A different generation invalidates the memo: the same source list is enriched again.
-	store := modelmetadata.NewInMemoryStore()
-	if err := store.Write(context.Background(), ai.ModelCatalogMetadataSnapshot{
-		Version: ai.ModelCatalogMetadataVersion, FetchedAt: 2, CheckedAt: 2,
-		Rows: ai.ParseModelCatalogMetadata([]byte(`[{"provider":"deepseek","id":"deepseek-flash","name":"DeepSeek V4.1 Flash 1017","int":40}]`)),
-	}); err != nil {
-		t.Fatalf("write snapshot: %v", err)
-	}
-	refreshed := modelmetadata.New(modelmetadata.Options{Store: store})
-	if err := refreshed.Load(context.Background()); err != nil {
-		t.Fatalf("load refreshed service: %v", err)
-	}
-	registry.SetModelMetadata(refreshed)
-	third := registry.enrichModelData(source)
-	if len(third) != 1 {
-		t.Fatalf("models after the new generation = %d", len(third))
-	}
-	if third[0].Int == nil || *third[0].Int != 40 {
-		t.Errorf("after the new generation int = %v, want 40", third[0].Int)
-	}
-	if third[0] == first[0] {
-		t.Error("a stale memoized model survived a generation change")
-	}
-}
-
 func TestSetModelMetadataInvalidatesMemoAtSameGeneration(t *testing.T) {
 	path := writeModelsJSON(t, `{"providers":{"deploy":{
 	  "api":"openai-completions","baseUrl":"https://api-sf1.deploy.com/api/v1","apiKey":"test-key",

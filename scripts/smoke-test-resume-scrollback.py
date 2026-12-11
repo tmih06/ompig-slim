@@ -17,6 +17,7 @@ import threading
 import time
 
 from benchmark import isolated_env
+from pty_harness import wait_or_kill
 
 TS = "2026-01-01T00:00:00.000Z"
 CONTINUATION = "CONTINUATION-PROBE-7F3"
@@ -272,11 +273,7 @@ def run(binary, timeout):
         finally:
             if process.poll() is None:
                 process.terminate()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
+            wait_or_kill(process, master, 5, captured)
             os.close(master)
             server.shutdown()
             server.server_close()

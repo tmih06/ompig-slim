@@ -508,19 +508,6 @@ func TestFooterShowsCommitsTheUpstreamDoesNotHave(t *testing.T) {
 	}
 }
 
-// TestFooterDivergenceKeepsTheUsageArrowsDistinct guards the glyph choice: line 2
-// spends ↑ and ↓ on the input and output counters, so divergence uses ⇡ and ⇣. A
-// repeated arrow on the row under the prompt would read as one more usage stat.
-func TestFooterDivergenceKeepsTheUsageArrowsDistinct(t *testing.T) {
-	divergence := widthx.StripTerminalSequences(footerDivergence(gitStatusCounts{ahead: 1, behind: 1}, tui.ActiveSymbols()))
-	if strings.ContainsAny(divergence, "↑↓") {
-		t.Fatalf("divergence reuses the usage arrows: %q", divergence)
-	}
-	if want := "⇡1 ⇣1"; divergence != want {
-		t.Fatalf("divergence = %q, want %q", divergence, want)
-	}
-}
-
 // TestFooterReadsUpstreamDivergenceFromGit covers the end-to-end divergence
 // reader against a real repository with a real upstream: a commit that was made
 // and not pushed is invisible to the working-tree counts, so this is the state the

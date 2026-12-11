@@ -266,14 +266,16 @@ func TestDevinOAuthBrowserCallback(t *testing.T) {
 func TestDevinOAuthJWTExpiry(t *testing.T) {
 	exp := time.Now().Add(2 * time.Hour).Unix()
 	creds := devinTestProviderWith(t, nil).credentialFromToken(devinTestJWT(exp))
-	want := exp*1000 - devinTokenExpirySkewMillis
+	want := exp*1000 - 300000
 	if creds.Expires != want {
 		t.Fatalf("expires %d want %d", creds.Expires, want)
 	}
-	// Non-JWT token falls back to ~1 year.
+	// Non-JWT token falls back to about a year.
+	before := time.Now()
 	creds2 := devinTestProviderWith(t, nil).credentialFromToken("opaque-token")
-	if creds2.Expires < time.Now().Add(300*24*time.Hour).Unix() {
-		t.Fatalf("fallback expiry %d", creds2.Expires)
+	after := time.Now()
+	if lower, upper := before.Add(364*24*time.Hour).UnixMilli(), after.Add(366*24*time.Hour).UnixMilli(); creds2.Expires < lower || creds2.Expires > upper {
+		t.Fatalf("fallback expiry %d outside [%d, %d]", creds2.Expires, lower, upper)
 	}
 }
 

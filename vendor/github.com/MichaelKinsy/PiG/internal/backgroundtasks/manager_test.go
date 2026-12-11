@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/xml"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,10 +25,13 @@ func TestBackgroundTaskCompletesAndNotifiesAtTurnBoundary(t *testing.T) {
 	defer m.Close()
 
 	release := make(chan struct{})
+	var releaseOnce sync.Once
+	closeRelease := func() { releaseOnce.Do(func() { close(release) }) }
+	defer closeRelease()
 	started := make(chan struct{})
 	snapshot, err := m.Start(context.Background(), "bash", "printf hello", func(ctx context.Context, onUpdate agent.ToolUpdateCallback) (agent.AgentToolResult, error) {
-		close(started)
 		onUpdate(result("partial"))
+		close(started)
 		<-release
 		return result("hello"), nil
 	})
@@ -45,7 +49,7 @@ func TestBackgroundTaskCompletesAndNotifiesAtTurnBoundary(t *testing.T) {
 	if running.Output != "partial" {
 		t.Fatalf("partial output = %q", running.Output)
 	}
-	close(release)
+	closeRelease()
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		items := m.List()

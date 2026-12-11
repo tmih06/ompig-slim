@@ -15,6 +15,7 @@ import termios
 import time
 
 import settings_fixture
+from pty_harness import wait_or_kill
 
 
 def wait_for(master, process, marker, timeout=60, complete_frame=False):
@@ -126,11 +127,7 @@ def measure(binary, metadata, legacy_settings, stale_cycle):
             return timings
         finally:
             process.terminate()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
+            wait_or_kill(process, master, 5)
             os.close(master)
 
 

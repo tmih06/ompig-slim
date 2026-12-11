@@ -16,6 +16,7 @@ import tempfile
 import termios
 import threading
 import time
+from pty_harness import wait_or_kill
 
 
 class Fixture(http.server.ThreadingHTTPServer):
@@ -309,11 +310,7 @@ def interactive(binary, root, env, server):
     finally:
         if process.poll() is None:
             process.terminate()
-        try:
-            process.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
+        wait_or_kill(process, master, 10, captured)
         os.close(master)
 
 

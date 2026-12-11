@@ -5,6 +5,7 @@
 # Usage:
 #   scripts/quality/gate.sh            # full local gate
 #   scripts/quality/gate.sh --quick    # build + vet + lint-diff + slop + diff + ratchet
+#   scripts/quality/gate.sh --no-tests # full gate except tests already owned by CI's platform matrix
 #   PR_BASE=origin/main gate.sh        # diff checks + new-code lint vs that base
 #
 # Modes:
@@ -16,7 +17,14 @@ ROOT="$PWD"
 export PATH="$PATH:$(go env GOPATH 2>/dev/null || echo "$HOME/go")/bin:$HOME/.local/bin"
 
 QUICK=0
-[ "${1:-}" = "--quick" ] && QUICK=1
+SKIP_TESTS=0
+for arg in "$@"; do
+    case "$arg" in
+        --quick) QUICK=1 ;;
+        --no-tests) SKIP_TESTS=1 ;;
+        *) printf 'Usage: %s [--quick] [--no-tests]\n' "$0" >&2; exit 2 ;;
+    esac
+done
 
 TMP_WORK="$(mktemp -d "${TMPDIR:-/tmp}/ompig-gate.XXXXXX")"
 trap 'rm -rf "$TMP_WORK"' EXIT
@@ -90,13 +98,33 @@ else
     note "ok"
 fi
 
-# --- 5. Diff-level checks (covers committed PR changes + working-tree edits)
+# --- 5. Diff-level and smoke-harness contract checks
 step "diff-check vs ${BASE:0:12}"
 if ! python3 scripts/quality/test-diff-check.py >/dev/null 2>&1; then
     python3 scripts/quality/test-diff-check.py >&2
     FAILED=1; fail "diff-check self-test"
 elif ! python3 scripts/quality/diff-check.py --base "$BASE"; then
     FAILED=1; fail "diff-check"
+else
+    note "ok"
+fi
+
+step "smoke harness contracts"
+if ! python3 scripts/quality/test-smoke-contract-check.py >/dev/null 2>&1; then
+    python3 scripts/quality/test-smoke-contract-check.py >&2
+    FAILED=1; fail "smoke-contract-check self-test"
+elif ! python3 scripts/quality/smoke-contract-check.py; then
+    FAILED=1; fail "smoke-contract-check"
+else
+    note "ok"
+fi
+
+step "internal relative links"
+if ! python3 scripts/quality/test-link-check.py >/dev/null 2>&1; then
+    python3 scripts/quality/test-link-check.py >&2
+    FAILED=1; fail "link-check self-test"
+elif ! python3 scripts/quality/link-check.py; then
+    FAILED=1; fail "link-check"
 else
     note "ok"
 fi
@@ -114,9 +142,11 @@ fi
 [ "$QUICK" = 1 ] && { [ "$FAILED" = 0 ] && { step "gate: PASS (quick)"; exit 0; }; exit 1; }
 
 # --- 7. Tests with race + shuffle (slowest; run last among the always-on set)
-step "go test -race -shuffle=on"
-if ! go test -mod=vendor -race -shuffle=on -count=1 ./... ; then
-    FAILED=1; fail "go test"
+if [ "$SKIP_TESTS" = 0 ]; then
+    step "go test -race -shuffle=on"
+    if ! go test -mod=vendor -race -shuffle=on -count=1 ./... ; then
+        FAILED=1; fail "go test"
+    fi
 fi
 
 # --- 8. govulncheck (warn on local toolchain-version mismatch; fail on any

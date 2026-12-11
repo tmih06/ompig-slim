@@ -21,6 +21,7 @@ import time
 import zlib
 
 from benchmark import isolated_env
+from pty_harness import wait_exiting
 
 PROMPT = 'Describe @"sample image.png" with @notes.txt'
 ATTACHED = "sample image.png (image attached)"
@@ -98,7 +99,7 @@ def terminal(binary, cwd, env, *session_flags, model="chat"):
                 pump()
             if process.poll() is None:
                 process.kill()
-            process.wait()
+                wait_exiting(process, master, 5, captured)
         os.close(master)
 
 

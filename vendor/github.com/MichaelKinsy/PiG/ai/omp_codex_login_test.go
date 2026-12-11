@@ -13,8 +13,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/MichaelKinsy/PiG/internal/coding/pigidentity"
 )
 
 // codexLoginJWT creates synthetic JWTs; these tests never contact OpenAI.
@@ -276,20 +274,5 @@ func TestOMPCodexDevicePolling(t *testing.T) {
 	cancel()
 	if _, err := pollCodexDeviceAuth(ctx, codexDeviceAuthInfo{intervalSeconds: 5}); err == nil {
 		t.Fatal("cancelled polling continued")
-	}
-}
-
-// TestOMPCodexNativeOriginator pins shared browser/HTTP/WebSocket identity and
-// omits the workspace header entirely for an email-only account.
-func TestOMPCodexNativeOriginator(t *testing.T) {
-	if pigidentity.CodexOriginator != "codex_cli_rs" {
-		t.Fatal("Codex still uses host branding")
-	}
-	headers := codexWebSocketHeaders(ClientIdentityTarget{}, nil, nil, nil, "fixture", "", "request")
-	if headers.Get("originator") != "codex_cli_rs" {
-		t.Fatal("WebSocket originator mismatch")
-	}
-	if _, present := headers["Chatgpt-Account-Id"]; present {
-		t.Fatal("empty workspace header sent")
 	}
 }

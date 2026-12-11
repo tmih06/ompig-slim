@@ -14,7 +14,12 @@ func TestBuiltinBusSnapshotAndNestedReply(t *testing.T) {
 		off()
 		h.Emit("reply", value)
 	})
-	off = h.On("request", func(any) { calls = append(calls, "second") })
+	off = h.On("request", func(value any) {
+		if value.(map[string]any)["version"] != float64(2) {
+			t.Fatal(value)
+		}
+		calls = append(calls, "second")
+	})
 	reply := h.On("reply", func(value any) {
 		if value.(map[string]any)["version"] != float64(2) {
 			t.Fatal(value)

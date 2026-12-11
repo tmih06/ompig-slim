@@ -207,23 +207,6 @@ func TestModelErrorLeavesNonActiveGoalsAlone(t *testing.T) {
 	})
 }
 
-func TestAbortedGoalPausesBeforeAnotherPoke(t *testing.T) {
-	tracker := goal.New()
-	if err := tracker.Create("finish the work"); err != nil {
-		t.Fatal(err)
-	}
-	pauseAbortedGoal(tracker, true)
-	if state := tracker.Get(); state == nil || state.Status != goal.StatusPaused {
-		t.Fatalf("aborted goal state = %+v, want paused", state)
-	}
-	result := continueActiveGoal(context.Background(), tracker, func(extension.SendMessagePayload, *extension.SendMessageOptions) {
-		t.Fatal("paused goal was poked after interruption")
-	})
-	if result.Continue != nil && *result.Continue {
-		t.Fatal("paused goal requested continuation")
-	}
-}
-
 // TestPausedGoalIsNotPokedAgain pins the behavior the blocker policy exists for:
 // once a goal pauses, the settlement boundary stops requesting turns.
 func TestPausedGoalIsNotPokedAgain(t *testing.T) {
@@ -242,6 +225,9 @@ func TestPausedGoalIsNotPokedAgain(t *testing.T) {
 	})
 	if result.Continue != nil && *result.Continue {
 		t.Fatal("paused goal requested continuation")
+	}
+	if state := tracker.Get(); state == nil || state.Status != goal.StatusPaused {
+		t.Fatalf("goal after the blocker threshold = %+v, want paused", state)
 	}
 	if got := tracker.Get().Pokes; got != pokes {
 		t.Fatalf("pokes = %d, want %d", got, pokes)

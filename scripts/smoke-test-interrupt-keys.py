@@ -19,6 +19,7 @@ import threading
 import time
 
 from benchmark import isolated_env
+from pty_harness import wait_exiting
 
 
 
@@ -116,21 +117,6 @@ def start_work(process, master, screen, captured, root, prompt=b"Run: sleep for 
         raise AssertionError(f"faux tool did not start\nscreen:\n{screen.text()}")
 
 
-def wait_exiting(process, master, screen, captured, timeout):
-    """Wait for process exit while draining the PTY.
-
-    Shutdown writes terminal-restoration and summary bytes. A wait that does
-    not keep reading can leave those writes behind a full PTY buffer, so the
-    process is alive only because the harness stopped accepting its output.
-    """
-    end = time.monotonic() + timeout
-    while time.monotonic() < end:
-        pump(process, master, screen, captured, 0.05)
-        if process.poll() is not None:
-            return True
-    return process.poll() is not None
-
-
 def signal_process_group(process, sig):
     try:
         os.killpg(process.pid, sig)
@@ -145,12 +131,12 @@ def finish(process, master, screen, captured):
             os.write(master, b"\x04")
         except OSError:
             pass
-        if not wait_exiting(process, master, screen, captured, 2):
+        if not wait_exiting(process, master, 2, captured, screen):
             signal_process_group(process, signal.SIGTERM)
-            if not wait_exiting(process, master, screen, captured, 3):
+            if not wait_exiting(process, master, 3, captured, screen):
                 signal_process_group(process, signal.SIGKILL)
-                process.wait(1)
-                raise AssertionError(f"TUI did not exit after SIGTERM\nscreen:\n{screen.text()}")
+                if not wait_exiting(process, master, 1, captured, screen):
+                    raise AssertionError(f"TUI did not exit after SIGTERM\nscreen:\n{screen.text()}")
 
 
 def escape_case(binary, port):

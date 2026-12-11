@@ -25,6 +25,7 @@ import tempfile
 import time
 
 import broker_cluster_terminal
+from pty_harness import wait_exiting
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 BROKER_IMAGE = "ompig-slim-cluster-broker:test"
@@ -218,10 +219,11 @@ def login(container, provider, key, timeout=120):
                 typed = True
             if process.poll() is not None:
                 break
-        process.wait(timeout=15)
+        if not wait_exiting(process, master, 15, transcript):
+            raise subprocess.TimeoutExpired("login", 15)
     except subprocess.TimeoutExpired:
         process.kill()
-        process.wait()
+        wait_exiting(process, master, 5, transcript)
     finally:
         os.close(master)
     if process.returncode != 0:

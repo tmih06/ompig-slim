@@ -73,7 +73,7 @@ ifeq ($(OS),Windows_NT)
 	@echo "make gate is Linux/macOS only; run scripts/quality/gate.sh under Git Bash"
 	@exit 1
 else
-	bash scripts/quality/gate.sh
+	bash scripts/quality/gate.sh $(GATE_ARGS)
 endif
 
 gate-quick: | deps hooks

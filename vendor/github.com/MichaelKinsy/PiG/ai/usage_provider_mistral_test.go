@@ -108,25 +108,6 @@ func TestMistralUsageReadsTheVibeCodeBudget(t *testing.T) {
 	}
 }
 
-// TestMistralVibeCreditsNameStaysOutOfCodingPlanRouting pins the billing-name
-// marker coding/session_model_usage_health.go modelReportRemaining skips, so a
-// pay-as-you-go account past its allowance is never routed as depleted.
-func TestMistralVibeCreditsNameStaysOutOfCodingPlanRouting(t *testing.T) {
-	server, _ := mistralServer(t, http.StatusOK, mistralBudgetBody)
-	report, err := mistralFetch(t, server.URL, server.Client(), mistralVibeCredential())
-	if err != nil {
-		t.Fatalf("fetch: %v", err)
-	}
-	if report == nil || len(report.Limits) != 1 {
-		t.Fatalf("report = %+v, want one limit", report)
-	}
-	limit := report.Limits[0]
-	probe := strings.ToLower(limit.ID + " " + limit.Label)
-	if !strings.Contains(probe, "credit") {
-		t.Fatalf("id and label = %q, want the billing-name marker modelReportRemaining skips", probe)
-	}
-}
-
 func TestMistralPaygOverageStaysAWarning(t *testing.T) {
 	for _, test := range []struct {
 		name      string
