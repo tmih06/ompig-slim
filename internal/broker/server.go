@@ -22,12 +22,15 @@ import (
 
 const maxItemBytes = 8 << 20
 
-// SharedFiles is the portable configuration allowlist. Credentials are served
-// only by vault APIs, never as a downloadable raw database or document.
-var SharedFiles = []string{"settings.json", "keybindings.json", "models.json", "models.yml", "models.yaml"}
+// sharedFiles returns the portable configuration allowlist. Credentials are
+// served only by vault APIs, never as a downloadable raw database or
+// document. It is a func so no caller can mutate a shared slice.
+func sharedFiles() []string {
+	return []string{"settings.json", "keybindings.json", "models.json", "models.yml", "models.yaml"}
+}
 
-// Item is a preference document with a CAS revision; nil Data is a tombstone.
-type Item struct {
+// item is a preference document with a CAS revision; nil Data is a tombstone.
+type item struct {
 	Data     []byte `json:"data"`
 	Revision string `json:"revision"`
 }
@@ -112,7 +115,7 @@ func (s *Store) Close() error {
 }
 
 // itemName admits only portable preference documents.
-func itemName(name string) bool { return slices.Contains(SharedFiles, name) || themeName(name) }
+func itemName(name string) bool { return slices.Contains(sharedFiles(), name) || themeName(name) }
 
 // accounts exposes live non-secret account metadata without decoding or
 // serializing credentials. Callers that only need selection or provider
@@ -159,19 +162,19 @@ func (s *Store) hasProvider(w http.ResponseWriter, r *http.Request) {
 // read returns a tombstone for absent preferences. Callers hold s.mu. A theme
 // read validates the directory without creating it, so discovery of an empty
 // host leaves the volume exactly as it was.
-func (s *Store) read(name string) (Item, error) {
+func (s *Store) read(name string) (item, error) {
 	if themeName(name) {
 		if err := checkThemeDir(s.dir); err != nil {
-			return Item{}, err
+			return item{}, err
 		}
 	}
 	data, err := readLocal(filepath.Join(s.dir, name))
 	if os.IsNotExist(err) {
 		data = nil
 	} else if err != nil {
-		return Item{}, err
+		return item{}, err
 	}
-	return Item{Data: data, Revision: hashData(data)}, nil
+	return item{Data: data, Revision: hashData(data)}, nil
 }
 
 // get returns a consistent preference document without interpreting its values.
@@ -200,7 +203,7 @@ func (s *Store) put(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	var next Item
+	var next item
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 12<<20))
 	if dec.Decode(&next) != nil || dec.Decode(new(any)) != io.EOF || len(next.Data) > maxItemBytes {
 		http.Error(w, "invalid item", http.StatusBadRequest)

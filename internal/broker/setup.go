@@ -113,7 +113,7 @@ func provision(ctx context.Context, dir string, options provisionOptions) (provi
 
 	verified := false
 	if options.Verify {
-		var item Item
+		var item item
 		if err := client.request(ctx, "GET", "/v1/items/settings.json", "", nil, &item); err != nil {
 			return provisionResult{}, fmt.Errorf("could not verify broker connection: %w", err)
 		}

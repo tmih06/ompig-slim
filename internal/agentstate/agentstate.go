@@ -1,7 +1,7 @@
 // Package agentstate publishes one advisory JSON document per running agent.
 // Documents live under <PIG_HOME|~/.pi>/state/agent/<pid>/status.json and are
-// replaced atomically. Readers can inspect one process with [PathForPID] or
-// enumerate live processes with [List].
+// replaced atomically. External readers read the documents directly
+// from disk; this package deliberately offers no enumeration.
 package agentstate
 
 import (
@@ -73,10 +73,10 @@ func Root() (string, error) {
 
 // Path returns this process's state document path. It resolves the root on each call
 // so tests can change PIG_HOME.
-func Path() (string, error) { return PathForPID(os.Getpid()) }
+func Path() (string, error) { return pathForPID(os.Getpid()) }
 
-// PathForPID returns the state document path for pid.
-func PathForPID(pid int) (string, error) {
+// pathForPID returns the state document path for pid.
+func pathForPID(pid int) (string, error) {
 	root, err := Root()
 	if err != nil {
 		return "", err
@@ -243,21 +243,6 @@ func (p *Publisher) Remove() {
 	_ = os.Remove(p.dir)
 }
 
-// RemoveProcess deletes the document of the agent that ran as pid, which a
-// supervisor uses to clear a crashed process's leftovers.
-func RemoveProcess(pid int) error {
-	path, err := PathForPID(pid)
-	if err != nil {
-		return err
-	}
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	// A directory that still holds files is somebody else's; leave it.
-	_ = os.Remove(filepath.Dir(path))
-	return nil
-}
-
 // write renders and atomically replaces the document: a reader never sees a
 // half-written file, and a crash mid-write leaves the previous document intact.
 // 0o644 because a status document is not a secret: it carries the cwd and
@@ -294,13 +279,13 @@ func sameContent(left, right Document) bool {
 	return left == right
 }
 
-// Read parses the document at path. A missing file returns ErrNoState; malformed
+// Read parses the document at path. A missing file returns errNoState; malformed
 // JSON returns its decode error.
 func Read(path string) (Document, error) {
 	data, err := readStateFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return Document{}, ErrNoState
+			return Document{}, errNoState
 		}
 		return Document{}, err
 	}
@@ -311,46 +296,5 @@ func Read(path string) (Document, error) {
 	return doc, nil
 }
 
-// ErrNoState reports that no state document exists at the requested path.
-var ErrNoState = errors.New("no agent state document")
-
-// List returns every live agent document under Root. Dead process directories and
-// unreadable documents are removed or skipped.
-func List() ([]Document, error) {
-	root, err := Root()
-	if err != nil {
-		return nil, err
-	}
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	documents := make([]Document, 0, len(entries))
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		if _, err := strconv.Atoi(entry.Name()); err != nil {
-			continue
-		}
-		path := filepath.Join(root, entry.Name(), "status.json")
-		document, err := Read(path)
-		if err != nil {
-			continue
-		}
-		if !processAlive(document.ProcessID) {
-			// The writer cannot remove its own document once it is gone.
-			removeDeadDir(filepath.Dir(path))
-			continue
-		}
-		documents = append(documents, document)
-	}
-	return documents, nil
-}
-
-// Live reports whether the process described by doc is running. Processes that
-// cannot be signaled due to permissions are treated as alive.
-func Live(doc Document) bool { return processAlive(doc.ProcessID) }
+// errNoState reports that no state document exists at the requested path.
+var errNoState = errors.New("no agent state document")

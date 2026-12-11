@@ -55,7 +55,7 @@ func TestLoginPersistsLocalConnection(t *testing.T) {
 	if len(empty) != 0 {
 		t.Fatal("login unexpectedly changed hosted credentials")
 	}
-	if slices.Contains(SharedFiles, connectionFile) {
+	if slices.Contains(sharedFiles(), connectionFile) {
 		t.Fatal("bootstrap secret would be uploaded")
 	}
 	connected, err := connect(context.Background(), a.dir)
@@ -139,11 +139,11 @@ func TestDisconnectRemovesSavedConnectionPreservesState(t *testing.T) {
 	ctx := context.Background()
 
 	// Seed hosted broker state via sibling client b.
-	var initialItem Item
+	var initialItem item
 	if err := b.request(ctx, http.MethodGet, "/v1/items/settings.json", "", nil, &initialItem); err != nil {
 		t.Fatalf("read initial hosted settings: %v", err)
 	}
-	if err := b.request(ctx, http.MethodPut, "/v1/items/settings.json", initialItem.Revision, Item{Data: []byte(`{"theme":"dark"}`)}, nil); err != nil {
+	if err := b.request(ctx, http.MethodPut, "/v1/items/settings.json", initialItem.Revision, item{Data: []byte(`{"theme":"dark"}`)}, nil); err != nil {
 		t.Fatalf("seed hosted settings: %v", err)
 	}
 	hostedStore := &remoteStore{client: b}
@@ -229,7 +229,7 @@ func TestDisconnectRemovesSavedConnectionPreservesState(t *testing.T) {
 	}
 
 	// Broker-hosted credentials, selection, quota state, and preferences are untouched.
-	var hostedSettings Item
+	var hostedSettings item
 	if err := b.request(ctx, http.MethodGet, "/v1/items/settings.json", "", nil, &hostedSettings); err != nil || string(hostedSettings.Data) != `{"theme":"dark"}` {
 		t.Fatalf("hosted settings changed: %+v %v", hostedSettings, err)
 	}

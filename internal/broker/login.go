@@ -23,7 +23,7 @@ const (
 )
 
 // connection is device-local bootstrap configuration, deliberately excluded
-// from SharedFiles and the credential snapshot so the sync secret never syncs.
+// from sharedFiles() and the credential snapshot so the sync secret never syncs.
 type connection struct {
 	URL    string `json:"url"`
 	Secret string `json:"secret"`
@@ -136,7 +136,7 @@ func Login(ctx context.Context, dir string, interaction ai.AuthInteraction) erro
 	if err != nil {
 		return err
 	}
-	var item Item
+	var item item
 	if err = client.request(ctx, http.MethodGet, "/v1/items/settings.json", "", nil, &item); err != nil {
 		return fmt.Errorf("could not verify broker connection: %w", err)
 	}

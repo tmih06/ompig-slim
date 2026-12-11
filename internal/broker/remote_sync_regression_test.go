@@ -118,19 +118,19 @@ func TestPreferenceConflictDoesNotStopOtherFiles(t *testing.T) {
 	a, b, _ := testClients(t)
 	ctx := context.Background()
 	mustWrite(t, filepath.Join(a.dir, "settings.json"), `{"base":true}`)
-	if err := a.SyncFiles(ctx); err != nil {
+	if err := a.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.SyncFiles(ctx); err != nil {
+	if err := b.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
 	mustWrite(t, filepath.Join(a.dir, "settings.json"), `{"a":true}`)
 	mustWrite(t, filepath.Join(b.dir, "settings.json"), `{"b":true}`)
 	mustWrite(t, filepath.Join(a.dir, "keybindings.json"), `{"app.interrupt":"ctrl+x"}`)
-	if err := a.SyncFiles(ctx); err != nil {
+	if err := a.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.SyncFiles(ctx); err == nil {
+	if err := b.syncFiles(ctx); err == nil {
 		t.Fatal("conflict was hidden")
 	}
 	data, err := readLocal(filepath.Join(b.dir, "keybindings.json"))
@@ -145,25 +145,25 @@ func TestConflictChoiceCommitsTheSelectedCopy(t *testing.T) {
 	a, b, _ := testClients(t)
 	ctx := context.Background()
 	mustWrite(t, filepath.Join(a.dir, "settings.json"), `{"base":true}`)
-	if err := a.SyncFiles(ctx); err != nil {
+	if err := a.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.SyncFiles(ctx); err != nil {
+	if err := b.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
 	mustWrite(t, filepath.Join(a.dir, "settings.json"), `{"host":true}`)
 	mustWrite(t, filepath.Join(b.dir, "settings.json"), `{"local":true}`)
-	if err := a.SyncFiles(ctx); err != nil {
+	if err := a.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
 	conflicts := make(chan any, 1)
 	b.conflicts = conflicts
 	done := make(chan error, 1)
-	go func() { done <- b.SyncFiles(ctx) }()
+	go func() { done <- b.syncFiles(ctx) }()
 	conflictValue := <-conflicts
-	conflict, ok := conflictValue.(Conflict)
+	conflict, ok := conflictValue.(conflict)
 	if !ok {
-		t.Fatalf("conflict payload type %T, want Conflict", conflictValue)
+		t.Fatalf("conflict payload type %T, want conflict", conflictValue)
 	}
 	if conflict.Name != "settings.json" || string(conflict.Hosted) != `{"host":true}` {
 		t.Fatalf("wrong conflict payload: %+v", conflict)
@@ -174,7 +174,7 @@ func TestConflictChoiceCommitsTheSelectedCopy(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if err := a.SyncFiles(ctx); err != nil {
+	if err := a.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := readLocal(filepath.Join(a.dir, "settings.json")); err != nil || string(got) != `{"local":true}` {
@@ -188,15 +188,15 @@ func TestStartReportsConflictWithoutInteractiveResolver(t *testing.T) {
 	a, b, server := testClients(t)
 	ctx := context.Background()
 	mustWrite(t, filepath.Join(a.dir, "settings.json"), `{"base":true}`)
-	if err := a.SyncFiles(ctx); err != nil {
+	if err := a.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.SyncFiles(ctx); err != nil {
+	if err := b.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
 	mustWrite(t, filepath.Join(a.dir, "settings.json"), `{"host":true}`)
 	mustWrite(t, filepath.Join(b.dir, "settings.json"), `{"local":true}`)
-	if err := a.SyncFiles(ctx); err != nil {
+	if err := a.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv(EnvURL, server.URL)
@@ -227,7 +227,7 @@ func TestStartReportsConflictWithoutInteractiveResolver(t *testing.T) {
 }
 
 // TestStartRecoversAfterBrokerOutage exercises the owned five-second worker,
-// not just a manual SyncFiles call or shutdown flush. Reconnection must not open
+// not just a manual syncFiles call or shutdown flush. Reconnection must not open
 // a local credential mirror while the host is unavailable.
 func TestStartRecoversAfterBrokerOutage(t *testing.T) {
 	a, b, host := testClients(t)
@@ -258,7 +258,7 @@ func TestStartRecoversAfterBrokerOutage(t *testing.T) {
 	}
 	pending.Stop()
 	mustWrite(t, filepath.Join(a.dir, "settings.json"), `{"recovered":true}`)
-	if err := a.SyncFiles(context.Background()); err != nil {
+	if err := a.syncFiles(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	available.Store(true)
@@ -291,15 +291,15 @@ func TestStartRetriesPreferenceFailure(t *testing.T) {
 	a, b, _ := testClients(t)
 	ctx := context.Background()
 	mustWrite(t, filepath.Join(a.dir, "settings.json"), `{"base":true}`)
-	if err := a.SyncFiles(ctx); err != nil {
+	if err := a.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.SyncFiles(ctx); err != nil {
+	if err := b.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
 	mustWrite(t, filepath.Join(a.dir, "settings.json"), `{"a":true}`)
 	mustWrite(t, filepath.Join(b.dir, "settings.json"), `{"b":true}`)
-	if err := a.SyncFiles(ctx); err != nil {
+	if err := a.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("OMPIG_BROKER_URL", b.base)

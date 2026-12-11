@@ -26,7 +26,7 @@ func TestThemeSync(t *testing.T) {
 	mustWrite(t, filepath.Join(b.dir, name), `{"name":"old"}`)
 	mustWrite(t, filepath.Join(a.dir, "themes", "ignored.txt"), "local")
 	for _, c := range []*Client{a, b} {
-		if err := c.SyncFiles(ctx); err != nil {
+		if err := c.syncFiles(ctx); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -44,19 +44,19 @@ func TestThemeSync(t *testing.T) {
 	}
 	mustWrite(t, filepath.Join(a.dir, name), `{"name":"a"}`)
 	mustWrite(t, filepath.Join(b.dir, name), `{"name":"b"}`)
-	if err := a.SyncFiles(ctx); err != nil {
+	if err := a.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
 	mustWrite(t, filepath.Join(b.dir, "keybindings.json"), `{}`)
 	mustWrite(t, filepath.Join(b.dir, "themes", "other.json"), `{"name":"other"}`)
-	if err := b.SyncFiles(ctx); err == nil || !strings.Contains(err.Error(), "sync conflict") {
+	if err := b.syncFiles(ctx); err == nil || !strings.Contains(err.Error(), "sync conflict") {
 		t.Fatalf("expected theme conflict, got %v", err)
 	}
 	got, _ = os.ReadFile(filepath.Join(b.dir, name))
 	if string(got) != `{"name":"b"}` {
 		t.Fatal("conflict overwrote local theme")
 	}
-	if err := a.SyncFiles(ctx); err != nil {
+	if err := a.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(a.dir, "themes", "other.json")); err != nil {
@@ -66,7 +66,7 @@ func TestThemeSync(t *testing.T) {
 		t.Fatal("theme conflict blocked keybindings", err)
 	}
 	mustWrite(t, filepath.Join(b.dir, name), `{"name":"a"}`)
-	if err := b.SyncFiles(ctx); err != nil {
+	if err := b.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(filepath.Join(a.dir, name)); err != nil {
@@ -76,7 +76,7 @@ func TestThemeSync(t *testing.T) {
 	// not an in-memory list of themes from a previous synchronization.
 	a = &Client{base: a.base, token: a.token, dir: a.dir, http: a.http}
 	for _, c := range []*Client{a, b} {
-		if err := c.SyncFiles(ctx); err != nil {
+		if err := c.syncFiles(ctx); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -100,10 +100,10 @@ func TestThemePathSafety(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustWrite(t, filepath.Join(a.dir, "settings.json"), `{"theme":"dark"}`)
-	if err := a.SyncFiles(context.Background()); err == nil {
+	if err := a.syncFiles(context.Background()); err == nil {
 		t.Fatal("accepted symlink theme directory")
 	}
-	if err := b.SyncFiles(context.Background()); err != nil {
+	if err := b.syncFiles(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(b.dir, "settings.json")); err != nil {
@@ -118,7 +118,7 @@ func TestThemePathSafety(t *testing.T) {
 	if err := os.Symlink(filepath.Join(outside, "secret.json"), filepath.Join(a.dir, "themes", "escape.json")); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.SyncFiles(context.Background()); err == nil {
+	if err := a.syncFiles(context.Background()); err == nil {
 		t.Fatal("accepted symlink theme file")
 	}
 	store, err := NewHandler(t.TempDir(), "sync-secret")
@@ -132,7 +132,7 @@ func TestThemePathSafety(t *testing.T) {
 	server := httptest.NewServer(store)
 	defer server.Close()
 	a.base = server.URL
-	var item Item
+	var item item
 	if err := a.request(context.Background(), "GET", "/v1/items/themes/secret.json", "", nil, &item); err == nil {
 		t.Fatal("server followed symlink directory")
 	}
@@ -160,14 +160,14 @@ func TestThemeDiscoveryCreatesNoStorage(t *testing.T) {
 	if len(names) != 0 {
 		t.Fatalf("empty host listed themes: %v", names)
 	}
-	var item Item
+	var item item
 	if err := client.request(context.Background(), "GET", "/v1/items/themes/absent.json", "", nil, &item); err != nil {
 		t.Fatal(err)
 	}
 	if item.Data != nil {
 		t.Fatalf("absent theme has data: %s", item.Data)
 	}
-	if err := client.SyncFiles(context.Background()); err != nil {
+	if err := client.syncFiles(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	for _, dir := range []string{host.dir, client.dir} {
@@ -181,7 +181,7 @@ func TestThemeDiscoveryCreatesNoStorage(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustWrite(t, filepath.Join(client.dir, "themes", "night.json"), `{"name":"night"}`)
-	if err := client.SyncFiles(context.Background()); err != nil {
+	if err := client.syncFiles(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(host.dir, "themes", "night.json")); err != nil {
@@ -224,7 +224,7 @@ func TestThemeIndexPrunesAbsentThemes(t *testing.T) {
 	for _, name := range []string{gone, kept} {
 		mustWrite(t, filepath.Join(client.dir, name), `{"name":"kept"}`)
 	}
-	if err := client.SyncFiles(ctx); err != nil {
+	if err := client.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
 	mustWrite(t, client.statePath(gone+".backup"), `{"name":"adopted"}`)
@@ -238,13 +238,13 @@ func TestThemeIndexPrunesAbsentThemes(t *testing.T) {
 	if err := os.Remove(filepath.Join(client.dir, gone)); err != nil {
 		t.Fatal(err)
 	}
-	if err := client.SyncFiles(ctx); err != nil {
+	if err := client.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(client.statePath(gone)); err != nil {
 		t.Fatalf("tombstone ancestry pruned before it was pushed: %v", err)
 	}
-	if err := client.SyncFiles(ctx); err != nil {
+	if err := client.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(client.statePath(gone)); !os.IsNotExist(err) {
@@ -272,7 +272,7 @@ func TestThemeIndexPrunesAbsentThemes(t *testing.T) {
 	// poll now reads exactly the one live theme, which is the whole point of the
 	// prune: the per-poll cost tracks themes that exist, not names ever seen.
 	counter.count.Store(0)
-	if err := client.SyncFiles(ctx); err != nil {
+	if err := client.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(client.statePath(gone)); !os.IsNotExist(err) {
@@ -297,25 +297,25 @@ func TestThemeIndexKeepsUnreconciledThemes(t *testing.T) {
 	}
 	name := "themes/contested.json"
 	mustWrite(t, filepath.Join(a.dir, name), `{"name":"a"}`)
-	if err := a.SyncFiles(ctx); err != nil {
+	if err := a.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.SyncFiles(ctx); err != nil {
+	if err := b.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
 	mustWrite(t, filepath.Join(a.dir, name), `{"name":"a2"}`)
 	mustWrite(t, filepath.Join(b.dir, name), `{"name":"b2"}`)
-	if err := a.SyncFiles(ctx); err != nil {
+	if err := a.syncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.SyncFiles(ctx); err == nil || !strings.Contains(err.Error(), "sync conflict") {
+	if err := b.syncFiles(ctx); err == nil || !strings.Contains(err.Error(), "sync conflict") {
 		t.Fatalf("expected theme conflict, got %v", err)
 	}
 	// The conflicted theme is present on both sides, so it is never a prune
 	// candidate; the interesting part is that a second poll stays conflict-free
 	// about the index and keeps the ancestry available for the retry.
 	for i := 0; i < 2; i++ {
-		if err := b.SyncFiles(ctx); err == nil || !strings.Contains(err.Error(), "sync conflict") {
+		if err := b.syncFiles(ctx); err == nil || !strings.Contains(err.Error(), "sync conflict") {
 			t.Fatalf("poll %d: expected unresolved conflict, got %v", i, err)
 		}
 	}
@@ -332,7 +332,7 @@ func TestThemeIndexKeepsUnreconciledThemes(t *testing.T) {
 	// Reconciling to the hosted bytes is the documented recovery, and it still
 	// needs the ancestry this prune left alone.
 	mustWrite(t, filepath.Join(b.dir, name), `{"name":"a2"}`)
-	if err := b.SyncFiles(ctx); err != nil {
+	if err := b.syncFiles(ctx); err != nil {
 		t.Fatalf("retry after reconciling the local copy: %v", err)
 	}
 	if _, err := os.Stat(b.statePath(name)); err != nil {
