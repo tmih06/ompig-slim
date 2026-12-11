@@ -11,7 +11,7 @@ JSONL, RPC, and opt-in durable headless modes. A separate broker binary stores
 synchronized profiles and credentials. Inference and ordinary tools stay on
 the client.
 
-The module targets Go 1.27.4 and depends on PiG v0.7.0. The maintained PiG
+The module targets Go 1.27.5 and depends on PiG v0.7.0. The maintained PiG
 source is checked in under `vendor/github.com/MichaelKinsy/PiG`. Treat that
 tree as source, not disposable generated output. Project behavior may live in
 the root package, `internal/`, `prompts/`, or the vendored runtime. Read the
