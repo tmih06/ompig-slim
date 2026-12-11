@@ -363,6 +363,16 @@ with errors". If a rule can't be made specific enough to check, don't add it.
   the cleanup (PR #161 CI run 47187755675).
   **Enforced by**: the Windows CI jobs.
 
+- **Rule**: Use at least 30 seconds for an RPC smoke response wait that can
+  include extension loading; reserve shorter waits for post-start behavior or
+  explicit performance measurements.
+  **Why**: the parallel macOS native smoke shard killed a live RPC process
+  after 10 seconds during extension-heavy startup, failing main with `no
+  get_state response; exit=-9` although the T3 compatibility behavior was not
+  broken (CI run 48713489241).
+  **Enforced by**: `scripts/smoke-test-t3-compat.py` `RPC_RESPONSE_TIMEOUT`;
+  manual for other RPC smoke scripts.
+
 Maintenance: when a learned rule becomes mechanically enforced, update its
 "Enforced by". Prune rules that no longer apply. Keep this file scannable — if
 it grows past ~200 lines, move detail to `docs/rules/` and link it.
