@@ -55,13 +55,14 @@ write_checksum() {
     printf '%s\n' "$1"
 }
 
-for platform in "${platforms[@]}"; do
-    os="${platform%-*}"
-    arch="${platform##*-}"
+build_platform() {
+    local platform="$1"
+    local os="${platform%-*}"
+    local arch="${platform##*-}"
     if [[ "$arch" == x64 ]]; then arch=amd64; fi
-    package="$stage/$platform/ompig-slim"
-    binary=ompig-slim
-    archive_extension=tar.gz
+    local package="$stage/$platform/ompig-slim"
+    local binary=ompig-slim
+    local archive_extension=tar.gz
     if [[ "$os" == windows ]]; then
         binary+=.exe
         archive_extension=zip
@@ -72,20 +73,20 @@ for platform in "${platforms[@]}"; do
     cp README.md "$package/README.md"
     cp LICENSE NOTICE "$package/"
     while IFS= read -r -d '' license; do
-        target="$package/licenses/${license#vendor/}"
+        local target="$package/licenses/${license#vendor/}"
         mkdir -p "$(dirname "$target")"
         cp "$license" "$target"
     done < <(find vendor -type f \( -iname 'LICENSE*' -o -iname 'LICENCE*' -o -iname 'COPYING*' -o -iname 'COPYRIGHT*' -o -iname 'NOTICE*' -o -iname '*NOTICES*' -o -iname 'PATENTS*' \) -print0)
     # Canonical SPDX license names (MIT.txt, Unicode-3.0.txt, etc.) do not
     # match the basename scan above. Keep their complete texts and the
     # component-specific attribution metadata with every distribution.
-    pig_notices="$package/licenses/github.com/MichaelKinsy/PiG"
+    local pig_notices="$package/licenses/github.com/MichaelKinsy/PiG"
     mkdir -p "$pig_notices"
     cp -R vendor/github.com/MichaelKinsy/PiG/LICENSES "$pig_notices/"
     cp vendor/github.com/MichaelKinsy/PiG/REUSE.toml "$pig_notices/"
     cp vendor/github.com/MichaelKinsy/PiG/LICENSE "$package/PiG-LICENSE"
     cp vendor/github.com/MichaelKinsy/PiG/NOTICE "$package/PiG-NOTICE"
-    archive="$out/ompig-slim-$platform.$archive_extension"
+    local archive="$out/ompig-slim-$platform.$archive_extension"
     if [[ "$archive_extension" == zip ]]; then
         python3 - "$stage/$platform" "$archive" <<'PY'
 import pathlib
@@ -103,8 +104,8 @@ PY
     fi
     write_checksum "$archive"
     if [[ "$os" == linux ]]; then
-        worker=ompig-nightshift-worker
-        worker_package="$stage/$platform/$worker"
+        local worker=ompig-nightshift-worker
+        local worker_package="$stage/$platform/$worker"
         mv "$package" "$worker_package"
         rm "$worker_package/$binary"
         CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" "${GO:-go}" build -mod=vendor -trimpath -ldflags="$ldflags" -o "$worker_package/$worker" "./cmd/$worker"
@@ -112,4 +113,20 @@ PY
         tar -C "$stage/$platform" -czf "$archive" "$worker"
         write_checksum "$archive"
     fi
+}
+
+pids=()
+for platform in "${platforms[@]}"; do
+    build_platform "$platform" &
+    pids+=("$!")
 done
+failed=0
+for pid in "${pids[@]}"; do
+    if ! wait "$pid"; then
+        failed=1
+    fi
+done
+if ((failed)); then
+    printf 'One or more platform builds failed\n' >&2
+    exit 1
+fi
