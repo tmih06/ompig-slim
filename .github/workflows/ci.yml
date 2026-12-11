@@ -388,7 +388,9 @@ jobs:
         run: |
           export PATH="$PATH:$(go env GOPATH)/bin:$HOME/.local/bin"
           export PR_BODY="$(cat "$PR_BODY_FILE" 2>/dev/null || true)"
-          make gate
+          # The platform test matrix owns race+shuffle coverage; repeating those
+          # tests here only lengthened the independent quality feedback job.
+          make gate GATE_ARGS=--no-tests
 
   guardrail-check:
     # A PR titled `fix...` must leave a guardrail: a touched gate file
