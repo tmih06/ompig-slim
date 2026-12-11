@@ -57,6 +57,10 @@ multi-step verification script), prefer a single `codemode` script that computes
 prints only the distilled result instead of spending several turns and flooding context
 with raw intermediate output.
 
+When a shell command or codemode script may take minutes and independent work remains,
+use `run_in_background: true`, continue that other work, and wait for its completion
+notification instead of polling.
+
 When a tool caps its output, it tells you how to widen the search. Widen it rather than
 re-running the same query.
 </tools>

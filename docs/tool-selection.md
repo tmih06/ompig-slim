@@ -21,7 +21,8 @@ Selection is layered; each layer narrows the one below it.
 ## Startup defaults
 
 `read`, `bash`, `edit`, `write`, `grep`, `find`, `codemode`, `web_search`, `todo`
-are active unless changed (`vendor/github.com/MichaelKinsy/PiG/internal/codingagent/settings_default_tools.go`).
+are active unless changed. Sessions that allow built-in tools also register the
+`background_task` control tool for tasks started with `run_in_background` (`vendor/github.com/MichaelKinsy/PiG/internal/codingagent/settings_default_tools.go`).
 `ls`, `powershell`, and `tool_search` are registered but start inactive.
 
 `defaultTools` in `~/.pi/agent/settings.json` (global) or `<repo>/.pi/settings.json`

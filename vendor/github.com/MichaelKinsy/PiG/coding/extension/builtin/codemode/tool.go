@@ -78,8 +78,8 @@ const promptSnippet = "Run JavaScript that calls other tools"
 
 var promptGuidelines = []string{"Use codemode to batch independent tool calls (Promise.allSettled), chain them, or filter large output, instead of many separate calls."}
 
-// inputSchema is upstream's codemodeSchema in TypeBox's key order (type, required, properties; type before description): the order reaches the model's tool declaration and the validation messages.
-var inputSchema = json.RawMessage(`{"type":"object","required":["code"],"properties":{"code":{"type":"string","description":"Raw JavaScript source."}}}`)
+// inputSchema is upstream's codemodeSchema in TypeBox's key order (type, required, properties; type before description), plus ompig-slim's run_in_background flag: the order reaches the model's tool declaration and the validation messages.
+var inputSchema = json.RawMessage(`{"type":"object","required":["code"],"properties":{"code":{"type":"string","description":"Raw JavaScript source."},"run_in_background":{"type":"boolean","description":"Run the script without blocking the agent. Returns a background task id immediately; completion arrives automatically as a notification."}}}`)
 
 // describeFields is the field names of an object schema, `{ output, exit_code, full_output_path? }`, with the fields of
 // object-typed fields depth levels deep: `{ content, structuredContent?: { results } }`. It reports false for other

@@ -25,6 +25,7 @@ import (
 	"github.com/MichaelKinsy/PiG/coding/extension/host/inproc"
 	"github.com/MichaelKinsy/PiG/coding/extension/host/invocation"
 	"github.com/MichaelKinsy/PiG/extensions/sdk/json"
+	"github.com/MichaelKinsy/PiG/internal/backgroundtasks"
 	"github.com/MichaelKinsy/PiG/internal/boundarywire"
 	"github.com/MichaelKinsy/PiG/internal/changeobservers"
 	icodingagent "github.com/MichaelKinsy/PiG/internal/codingagent"
@@ -47,6 +48,8 @@ import (
 //
 // Construct a Session via NewSession or through Runtime.
 type Session struct {
+	backgroundTasks        *backgroundtasks.Manager
+	backgroundTasksAllowed bool
 	subagents              *subagents.Manager
 	subagentToolsAllowed   bool
 	subagentRPCUnsubscribe func()
@@ -774,6 +777,7 @@ func NewSession(svcs *AgentSessionServices, opts SessionOptions) (*Session, erro
 	agent.SetSessionID(inner.ID())
 
 	sess = &Session{
+		backgroundTasksAllowed:  opts.NoTools != "all" && !opts.SkipBuiltinTools && opts.NoTools != "builtin",
 		processImage:            imageprocessing.ProcessImage,
 		services:                svcs,
 		inner:                   inner,
@@ -867,6 +871,10 @@ func NewSession(svcs *AgentSessionServices, opts SessionOptions) (*Session, erro
 	sess.refreshContext()
 	sess.installCacheWarmer(inner, opts.CacheWarmer)
 	go sess.forwardAgentEvents()
+	if err := sess.initBackgroundTasks(); err != nil {
+		_ = sess.Close()
+		return nil, err
+	}
 	if err := sess.initSubagents(opts); err != nil {
 		_ = sess.Close()
 		return nil, err
@@ -1538,6 +1546,12 @@ func (s *Session) Inner() *icodingagent.Session { return s.inner }
 // ReplaceInner aborts work owned by the old Session, then installs the new
 // Session state, including whether its manager persists to a file.
 func (s *Session) ReplaceInner(sess *icodingagent.Session) {
+	// Cancel the foreground turn before joining background tasks: a background
+	// mutation can otherwise wait behind the foreground mutation this replaces.
+	s.RequestAbort()
+	if s.backgroundTasks != nil {
+		s.backgroundTasks.Close()
+	}
 	hadSubagents := s.subagents != nil
 	subagentSelection := s.subagentToolsAllowed
 	if hadSubagents {
@@ -1571,6 +1585,9 @@ func (s *Session) ReplaceInner(sess *icodingagent.Session) {
 	s.agent.SetThinkingLevel(thinking)
 	s.notifyReplicatedState()
 	s.mu.Unlock()
+	if err := s.initBackgroundTasks(); err != nil {
+		s.reportRuntimeError("background tasks", err)
+	}
 	if hadSubagents {
 		if err := s.initSubagents(SessionOptions{subagentBuiltinSelection: &subagentSelection}); err != nil {
 			s.reportRuntimeError("subagents", err)
@@ -1671,6 +1688,9 @@ func (s *Session) Dispose() {
 	s.AbortBranchSummary()
 	s.AbortBash()
 	s.RequestAbort()
+	if s.backgroundTasks != nil {
+		s.backgroundTasks.Close()
+	}
 	s.closeCacheWarming()
 	_ = ai.CleanupSessionResources(s.ID())
 }
@@ -1716,6 +1736,9 @@ func (s *Session) Close() error {
 	}
 	// Upstream dispose aborts the active run and drains work the Session owns.
 	s.RequestAbort()
+	if s.backgroundTasks != nil {
+		s.backgroundTasks.Close()
+	}
 	// upstream: packages/coding-agent/src/core/agent-session.ts:dispose invalidates the runner the session built; a borrowed Runtime or Clone-source runner stays live for its owner.
 	if runner := s.currentRunner(); runner != nil && runner != s.sharedRunner {
 		runner.Invalidate("")

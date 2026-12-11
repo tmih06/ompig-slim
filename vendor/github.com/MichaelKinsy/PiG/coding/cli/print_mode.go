@@ -8,9 +8,12 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	"github.com/MichaelKinsy/PiG/agent"
 	"github.com/MichaelKinsy/PiG/ai"
@@ -27,6 +30,19 @@ import (
 )
 
 // ─── Print Mode ───────────────────────────────────────────────────────────────
+
+func printBackgroundWaitContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	ceiling := 10 * time.Minute
+	if raw := strings.TrimSpace(os.Getenv("OMPIG_PRINT_BG_WAIT_CEILING_MS")); raw != "" {
+		if ms, err := strconv.Atoi(raw); err == nil && ms >= 0 {
+			ceiling = time.Duration(ms) * time.Millisecond
+		}
+	}
+	if ceiling == 0 {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, ceiling)
+}
 
 // errPrintModeHandled signals that runPrintMode already wrote the error to
 // stderr in the upstream format (no "error: " prefix). The caller should
@@ -547,6 +563,31 @@ func runPrintModeIn(ctx context.Context, rt *coding.Runtime, opts printModeOptio
 				break
 			}
 		}
+	}
+	if runErr == nil {
+		waitCtx, cancelWait := printBackgroundWaitContext(ctx)
+		for manager := current().BackgroundTasks(); manager != nil; {
+			if err := manager.WaitForQuiescence(waitCtx); err != nil {
+				if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+					_, _ = fmt.Fprintln(opts.stderr, "warning: print mode stopped waiting for background tasks; closing the session cancels them")
+				} else {
+					runErr = fmt.Errorf("wait for background tasks: %w", err)
+				}
+				break
+			}
+			if err := current().WaitForIdle(waitCtx); err != nil {
+				if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+					_, _ = fmt.Fprintln(opts.stderr, "warning: print mode stopped waiting for background tasks; closing the session cancels them")
+				} else {
+					runErr = fmt.Errorf("wait for background result turn: %w", err)
+				}
+				break
+			}
+			if !manager.WorkOutstanding() {
+				break
+			}
+		}
+		cancelWait()
 	}
 	// A run that a signal's disposal cut short never resolves Pi's prompt; one that ended first prints its result before
 	// the disposal goes on.

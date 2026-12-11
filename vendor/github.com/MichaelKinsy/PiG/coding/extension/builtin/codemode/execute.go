@@ -668,10 +668,14 @@ func millisSince(start time.Time) float64 {
 func Execute(ctx context.Context, toolCallID string, params json.RawMessage, onUpdate agent.ToolUpdateCallback, options Options) (agent.AgentToolResult, error) {
 	startedAt := time.Now()
 	var input struct {
-		Code string `json:"code"`
+		Code            string `json:"code"`
+		RunInBackground bool   `json:"run_in_background"`
 	}
 	if err := json.Unmarshal(params, &input); err != nil {
 		return agent.AgentToolResult{}, fmt.Errorf("invalid codemode input: %w", err)
+	}
+	if input.RunInBackground {
+		return agent.AgentToolResult{Content: []ai.ToolResultMessageContent{ai.TextContent{Text: "run_in_background requires a coding session background task manager"}}, IsError: true}, nil
 	}
 	parsed, err := sandbox.ParseCodemodeSource(input.Code)
 	if err != nil {

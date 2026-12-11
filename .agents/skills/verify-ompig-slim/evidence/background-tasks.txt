@@ -1,0 +1,2 @@
+background bash: immediate receipt, completion notification follow-up, print-mode wait, side effect
+background codemode: immediate receipt, completion notification follow-up, print-mode wait, side effect
