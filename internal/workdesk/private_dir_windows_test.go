@@ -46,21 +46,21 @@ func assertStatePrivatePath(tb testing.TB, path string) {
 }
 
 func testDACL(tb testing.TB, path string) (*windows.SECURITY_DESCRIPTOR, *windows.ACL, *windows.ACCESS_ALLOWED_ACE) {
-	t.Helper()
+	tb.Helper()
 	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 	dacl, _, err := sd.DACL()
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 	if dacl == nil || dacl.AceCount == 0 {
-		t.Fatalf("path has no DACL entries: %s", sd)
+		tb.Fatalf("path has no DACL entries: %s", sd)
 	}
 	var ace *windows.ACCESS_ALLOWED_ACE
 	if err := windows.GetAce(dacl, 0, &ace); err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 	return sd, dacl, ace
 }
