@@ -70,6 +70,7 @@ func TestFollowUpDispatchReachesTheQueueAction(t *testing.T) {
 func TestSharedShortcutDefaults(t *testing.T) {
 	want := map[string][]string{
 		"app.suspend":                  {"ctrl+z"},
+		"app.message.steer":            {"alt+m"},
 		"app.message.dequeue":          {"alt+q"},
 		"app.clipboard.pasteImage":     {"ctrl+v"},
 		"app.tree.foldOrUp":            {"ctrl+left", "alt+left"},
@@ -215,6 +216,7 @@ func TestDefaultsAreReachableWithoutExtendedKeys(t *testing.T) {
 		"app.session.deleteNoninvasive",
 		"tui.altScreen.search",
 		"tui.altScreen.searchPrevious",
+		"app.message.steer",
 		"app.message.followUp",
 	} {
 		keys := defs[action].DefaultKeys

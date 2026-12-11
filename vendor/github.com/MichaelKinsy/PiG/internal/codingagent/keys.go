@@ -27,6 +27,7 @@ const (
 	actionModelPicker                         // Ctrl+L: open model selector overlay
 	actionSuspend                             // Ctrl+Z : SIGTSTP to self; resume on `fg`
 	actionSubmit                              // plain Enter
+	actionSteer                               // app.message.steer: queue steering (working) or submit (idle)
 	actionNewline                             // Shift+Enter / Ctrl+J: insert literal newline
 	actionFollowUp                            // app.message.followUp: queue follow-up (working) or submit (idle)
 	actionDequeue                             // Alt+Up   : restore queued messages to editor
@@ -77,6 +78,8 @@ func classifyKeyWithBindings(data string, kb *KeybindingsManager) keyAction {
 			return actionModelPicker
 		case "app.suspend":
 			return actionSuspend
+		case "app.message.steer":
+			return actionSteer
 		case "app.message.followUp":
 			return actionFollowUp
 		case "app.message.dequeue":
@@ -143,6 +146,7 @@ const (
 	outcomeModelPicker
 	outcomeSuspend
 	outcomeSubmit
+	outcomeSteer // app.message.steer: working: queue steering; idle: submit
 	outcomeNewline
 	outcomeFollowUp // app.message.followUp: working: queue; idle: submit
 	outcomeDequeue  // Alt+Up: restore queued messages to editor
@@ -242,6 +246,8 @@ func resolveOutcome(action keyAction, idle, editorEmpty bool) dispatchOutcome {
 		return outcomeBracketedPaste
 	case actionSubmit:
 		return outcomeSubmit
+	case actionSteer:
+		return outcomeSteer
 	case actionNewline:
 		return outcomeNewline
 	case actionFollowUp:

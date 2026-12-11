@@ -46,4 +46,4 @@ Keep implementation details out of the map. Name only user paths, stable handles
 - [Quit summary](./quit-summary.md) covers the post-teardown logo and session totals after `/quit`.
 - [Headless modes](./headless-modes.md) covers `-p` text, `--mode json` JSONL, and `--mode rpc`.
 - [Durable execution](./durable-execution.md) covers `durable run/status/resume`, the events file, and crash recovery.
-- [Interrupt gestures](./interrupt-gesture.md) covers double-Escape and Ctrl+C while a run is active.
+- [Interrupt and steering gestures](./interrupt-gesture.md) covers double-Escape and Ctrl+C interruption plus Alt+M steering while a run is active.

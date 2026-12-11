@@ -71,6 +71,8 @@ var appKeybindingRows = [...]appKeybindingRow{
 	{id: "app.thinking.toggle", description: "Toggle thinking blocks", keys: []KeyID{"ctrl+t"}},
 	{id: "app.session.toggleNamedFilter", description: "Toggle named session filter", keys: []KeyID{"ctrl+n"}},
 	{id: "app.editor.external", description: "Open external editor", keys: []KeyID{"ctrl+g"}},
+	// ompig-slim: upstream has no explicit steering action; Alt+M submits the draft to the current run's steering lane.
+	{id: "app.message.steer", description: "Steer the current run", keys: []KeyID{"alt+m"}},
 	// Raw mode clears IXON, so the Ctrl+Q flow-control byte reaches the follow-up handler.
 	{id: "app.message.followUp", description: "Queue follow-up message", keys: []KeyID{"ctrl+q"}},
 	{id: "app.message.copy", description: "Copy selection or last assistant message", keys: []KeyID{"ctrl+x"}},
@@ -135,7 +137,7 @@ var appKeybindingOrder = []string{
 	"app.model.cycleForward", "app.model.cycleBackward", "app.model.select",
 	"app.usage.toggleView", "app.usage.refresh", "app.sessionStats.refresh", "app.tools.expand",
 	"app.thinking.toggle", "app.session.toggleNamedFilter", "app.editor.external", "app.message.copy",
-	"app.message.followUp", "app.message.dequeue", "app.clipboard.pasteImage", "app.session.new", "app.session.tree",
+	"app.message.steer", "app.message.followUp", "app.message.dequeue", "app.clipboard.pasteImage", "app.session.new", "app.session.tree",
 	"app.session.fork", "app.session.resume", "app.tree.foldOrUp", "app.tree.unfoldOrDown",
 	"app.tree.editLabel", "app.tree.toggleLabelTimestamp", "app.session.togglePath",
 	"app.session.toggleSort", "app.session.rename", "app.session.delete", "app.session.deleteNoninvasive",

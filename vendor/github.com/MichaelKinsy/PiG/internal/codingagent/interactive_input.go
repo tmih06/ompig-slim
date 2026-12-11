@@ -896,7 +896,7 @@ func (m *InteractiveMode) setupKeyHandlers(editor *CustomEditor) {
 	}
 	for _, action := range []AppKeybinding{
 		AppClear, AppSuspend, AppThinkingCycle, AppModelCycleForward, AppModelCycleBackward, AppModelSelect,
-		AppToolsExpand, AppThinkingToggle, AppEditorExternal, AppMessageCopy, AppMessageFollowUp, AppMessageDequeue,
+		AppToolsExpand, AppThinkingToggle, AppEditorExternal, AppMessageCopy, AppMessageSteer, AppMessageFollowUp, AppMessageDequeue,
 		AppSessionNew, AppSessionTree, AppSessionFork, AppSessionResume,
 	} {
 		key, _ := appActionKey(action)
@@ -1196,19 +1196,14 @@ func (m *InteractiveMode) handleEditorAction(ctx context.Context, action keyActi
 	case outcomeNewline:
 		m.editor.HandleInput("\n")
 
-	case outcomeFollowUp:
-		// app.message.followUp (ctrl+q): if idle, act as regular submit; if working, enqueue
-		// as follow-up (delivered after the agent has no more tool calls
-		// or steering messages).
-		// upstream: interactive-mode.ts:3258-3270
+	case outcomeSteer, outcomeFollowUp:
+		followUp := outcome == outcomeFollowUp
 		text := widthx.JSTrim(m.editor.GetExpandedText())
-		if text == "" {
+		if text == "" || m.rejectUnknownSlashCommand(text) {
 			break
 		}
-		if m.rejectUnknownSlashCommand(text) {
-			break
-		}
-		if !m.isCompacting && !m.runStreaming() && m.editor.OnSubmit != nil {
+		compacting, streaming := m.isCompacting, m.runStreaming()
+		if !compacting && !streaming && m.editor.OnSubmit != nil {
 			m.editor.Clear()
 			m.editor.OnSubmit(text)
 			m.tuiInst.Render()
@@ -1217,23 +1212,21 @@ func (m *InteractiveMode) handleEditorAction(ctx context.Context, action keyActi
 		m.editor.AddToHistory(text)
 		m.editor.SetText("")
 		m.editor.ClearPastes()
-		// Mirrors upstream handleFollowUp: during compaction only extension
-		// commands run and anything else queues for after it; while a run is
-		// active, prompt(text, { streamingBehavior: "followUp" }) runs an
-		// extension command or queues the text as a follow-up; otherwise
-		// the follow-up key acts like Enter.
-		trimmed := widthx.JSTrim(text)
+		queueMode := compactionQueueSteer
+		if followUp {
+			queueMode = compactionQueueFollowUp
+		}
 		switch {
-		case m.isExtensionCommand(trimmed) && (m.isCompacting || m.runStreaming()):
-			m.dispatchSlash(ctx, trimmed)
-		case m.isCompacting:
-			m.compactionQueue = append(m.compactionQueue, compactionQueuedMessage{text: trimmed, mode: compactionQueueFollowUp})
+		case m.isExtensionCommand(text) && (compacting || streaming):
+			m.dispatchSlash(ctx, text)
+		case compacting:
+			m.compactionQueue = append(m.compactionQueue, compactionQueuedMessage{text: text, mode: queueMode})
 			m.showStatus("Queued message for after compaction")
 			m.updatePendingMessagesDisplay()
-		case m.runStreaming():
-			m.promptUserInput(ctx, trimmed, nil, true, extension.InputSourceUser, true)
+		case streaming:
+			m.promptUserInput(ctx, text, nil, followUp, extension.InputSourceUser, true)
 		default:
-			m.handleSubmit(ctx, trimmed)
+			m.handleSubmit(ctx, text)
 		}
 		m.tuiInst.Render()
 
