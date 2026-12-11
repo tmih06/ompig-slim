@@ -674,6 +674,40 @@ func TestFooterNerdFontIconsAndFallback(t *testing.T) {
 	}
 }
 
+func footerCollisionTheme(t *testing.T) *tui.Theme {
+	t.Helper()
+	colors := map[string]any{}
+	for _, token := range tui.ThemeColorTokens() {
+		colors[token.Name] = "#010101"
+	}
+	for token, color := range map[string]string{
+		"text":              "",
+		"muted":             "#d8dee9",
+		"statusLineBg":      "#3b4252",
+		"statusLineSep":     "#4c566a",
+		"statusLineContext": "#d8dee9",
+		"statusLineModel":   "#81a1c1",
+		"statusLinePath":    "#88c0d0",
+		"userMessageBg":     "#2e3440",
+	} {
+		colors[token] = color
+	}
+	document := map[string]any{"name": "footer-collision-test", "colors": colors}
+	encoded, err := json.Marshal(document)
+	if err != nil {
+		t.Fatalf("encode collision fixture theme: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "footer-collision.json")
+	if err := os.WriteFile(path, encoded, 0o600); err != nil {
+		t.Fatalf("write collision fixture theme: %v", err)
+	}
+	theme, err := tui.LoadThemeFromPath(path, tui.TerminalColorMode256)
+	if err != nil {
+		t.Fatalf("load collision fixture theme: %v", err)
+	}
+	return theme
+}
+
 func TestFooterNerdFontChromeFormsStatusBar(t *testing.T) {
 	previous := tui.ActiveTheme()
 	t.Cleanup(func() {
@@ -724,5 +758,57 @@ func TestFooterNerdFontChromeFormsStatusBar(t *testing.T) {
 				t.Fatalf("preset %q received nerd-font chrome: %q", preset, line)
 			}
 		}
+	}
+}
+
+func TestFooterNerdFontChromeKeepsCollapsedForegroundsReadable(t *testing.T) {
+	previous := tui.ActiveTheme()
+	t.Cleanup(func() {
+		tui.SetThemeInstance(previous)
+		tui.SetSymbolPresetOverride("")
+	})
+	theme := footerCollisionTheme(t)
+	tui.SetThemeInstance(theme)
+	tui.SetSymbolPresetOverride("nerd-font")
+
+	data := footerLayoutFixture(t)
+	data.model.Capabilities.MaxThinking = ai.ThinkingLevelHigh
+	data.thinkingLevel = "off"
+	data.idleCompaction = "Idle soon"
+	data.extensionStatuses = map[string]string{"fixture": "plain extension status"}
+	lines := renderFooter(data, 100)
+	if len(lines) != 3 {
+		t.Fatalf("footer has %d lines, want 3 with the extension row", len(lines))
+	}
+
+	symbols := tui.SymbolsForWidth(100)
+	background := theme.GetBgAnsi("statusLineBg")
+	capForeground := tui.ForegroundAnsi(theme.Colors()["statusLineBg"], theme.GetColorMode())
+	open := capForeground + symbols.Symbol("sep.powerlineCapLeft") + background + tui.SGRFgReset
+	close := tui.SGRFgReset + tui.SGRBgReset + capForeground + symbols.Symbol("sep.powerlineCapRight") + tui.SGRFgReset
+	if theme.GetFgAnsi("statusLineSep") != capForeground {
+		t.Fatalf("fixture no longer reproduces the 256-color collapse: sep=%q bg-as-fg=%q", theme.GetFgAnsi("statusLineSep"), capForeground)
+	}
+	for _, line := range lines {
+		if !strings.HasPrefix(line, open) {
+			t.Fatalf("chrome row does not reset the cap foreground before its content: %q", line)
+		}
+		if !strings.HasSuffix(line, close) {
+			t.Fatalf("chrome row does not close with its rounded cap: %q", line)
+		}
+		interior := strings.TrimSuffix(strings.TrimPrefix(line, open), close)
+		if strings.Contains(interior, capForeground) {
+			t.Fatalf("chrome row leaves text in the status background color: %q", line)
+		}
+	}
+	plain := widthx.StripTerminalSequences(strings.Join(lines, "\n"))
+	for _, want := range []string{"thinking off", "Idle soon", "plain extension status"} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("chrome footer missing %q:\n%s", want, plain)
+		}
+	}
+	fallback := tui.ForegroundAnsi(theme.Colors()["statusLineContext"], theme.GetColorMode())
+	if fallback == capForeground || !strings.Contains(strings.Join(lines, "\n"), fallback) {
+		t.Fatalf("chrome footer did not use the subdued context fallback %q", fallback)
 	}
 }

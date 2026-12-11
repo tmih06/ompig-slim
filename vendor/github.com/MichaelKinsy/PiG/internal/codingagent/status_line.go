@@ -594,6 +594,33 @@ func footerUsesNerdFont(symbols *tui.ThemeSymbols) bool {
 	return symbols.Preset() == tui.SymbolPresetNerdFont
 }
 
+// footerBarFallbackForeground chooses a readable foreground for footer text
+// whose theme color collapses onto statusLineBg in the terminal's color depth.
+// Prefer the footer's own context color so the fallback stays subdued; use
+// black or white only when every footer text token is itself unusable there.
+func footerBarFallbackForeground(theme *tui.Theme, background tui.Color, capForeground string) string {
+	mode := theme.GetColorMode()
+	colors := theme.Colors()
+	for _, token := range []string{"statusLineContext", "muted", "statusLineModel", "statusLinePath", "text"} {
+		color, ok := colors[token]
+		if !ok {
+			continue
+		}
+		foreground := tui.ForegroundAnsi(color, mode)
+		if foreground != capForeground && foreground != tui.SGRFgReset {
+			return foreground
+		}
+	}
+	backgroundRGB := tui.ColorToRgb(background)
+	white := tui.RgbColor{R: 255, G: 255, B: 255}
+	black := tui.RgbColor{}
+	foreground := tui.RgbColorValue{}
+	if tui.WcagContrast(white, backgroundRGB) >= tui.WcagContrast(black, backgroundRGB) {
+		foreground = tui.RgbColorValue{R: 255, G: 255, B: 255}
+	}
+	return tui.ForegroundAnsi(foreground, mode)
+}
+
 // footerChromeContentWidth reserves the two columns the rounded Nerd Font
 // status bar caps take. Laying the rows out for the interior rather than
 // clipping a finished row keeps right-aligned facts legible at the same width.
@@ -615,16 +642,17 @@ func footerChromeRow(line string, width, contentWidth int, symbols *tui.ThemeSym
 	if visible := widthx.VisibleWidth(line); visible < contentWidth {
 		line += strings.Repeat(" ", contentWidth-visible)
 	}
-	bar := background + line + tui.SGRFgReset + tui.SGRBgReset
-	if contentWidth == width {
-		return bar
-	}
 	theme := tui.ActiveTheme()
 	color, ok := theme.Colors()["statusLineBg"]
 	if !ok {
-		return bar
+		return background + tui.SGRFgReset + line + tui.SGRFgReset + tui.SGRBgReset
 	}
 	capForeground := tui.ForegroundAnsi(color, theme.GetColorMode())
+	line = strings.ReplaceAll(line, capForeground, footerBarFallbackForeground(theme, color, capForeground))
+	bar := background + tui.SGRFgReset + line + tui.SGRFgReset + tui.SGRBgReset
+	if contentWidth == width {
+		return bar
+	}
 	return capForeground + symbols.Symbol("sep.powerlineCapLeft") + bar + capForeground + symbols.Symbol("sep.powerlineCapRight") + tui.SGRFgReset
 }
 
