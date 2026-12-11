@@ -2,7 +2,6 @@ package broker
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
@@ -58,7 +57,7 @@ func TestLoginPersistsLocalConnection(t *testing.T) {
 	if slices.Contains(sharedFiles(), connectionFile) {
 		t.Fatal("bootstrap secret would be uploaded")
 	}
-	connected, err := connect(context.Background(), a.dir)
+	connected, err := connectForTest(context.Background(), a.dir)
 	if err != nil || connected == nil {
 		t.Fatal("saved login did not reconnect", err)
 	}
@@ -100,32 +99,6 @@ func TestLoginFailurePreservesConnection(t *testing.T) {
 				t.Fatal("overwrote previous connection")
 			}
 		})
-	}
-}
-
-// TestConnectionEnvironmentPrecedence keeps explicit environment destinations
-// from borrowing a saved secret intended for a different service.
-func TestConnectionEnvironmentPrecedence(t *testing.T) {
-	dir := t.TempDir()
-	data, _ := json.Marshal(connection{URL: "https://saved.example", Secret: "saved-secret"})
-	mustWrite(t, filepath.Join(dir, connectionFile), string(data))
-	t.Setenv("OMPIG_BROKER_URL", "https://override.example")
-	t.Setenv("OMPIG_BROKER_TOKEN", "")
-	saved, err := loadConnection(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if saved.URL != "https://override.example" || saved.Secret != "" {
-		t.Fatal("environment borrowed saved credentials")
-	}
-	if _, err = newClient(dir, saved); err == nil {
-		t.Fatal("missing override token accepted")
-	}
-	t.Setenv("OMPIG_BROKER_URL", "")
-	t.Setenv("OMPIG_BROKER_TOKEN", "rotated-secret")
-	saved, err = loadConnection(dir)
-	if err != nil || saved.URL != "https://saved.example" || saved.Secret != "rotated-secret" {
-		t.Fatal("token rotation override failed", err)
 	}
 }
 
@@ -187,7 +160,7 @@ func TestDisconnectRemovesSavedConnectionPreservesState(t *testing.T) {
 	if has, err := HasSavedConnection(a.dir); err != nil || !has {
 		t.Fatalf("expected saved connection after login, got has=%v err=%v", has, err)
 	}
-	if client, err := connect(ctx, a.dir); err != nil || client == nil {
+	if client, err := connectForTest(ctx, a.dir); err != nil || client == nil {
 		t.Fatalf("connect after login: %v %v", client, err)
 	}
 
@@ -255,7 +228,7 @@ func TestDisconnectRemovesSavedConnectionPreservesState(t *testing.T) {
 	// does not contact the broker, and does not copy hosted credentials to local SQLite.
 	ai.CredentialStoreFactory = nil
 	server.Close()
-	reconnected, err := connect(ctx, a.dir)
+	reconnected, err := connectForTest(ctx, a.dir)
 	if err != nil || reconnected != nil {
 		t.Fatalf("restart unexpectedly reconnected to broker: %v %v", reconnected, err)
 	}

@@ -252,20 +252,6 @@ func TestDocumentJSONUsesStableFieldNames(t *testing.T) {
 	}
 }
 
-// TestClockIsInjectable pins that Publish stamps the injected time, which is what
-// lets a caller reason about document age without a real sleep.
-func TestClockIsInjectable(t *testing.T) {
-	root := t.TempDir()
-	publisher := NewPublisherAt(root)
-	fixed := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
-	publisher.clock = func() time.Time { return fixed }
-	publisher.Publish(Document{State: Idle, Agent: "ompig-slim"})
-
-	if got, want := readDocument(t, root).UpdatedAt, fixed.Format(time.RFC3339Nano); got != want {
-		t.Fatalf("updated_at = %q, want %q", got, want)
-	}
-}
-
 // TestConcurrentSessionsKeepSeparateDocuments is the regression test for the
 // defect that motivated per-process directories: with one shared file, the second
 // session's publish overwrote the first, so a consumer watching a pane could see
@@ -282,9 +268,6 @@ func TestClockIsInjectable(t *testing.T) {
 func TestRefreshRestampsAnUnchangedDocument(t *testing.T) {
 	root := t.TempDir()
 	publisher := NewPublisherAt(root)
-	start := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
-	now := start
-	publisher.clock = func() time.Time { return now }
 
 	// Before any publish there is nothing to refresh.
 	publisher.Refresh()
@@ -293,20 +276,27 @@ func TestRefreshRestampsAnUnchangedDocument(t *testing.T) {
 	}
 
 	publisher.Publish(Document{State: Working, Agent: "ompig-slim"})
-	if got := readDocument(t, root); got.State != Working || got.UpdatedAt != start.Format(time.RFC3339Nano) {
-		t.Fatalf("published document = %+v", got)
+	aged := readDocument(t, root)
+	aged.UpdatedAt = "2000-01-01T00:00:00Z"
+	data, err := json.Marshal(aged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "status.json"), data, 0o600); err != nil {
+		t.Fatal(err)
 	}
 
-	now = start.Add(HeartbeatInterval)
+	before := time.Now()
 	publisher.Refresh()
 	refreshed := readDocument(t, root)
 	if refreshed.State != Working {
 		t.Fatalf("Refresh changed the state: %q", refreshed.State)
 	}
-	if refreshed.UpdatedAt != now.Format(time.RFC3339Nano) {
+	stamped, err := time.Parse(time.RFC3339Nano, refreshed.UpdatedAt)
+	if err != nil || stamped.Before(before.Add(-time.Second)) {
 		t.Fatalf("updated_at = %q, want the refresh time", refreshed.UpdatedAt)
 	}
-	if staleAt(refreshed, now) {
+	if staleAt(refreshed, time.Now()) {
 		t.Fatal("a freshly refreshed document counted as stale")
 	}
 }

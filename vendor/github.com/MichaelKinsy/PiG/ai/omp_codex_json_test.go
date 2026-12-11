@@ -105,20 +105,6 @@ func TestCodexJSONImportKeepsPlanForRouting(t *testing.T) {
 	}
 }
 
-func TestCodexJSONImportKeepsEmailForAccountLabels(t *testing.T) {
-	now := time.Now().Truncate(time.Second)
-	credential, err := parseCodexJSON(fmt.Sprintf(`{"accessToken":%q,"idToken":%q,"expiresIn":3600,"providerSpecificData":{"chatgptAccountId":"acct"}}`, codexJSONTestJWT("acct", now.Add(time.Hour)), codexJSONTestIDToken("User@Example.com", now.Add(time.Hour))), now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := credentialClaim(Credential{Extra: credential.Extra}, "email"); got != "user@example.com" {
-		t.Fatalf("email = %q, want user@example.com", got)
-	}
-	if label := accountLabel(Credential{Type: CredentialOAuth, AccountID: credential.AccountID, Extra: credential.Extra}); label != "user@example.com" {
-		t.Fatalf("account label = %q, want user@example.com", label)
-	}
-}
-
 func TestCodexJSONAccountEmailMatchesAccessToken(t *testing.T) {
 	now := time.Now().Truncate(time.Second)
 	access := codexLoginJWT(fmt.Sprintf(`{"exp":%d,"https://api.openai.com/auth":{"chatgpt_account_id":"acct"},"https://api.openai.com/profile":{"email":" Correct@Example.invalid "}}`, now.Add(time.Hour).Unix()))

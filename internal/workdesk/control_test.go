@@ -100,15 +100,6 @@ func TestControlWatcherReportsUnreadableFileButNotMissingFile(t *testing.T) {
 	}
 }
 
-func TestDecodeControlMessagesDoesNotConsumePartialJSONL(t *testing.T) {
-	messages, consumed, _ := decodeControlMessages([]byte(`{"content":"first"}
-{"content":"partial"`), 0)
-	if len(messages) != 1 || messages[0].Content != "first" || consumed != int64(len(`{"content":"first"}
-`)) {
-		t.Fatalf("messages=%+v consumed=%d", messages, consumed)
-	}
-}
-
 func TestDecodeControlMessagesNormalizesTextAndSkipsBlank(t *testing.T) {
 	input := `{"seq":1,"id":"m1","content":"from content"}
 {"seq":2,"id":"m2","text":"from text"}

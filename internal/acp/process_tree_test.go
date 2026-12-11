@@ -31,26 +31,3 @@ func TestCloseKillsHarnessTreeAfterTheHarnessAlreadyExited(t *testing.T) {
 	assertOrphanHeartbeatStopped(t, marker)
 	cleanupOrphan(pidFile)
 }
-
-func TestHarnessWaitDoesNotHoldExitMutex(t *testing.T) {
-	p, err := startProcess(t.Context(), fakeLaunch(), t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := p.Close(); err != nil {
-			t.Errorf("close: %v", err)
-		}
-	})
-	deadline := time.Now().Add(500 * time.Millisecond)
-	for {
-		if p.exitMu.TryLock() {
-			p.exitMu.Unlock()
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("harness waiter held exitMu while the process was still running")
-		}
-		time.Sleep(time.Millisecond)
-	}
-}

@@ -212,22 +212,38 @@ func TestAgentSchemaRejectsMissingRoleOrTools(t *testing.T) {
 }
 
 func TestLegacyModelMentionUsesDirectDispatch(t *testing.T) {
+	created := make(chan Invocation, 1)
 	m := testManager(t, func(_ context.Context, inv Invocation) (Child, error) {
-		if inv.Params.Prompt != "find the auth handler" {
-			t.Error("mention task was rewritten", inv.Params.Prompt)
-		}
+		created <- inv
 		return &fakeChild{send: func(context.Context, string) (string, error) { return "auth.go", nil }}, nil
 	})
+	agentsDir := filepath.Join(m.host.CWD, ".pi", "agents")
+	if err := os.MkdirAll(agentsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(agentsDir, "researcher.md"), []byte("---\nname: researcher\ndescription: Research code\n---\nResearch."), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := m.Update(map[string]any{"agentMentions": "model"}); err != nil {
 		t.Fatal(err)
 	}
 	if m.Settings().AgentMentions != "direct" {
 		t.Fatal("legacy model mode still permits an orchestration-only model call")
 	}
-	if err := m.Mention("missing", "find the auth handler"); err == nil {
-		t.Fatal("removed built-in agent type was accepted")
+	if err := m.Mention("researcher", "find the auth handler"); err != nil {
+		t.Fatal(err)
 	}
-
+	select {
+	case inv := <-created:
+		if inv.Params.Prompt != "find the auth handler" || inv.Config.Name != "researcher" {
+			t.Errorf("mention dispatch = %+v", inv)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("mention did not dispatch the configured agent")
+	}
+	if err := m.Mention("definitely-not-a-configured-agent", "find the auth handler"); err == nil {
+		t.Fatal("unknown agent type was accepted")
+	}
 }
 
 func TestHumanAgentRunsDoNotWakeParentModel(t *testing.T) {

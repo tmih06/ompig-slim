@@ -50,9 +50,6 @@ type Client struct {
 	snapshotAt   time.Time
 	snapshotLoad bool
 
-	// clock is nil in production; cache tests install a manual clock before use.
-	clock func() time.Time
-
 	accountsMu     sync.Mutex
 	accountsFlight *accountMetadataFlight
 	accountsData   []ai.CredentialAccountInfo
@@ -104,25 +101,7 @@ func openConnection(dir string) (*Client, error) {
 	return c, nil
 }
 
-func connect(ctx context.Context, dir string) (*Client, error) {
-	c, err := openConnection(dir)
-	if err != nil || c == nil {
-		return c, err
-	}
-	if err := c.syncFiles(ctx); err != nil {
-		return c, err
-	}
-	return c, nil
-}
-
 const snapshotCacheTTL = time.Second
-
-func (c *Client) now() time.Time {
-	if c.clock != nil {
-		return c.clock()
-	}
-	return time.Now()
-}
 
 // snapshot returns a short-lived shared credential view. Holding the mutex
 // across the request makes concurrent provider availability checks single-flight;
@@ -133,7 +112,7 @@ func (c *Client) now() time.Time {
 func (c *Client) snapshot(ctx context.Context) ([]vaultEntry, error) {
 	c.snapshotMu.Lock()
 	defer c.snapshotMu.Unlock()
-	if c.snapshotLoad && c.now().Sub(c.snapshotAt) < snapshotCacheTTL {
+	if c.snapshotLoad && time.Since(c.snapshotAt) < snapshotCacheTTL {
 		return c.snapshotData, nil
 	}
 	var entries []vaultEntry
@@ -144,7 +123,7 @@ func (c *Client) snapshot(ctx context.Context) ([]vaultEntry, error) {
 		return nil, err
 	}
 	c.snapshotData = entries
-	c.snapshotAt = c.now()
+	c.snapshotAt = time.Now()
 	c.snapshotLoad = true
 	return entries, nil
 }
@@ -240,7 +219,7 @@ func (c *Client) invalidateAccountInfos() {
 func (c *Client) accountInfos(ctx context.Context) ([]ai.CredentialAccountInfo, error) {
 	for {
 		c.accountsMu.Lock()
-		if c.accountsLoad && c.now().Sub(c.accountsAt) < snapshotCacheTTL {
+		if c.accountsLoad && time.Since(c.accountsAt) < snapshotCacheTTL {
 			accounts := cloneAccountInfos(c.accountsData)
 			c.accountsMu.Unlock()
 			return accounts, nil
@@ -260,7 +239,7 @@ func (c *Client) accountInfos(ctx context.Context) ([]ai.CredentialAccountInfo, 
 			c.accountsMu.Lock()
 			if err == nil && flight.generation == c.accountsGen {
 				c.accountsData = cloneAccountInfos(accounts)
-				c.accountsAt = c.now()
+				c.accountsAt = time.Now()
 				c.accountsLoad = true
 			}
 			if c.accountsFlight == flight {

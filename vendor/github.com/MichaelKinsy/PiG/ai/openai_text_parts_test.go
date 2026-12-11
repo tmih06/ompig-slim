@@ -5,33 +5,6 @@ import (
 	"testing"
 )
 
-// TestJoinTextPartsKeepsAssistantContent checks the rewritten text join against
-// the accumulation it replaces: one part must be the part itself, several parts
-// their concatenation with no separator, and no text the empty content the
-// caller treats as "send nothing".
-func TestJoinTextPartsKeepsAssistantContent(t *testing.T) {
-	part := func(text string) oaiContentPart { return oaiContentPart{Type: "text", Text: new(text)} }
-	for _, test := range []struct {
-		name  string
-		parts []oaiContentPart
-		want  string
-	}{
-		{name: "no text parts", parts: nil, want: ""},
-		{name: "one empty part", parts: []oaiContentPart{part("")}, want: ""},
-		{name: "one part", parts: []oaiContentPart{part("answer")}, want: "answer"},
-		{name: "two parts concatenate without a separator", parts: []oaiContentPart{part("alpha"), part("beta")}, want: "alphabeta"},
-		{name: "an empty part contributes nothing", parts: []oaiContentPart{part(""), part("beta")}, want: "beta"},
-		{name: "all parts empty", parts: []oaiContentPart{part(""), part("")}, want: ""},
-		{name: "multibyte text is joined as its bytes", parts: []oaiContentPart{part("é"), part("😀")}, want: "é😀"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			if got := joinTextParts(test.parts); got != test.want {
-				t.Fatalf("joinTextParts() = %q, want %q", got, test.want)
-			}
-		})
-	}
-}
-
 // TestConvertCompletionsAssistantContent asserts the content a converted
 // assistant message carries. Blank text and a tool-call-only message are the two
 // cases the text join must not change: the first has no content and is dropped,

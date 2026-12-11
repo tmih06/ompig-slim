@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/MichaelKinsy/PiG/ai"
@@ -24,6 +25,10 @@ type resetRouteTransport struct {
 	routes   map[string]resetRouteResponse
 	requests []*http.Request
 	bodies   []string
+
+	consumeStarted chan struct{}
+	releaseConsume chan struct{}
+	consumeOnce    sync.Once
 }
 
 type resetRouteResponse struct {
@@ -42,6 +47,14 @@ func (transport *resetRouteTransport) RoundTrip(request *http.Request) (*http.Re
 	transport.bodies = append(transport.bodies, payload)
 	transport.mu.Unlock()
 	key := request.Method + " " + request.URL.Path
+	if key == "POST /backend-api/wham/rate-limit-reset-credits/consume" && transport.releaseConsume != nil {
+		transport.consumeOnce.Do(func() { close(transport.consumeStarted) })
+		select {
+		case <-transport.releaseConsume:
+		case <-request.Context().Done():
+			return nil, request.Context().Err()
+		}
+	}
 	response, ok := transport.routes[key]
 	if !ok {
 		response = resetRouteResponse{status: 404, body: `{"error":"not found"}`}
@@ -810,23 +823,56 @@ func TestListResetCreditsWithoutAServiceIsEmpty(t *testing.T) {
 }
 
 func TestRedeemResetCreditJoinsAnExistingSpend(t *testing.T) {
-	transport := &resetRouteTransport{}
-	service := resetTestService(t, transport, "openai-codex", resetTestOAuthCredential())
-	// Hold an admitted operation explicitly rather than relying on scheduler
-	// timing: two sequential spends are valid, two simultaneous ones are not.
-	flight := &redeemInFlight{creditID: "credit-a", promise: make(chan struct{})}
-	service.redeemInFlight = map[string]*redeemInFlight{"openai-codex\x00": flight}
-	other, err := service.RedeemResetCredit(t.Context(), UsageResetTarget{ProviderID: "openai-codex", CreditID: "other"})
-	if err != nil || other.Code != "reset_in_progress" {
-		t.Fatalf("different credit: %+v, %v", other, err)
-	}
-	flight.outcome = UsageResetOutcome{Ok: true, Code: "reset", CreditID: "credit-a"}
-	close(flight.promise)
-	joined, err := service.RedeemResetCredit(t.Context(), UsageResetTarget{ProviderID: "openai-codex", CreditID: "credit-a"})
-	if err != nil || !joined.Ok || joined.CreditID != "credit-a" {
-		t.Fatalf("joined result: %+v, %v", joined, err)
-	}
-	if len(transport.requests) != 0 {
-		t.Fatal("joined redemption issued another request")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		transport := &resetRouteTransport{
+			routes: map[string]resetRouteResponse{
+				"GET /backend-api/wham/rate-limit-reset-credits":          {status: 200, body: `{"credits":[{"id":"credit-a","status":"available"}],"available_count":1}`},
+				"POST /backend-api/wham/rate-limit-reset-credits/consume": {status: 200, body: `{"code":"reset"}`},
+			},
+			consumeStarted: make(chan struct{}),
+			releaseConsume: make(chan struct{}),
+		}
+		service := resetTestService(t, transport, "openai-codex", resetTestOAuthCredential())
+		type redemption struct {
+			outcome UsageResetOutcome
+			err     error
+		}
+		redeem := func(creditID string) chan redemption {
+			out := make(chan redemption, 1)
+			go func() {
+				outcome, err := service.RedeemResetCredit(t.Context(), UsageResetTarget{ProviderID: "openai-codex", CreditID: creditID})
+				out <- redemption{outcome: outcome, err: err}
+			}()
+			return out
+		}
+
+		first := redeem("credit-a")
+		select {
+		case <-transport.consumeStarted:
+		case <-time.After(3 * time.Second):
+			t.Fatal("first redemption never reached the consume request")
+		}
+
+		other, err := service.RedeemResetCredit(t.Context(), UsageResetTarget{ProviderID: "openai-codex", CreditID: "other"})
+		if err != nil || other.Code != "reset_in_progress" {
+			t.Fatalf("different credit: %+v, %v", other, err)
+		}
+		joined := redeem("credit-a")
+		// The bubble reaches quiescence only after the joined call is blocked either
+		// on the first redemption or on another consume request, so releasing the
+		// transport cannot reorder the two operations.
+		synctest.Wait()
+		close(transport.releaseConsume)
+
+		firstResult := <-first
+		joinedResult := <-joined
+		for name, result := range map[string]redemption{"first": firstResult, "joined": joinedResult} {
+			if result.err != nil || !result.outcome.Ok || result.outcome.CreditID != "credit-a" {
+				t.Fatalf("%s result: %+v, %v", name, result.outcome, result.err)
+			}
+		}
+		if got := transport.count("POST", "/backend-api/wham/rate-limit-reset-credits/consume"); got != 1 {
+			t.Fatalf("consume calls = %d, want one shared spend", got)
+		}
+	})
 }

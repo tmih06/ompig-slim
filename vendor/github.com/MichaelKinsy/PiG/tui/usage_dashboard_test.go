@@ -775,7 +775,7 @@ func TestUsageDashboardInteraction(t *testing.T) {
 		OnClose:       func() { closed++ },
 	})
 	dashboard.Start(context.Background())
-	dashboard.waitBlocks()
+	dashboard.background.Wait()
 	defer dashboard.Dispose()
 
 	overview := plainLines(dashboard.Render(100))
@@ -833,7 +833,7 @@ func TestUsageDashboardHonorsRemappedBindings(t *testing.T) {
 		RequestRender: func() {},
 	})
 	dashboard.Start(context.Background())
-	dashboard.waitBlocks()
+	dashboard.background.Wait()
 	defer dashboard.Dispose()
 
 	// The default tab no longer toggles once the user remaps the action.
@@ -842,12 +842,12 @@ func TestUsageDashboardHonorsRemappedBindings(t *testing.T) {
 		t.Error("tab toggled the remapped view")
 	}
 	dashboard.HandleInput("\x19")
-	dashboard.waitBlocks()
+	dashboard.background.Wait()
 	if !strings.Contains(plainLines(dashboard.Render(100)), "Usage · Details") {
 		t.Error("remapped toggle key did not switch views")
 	}
 	dashboard.HandleInput("R")
-	dashboard.waitBlocks()
+	dashboard.background.Wait()
 	if refreshes != 1 {
 		t.Errorf("remapped refresh ran %d times, want 1", refreshes)
 	}
@@ -871,7 +871,7 @@ func TestUsageDashboardClampsScrollAndKeepsFrameHeight(t *testing.T) {
 		RequestRender: func() {},
 	})
 	dashboard.Start(context.Background())
-	dashboard.waitBlocks()
+	dashboard.background.Wait()
 	defer dashboard.Dispose()
 
 	if lines := dashboard.Render(100); len(lines) != 12 {
@@ -927,7 +927,7 @@ func TestUsageDashboardRefreshKeepsLastGoodReports(t *testing.T) {
 		RequestRender: func() {},
 	})
 	dashboard.Start(context.Background())
-	dashboard.waitBlocks()
+	dashboard.background.Wait()
 	defer dashboard.Dispose()
 	text := plainLines(dashboard.Render(100))
 	if !strings.Contains(text, "refresh failed: quota endpoint down") {
@@ -951,7 +951,7 @@ func TestUsageDashboardReportsActivityFailure(t *testing.T) {
 		RequestRender: func() {},
 	})
 	dashboard.Start(context.Background())
-	dashboard.waitBlocks()
+	dashboard.background.Wait()
 	defer dashboard.Dispose()
 	text := plainLines(dashboard.Render(100))
 	if !strings.Contains(text, "Usage history unavailable (activity scan failed)") {
@@ -1045,7 +1045,7 @@ func TestUsageDashboardStripsControlCharactersAndFitsWidth(t *testing.T) {
 		RequestRender: func() {},
 	})
 	dashboard.Start(context.Background())
-	dashboard.waitBlocks()
+	dashboard.background.Wait()
 	defer dashboard.Dispose()
 	for _, width := range []int{24, 40, 72} {
 		lines := dashboard.Render(width)

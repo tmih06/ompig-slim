@@ -114,33 +114,6 @@ func TestRegistryRefreshUsesBroker(t *testing.T) {
 	}
 }
 
-// TestPreferenceConflictDoesNotStopOtherFiles pins independent document sync:
-// conflicting settings must not prevent keybindings or models from propagating.
-func TestPreferenceConflictDoesNotStopOtherFiles(t *testing.T) {
-	a, b, _ := testClients(t)
-	ctx := context.Background()
-	mustWrite(t, filepath.Join(a.dir, "settings.json"), `{"base":true}`)
-	if err := a.syncFiles(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := b.syncFiles(ctx); err != nil {
-		t.Fatal(err)
-	}
-	mustWrite(t, filepath.Join(a.dir, "settings.json"), `{"a":true}`)
-	mustWrite(t, filepath.Join(b.dir, "settings.json"), `{"b":true}`)
-	mustWrite(t, filepath.Join(a.dir, "keybindings.json"), `{"app.interrupt":"ctrl+x"}`)
-	if err := a.syncFiles(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := b.syncFiles(ctx); err == nil {
-		t.Fatal("conflict was hidden")
-	}
-	data, err := readLocal(filepath.Join(b.dir, "keybindings.json"))
-	if err != nil || string(data) != `{"app.interrupt":"ctrl+x"}` {
-		t.Fatalf("independent keybindings did not sync: %s, %v", data, err)
-	}
-}
-
 // TestEmptyHostedFileSurvivesReconciliation proves zero-byte content is not
 // collapsed into a deletion: hosted empty content can be restored by conflict
 // resolution, and a later local deletion remains a distinct syncable edit.

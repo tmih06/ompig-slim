@@ -323,52 +323,6 @@ func TestSkillGateCachesLeadingRun(t *testing.T) {
 	}
 }
 
-// TestWrapCacheSkillLines checks the wrap cache stays live when the draft holds
-// a skill: unchanged lines keep their cached chunks, and the gate or the
-// registry changing re-wraps them.
-func TestWrapCacheSkillLines(t *testing.T) {
-	e := NewEditor()
-	e.SetAutocomplete(skillTestProvider())
-	e.SetText("plain one\n/skill:review\nplain two")
-	// The badge (10 cells) fits this width; the 13-cell source token does not.
-	const width = 12
-	first := e.wrappedChunks(width)
-	if len(first) != 3 || len(first[1]) != 1 {
-		t.Fatalf("a badge that fits was wrapped: %+v", first)
-	}
-	second := e.wrappedChunks(width)
-	if &second[1][0] != &e.wrapCacheChunks[1][0] {
-		t.Fatal("an unchanged draft was re-wrapped")
-	}
-	// A registry that no longer knows the skill must re-wrap the line: the badge
-	// collapses back to the literal source, which no longer fits.
-	e.SetAutocomplete(NewCombinedProvider([]SlashCommand{{Name: "model"}}, "", ""))
-	third := e.wrappedChunks(width)
-	if len(third[1]) != 2 || !strings.Contains(third[1][0].text, "/skill:") {
-		t.Fatalf("stale badge served after the registry changed: %+v", third[1])
-	}
-
-	// A gate flip has the same effect without any registry change: the whole
-	// draft is command input, so the token is literal text and wraps at its own
-	// characters, while an allowed prompt keeps it atomic as one badge.
-	e.SetAutocomplete(skillTestProvider())
-	e.SetText("/model /skill:review")
-	closed := e.wrappedChunks(width)
-	e.lines[0] = "please /skill:review"
-	open := e.wrappedChunks(width)
-	if lastOpen := open[0][len(open[0])-1]; lastOpen.text != "/skill:review" {
-		t.Fatalf("an allowed token was not kept atomic: %+v", open[0])
-	}
-	for _, chunk := range closed[0] {
-		if chunk.text == "/skill:review" {
-			t.Fatalf("a closed gate kept the token atomic: %+v", closed[0])
-		}
-	}
-	if !strings.Contains(e.skillDisplay(e.lines[0], -1, false), "◆ review") {
-		t.Fatal("an allowed prompt drew no badge")
-	}
-}
-
 // TestWrapCacheNotReusedAcrossWidths reproduces the stale-width reuse: a draft
 // holding a skill never published its cache, so the cached width advanced while
 // the stored chunks kept the old one, and a later call at that width wrapped

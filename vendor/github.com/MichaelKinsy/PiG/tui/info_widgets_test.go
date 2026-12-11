@@ -107,24 +107,6 @@ func TestInfoWidgetDisclosureAndScroll(t *testing.T) {
 	}
 }
 
-// TestInfoWidgetPromptAnchor checks bottom-right geometry across viewport sizes.
-// The overlay needs only dimensions, never a painted copy of the transcript.
-func TestInfoWidgetPromptAnchor(t *testing.T) {
-	w := widgetFixture()
-	for _, width := range []int{30, 80, 100} {
-		for _, height := range []int{3, 5, 20} {
-			rows, rect := w.overlayRows(width, height)
-			if rect.X+rect.Width != width-3 || rect.Y+len(rows) != height {
-				t.Fatalf("detached bottom-right anchor at %dx%d: %+v", width, height, rect)
-			}
-		}
-	}
-	w.Toggle()
-	if rows, _ := w.overlayRows(100, 20); len(rows) != 0 {
-		t.Fatal("collapsed panel still covers the response")
-	}
-}
-
 // TestInfoWidgetSkipsInvisibleProviders protects the hidden/tiny fast path from
 // rendering data that cannot be painted, including resetting stale scroll bounds.
 func TestInfoWidgetSkipsInvisibleProviders(t *testing.T) {

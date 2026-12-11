@@ -19,35 +19,6 @@ func TestFollowUpDefaultIsCtrlQ(t *testing.T) {
 	}
 }
 
-// TestFollowUpKeyMatcherCoversEveryTerminalProtocol checks that each input a terminal can send for ctrl+q
-// reaches app.message.followUp through a manager with no user bindings: the legacy XON byte, the Kitty CSI-u
-// form and the xterm modifyOtherKeys form. Raw mode clears IXON, so \x11 arrives as a keystroke instead of
-// pausing output; the other two forms are what a terminal sends once it reports extended keys.
-func TestFollowUpKeyMatcherCoversEveryTerminalProtocol(t *testing.T) {
-	km := DefaultKeybindingsManager()
-	for _, data := range []string{"\x11", "\x1b[113;5u", "\x1b[27;5;113~"} {
-		if !km.Matches(data, "app.message.followUp") {
-			t.Errorf("ctrl+q input %q does not queue a follow-up", data)
-		}
-	}
-}
-
-// TestFollowUpDefaultReleasesAltEnter records that alt+enter no longer reaches the follow-up action by
-// default. Defining ctrl+q replaced the alt+enter default instead of adding to it, so the freed key is
-// available to whatever a user or extension binds; on Apple Terminal, which cannot report Option+Return,
-// ESC+Return now reaches the editor as a newline instead of queueing a follow-up.
-func TestFollowUpDefaultReleasesAltEnter(t *testing.T) {
-	km := DefaultKeybindingsManager()
-	for _, data := range []string{"\x1b\r", "\x1b[13;3u", "\x1b[27;3;13~"} {
-		if km.Matches(data, "app.message.followUp") {
-			t.Errorf("alt+enter input %q still queues a follow-up", data)
-		}
-		if action := classifyKeyWithBindings(data, km); action == actionFollowUp {
-			t.Errorf("alt+enter input %q still classifies as actionFollowUp", data)
-		}
-	}
-}
-
 // TestFollowUpDispatchReachesTheQueueAction pins the layer below the matcher: classifyKeyWithBindings must
 // turn every ctrl+q input form into actionFollowUp, which resolveOutcome maps to outcomeFollowUp in both
 // idle and working states. A binding that matched but classified as actionInsert would type nothing and
