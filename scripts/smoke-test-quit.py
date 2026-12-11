@@ -16,6 +16,7 @@ import tempfile
 import termios
 import threading
 import time
+from pty_harness import wait_exiting, wait_or_kill
 
 
 class ModelServer(http.server.BaseHTTPRequestHandler):
@@ -95,7 +96,7 @@ def run(binary, server, mode, persisted, populated, custom=False):
                 wait_for(b"QUIT_PROOF_DONE")
             os.write(master, b"/quit\r")
             wait_for()
-            assert process.wait(timeout=5) == 0, f"{mode}: quit failed"
+            assert wait_exiting(process, master, 5, captured) and process.returncode == 0, f"{mode}: quit failed"
             plain = re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", bytes(captured)).decode(errors="replace")
             assert plain.count("Session summary") == 1, plain[-4000:]
             summary = plain[plain.index("Session summary"):]
@@ -144,11 +145,7 @@ def run(binary, server, mode, persisted, populated, custom=False):
         finally:
             if process.poll() is None:
                 process.terminate()
-                try:
-                    process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait()
+                wait_or_kill(process, master, 5, captured)
             os.close(master)
 
 

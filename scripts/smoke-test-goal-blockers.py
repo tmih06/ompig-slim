@@ -37,6 +37,7 @@ import tempfile
 import termios
 import threading
 import time
+from pty_harness import wait_or_kill
 
 BLOCKER = "needs the staging API token"
 OTHER_BLOCKER = "needs a decision on the migration order"
@@ -292,11 +293,7 @@ def run(binary):
             finally:
                 if process.poll() is None:
                     process.terminate()
-                try:
-                    process.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait()
+                wait_or_kill(process, master, 10, captured)
                 os.close(master)
 
             print(f"PASS: {len(OUTCOMES)} blocked/progress outcomes, paused after 3 identical "

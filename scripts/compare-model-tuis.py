@@ -22,6 +22,7 @@ import termios
 import time
 
 import pyte
+from pty_harness import wait_exiting
 
 
 def capture(binary, name, output, columns, rows, unfiltered=False, openai=False, metadata_cache=None):
@@ -156,11 +157,10 @@ def capture(binary, name, output, columns, rows, unfiltered=False, openai=False,
     finally:
         if process.poll() is None:
             os.killpg(process.pid, signal.SIGTERM)
-        try:
-            process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
+        if not wait_exiting(process, master, 5, raw, stream):
             os.killpg(process.pid, signal.SIGKILL)
-            process.wait()
+            if not wait_exiting(process, master, 5, raw, stream):
+                raise AssertionError(f"{name}: PTY child did not exit after SIGKILL")
         os.close(master)
 
 

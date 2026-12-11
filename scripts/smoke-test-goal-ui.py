@@ -40,6 +40,7 @@ import tempfile
 import termios
 import threading
 import time
+from pty_harness import wait_or_kill
 
 BEGIN, END = b"\x1b[?2026h", b"\x1b[?2026l"
 IDLE = "No active goal."
@@ -303,11 +304,7 @@ class Session:
         release.set()
         if self.process.poll() is None:
             self.process.terminate()
-        try:
-            self.process.wait(timeout=15)
-        except subprocess.TimeoutExpired:
-            self.process.kill()
-            self.process.wait()
+        wait_or_kill(self.process, self.master, 15, self.captured)
         os.close(self.master)
 
     def tail(self, size=4000):

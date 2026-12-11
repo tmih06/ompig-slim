@@ -17,6 +17,7 @@ import tempfile
 import termios
 import threading
 import time
+from pty_harness import drain_master, wait_exiting as shared_wait_exiting
 
 
 def isolated_agent_env(root, agent, extra_env=None):
@@ -46,13 +47,7 @@ def run_pty_session(binary, root, agent, drive, extra_env=None, quit_on_done=Tru
     captured = bytearray()
 
     def drain(duration=0.05):
-        end = time.monotonic() + duration
-        while time.monotonic() < end:
-            if select.select([master], [], [], 0.03)[0]:
-                try:
-                    captured.extend(os.read(master, 262144))
-                except OSError:
-                    break
+        drain_master(master, captured, duration=duration)
 
     def wait_for(text):
         """Wait for new rendered output, failing with the terminal tail."""
@@ -92,12 +87,7 @@ def run_pty_session(binary, root, agent, drive, extra_env=None, quit_on_done=Tru
             raise AssertionError(f"missing {text!r}; exit={process.poll()}; tail={captured[-3000:]!r}")
 
     def wait_exiting(timeout=5):
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            drain(0.05)
-            if process.poll() is not None:
-                return True
-        return process.poll() is not None
+        return shared_wait_exiting(process, master, timeout, captured)
 
     try:
         wait_for(b"interactive-ready")
@@ -108,21 +98,23 @@ def run_pty_session(binary, root, agent, drive, extra_env=None, quit_on_done=Tru
                 os.killpg(process.pid, signal.SIGTERM)
                 if not wait_exiting(timeout=5):
                     os.killpg(process.pid, signal.SIGKILL)
-                    process.wait(timeout=2)
+                    if not wait_exiting(timeout=2):
+                        raise AssertionError(f"TUI did not exit after SIGKILL; tail={captured[-3000:]!r}")
             assert process.returncode == 0, f"unexpected exit {process.returncode}; tail={captured[-3000:]!r}"
         else:
             if process.poll() is None:
                 process.terminate()
             if not wait_exiting(timeout=5):
                 process.kill()
-                process.wait(timeout=2)
+                if not wait_exiting(timeout=2):
+                    raise AssertionError(f"TUI did not exit after kill; tail={captured[-3000:]!r}")
     finally:
         if process.poll() is None:
             try:
                 os.killpg(process.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
-            process.wait()
+            wait_exiting(timeout=2)
         os.close(master)
 
 

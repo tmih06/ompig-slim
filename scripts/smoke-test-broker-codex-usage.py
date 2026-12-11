@@ -16,6 +16,7 @@ import termios
 import time
 import urllib.error
 import urllib.request
+from pty_harness import wait_or_kill
 
 fixture_api = runpy.run_path(str(Path(__file__).with_name("smoke-test-codex-account-policy.py")))
 CASES = (("openai-codex", fixture_api["LUNA"], "fixture-free"),
@@ -73,11 +74,7 @@ def check(client, root, fixture, ca, url, provider, model, expected):
         print(f"PASS {root.name}: {provider}/{model} preview and request used {expected}", flush=True)
     finally:
         proc.terminate()
-        try:
-            proc.wait(timeout=3)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait()
+        wait_or_kill(proc, master, 3, captured)
         os.close(master)
 
 

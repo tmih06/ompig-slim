@@ -18,6 +18,7 @@ import tempfile
 import termios
 import threading
 import time
+from pty_harness import wait_or_kill, wait_captured
 
 calls = []
 lock = threading.Lock()
@@ -150,8 +151,7 @@ def main(binary):
                     assert len(snapshot()) == 1, \
                         f"quota error triggered {len(snapshot())} provider requests, want 1"
                     os.write(master, b"/goal status\r")
-                    pump(1)
-                    assert b"paused" in captured, "quota error did not pause the goal"
+                    wait_captured(process, master, captured, b"paused", timeout=5)
                     os.write(master, b"/goal resume\r")
                     wait_requests(2, 15)
                     pump(4)
@@ -214,11 +214,7 @@ def main(binary):
                 gate.set()
                 if process.poll() is None:
                     process.terminate()
-                try:
-                    process.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait()
+                wait_or_kill(process, master, 10, captured)
                 os.close(master)
     finally:
         server.shutdown()

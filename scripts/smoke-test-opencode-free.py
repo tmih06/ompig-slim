@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 import termios
 import time
+from pty_harness import wait_or_kill
 
 
 CHAT_MODELS = {
@@ -70,11 +71,7 @@ def verify_model_hub(binary, root, env):
         print("PASS /model hub search displays all 11 chat models and Jev judge")
     finally:
         process.terminate()
-        try:
-            process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait(timeout=5)
+        wait_or_kill(process, master, 5)
         os.close(master)
 
 

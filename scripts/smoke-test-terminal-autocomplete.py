@@ -11,6 +11,7 @@ import sys
 import tempfile
 import termios
 import time
+from pty_harness import wait_exiting, wait_captured
 
 
 def run(binary, root):
@@ -52,12 +53,12 @@ def run(binary, root):
         wait_for(b"Session summary")
         summary = captured.index(b"Session summary")
         wait_for(b"tool calls", summary)
-        assert b"0 user, 0 assistant" in captured[summary:], "Enter submitted the path completion"
-        assert child.wait(timeout=5) == 0
+        wait_captured(child, master, captured, b"0 user, 0 assistant", timeout=5, offset=summary)
+        assert wait_exiting(child, master, 5, captured) and child.returncode == 0
     finally:
         if child.poll() is None:
             child.kill()
-            child.wait()
+            wait_exiting(child, master, 5, captured)
         os.close(master)
 
 

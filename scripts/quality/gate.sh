@@ -90,13 +90,33 @@ else
     note "ok"
 fi
 
-# --- 5. Diff-level checks (covers committed PR changes + working-tree edits)
+# --- 5. Diff-level and smoke-harness contract checks
 step "diff-check vs ${BASE:0:12}"
 if ! python3 scripts/quality/test-diff-check.py >/dev/null 2>&1; then
     python3 scripts/quality/test-diff-check.py >&2
     FAILED=1; fail "diff-check self-test"
 elif ! python3 scripts/quality/diff-check.py --base "$BASE"; then
     FAILED=1; fail "diff-check"
+else
+    note "ok"
+fi
+
+step "smoke harness contracts"
+if ! python3 scripts/quality/test-smoke-contract-check.py >/dev/null 2>&1; then
+    python3 scripts/quality/test-smoke-contract-check.py >&2
+    FAILED=1; fail "smoke-contract-check self-test"
+elif ! python3 scripts/quality/smoke-contract-check.py; then
+    FAILED=1; fail "smoke-contract-check"
+else
+    note "ok"
+fi
+
+step "internal relative links"
+if ! python3 scripts/quality/test-link-check.py >/dev/null 2>&1; then
+    python3 scripts/quality/test-link-check.py >&2
+    FAILED=1; fail "link-check self-test"
+elif ! python3 scripts/quality/link-check.py; then
+    FAILED=1; fail "link-check"
 else
     note "ok"
 fi

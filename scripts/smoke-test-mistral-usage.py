@@ -25,6 +25,7 @@ import tempfile
 import termios
 import threading
 import time
+from pty_harness import wait_or_kill
 
 HOST = "api.mistral.ai"
 
@@ -234,11 +235,7 @@ def run(binary, fixture, ca_cert):
         finally:
             if process.poll() is None:
                 process.terminate()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
+            wait_or_kill(process, master, 5, captured)
             os.close(master)
 
 

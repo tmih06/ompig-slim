@@ -19,6 +19,7 @@ import termios
 import threading
 import time
 from pathlib import Path
+from pty_harness import wait_exiting
 
 
 class ModelServer(http.server.BaseHTTPRequestHandler):
@@ -136,7 +137,7 @@ def run(binary, server, mode):
 
             os.write(master, b"/quit\r")
             wait_for()
-            assert process.wait(timeout=5) == 0, "quit failed"
+            assert wait_exiting(process, master, 5, captured) and process.returncode == 0, "quit failed"
             assert b"Tokens by model" not in bytes(captured[session_closed:]), \
                 "the report leaked into the chat after the view closed"
             assert b"Keyboard Shortcuts" not in bytes(captured[closed_at:]), \
@@ -155,7 +156,8 @@ def run(binary, server, mode):
         finally:
             if process.poll() is None:
                 process.kill()
-                process.wait()
+                wait_exiting(process, master, 5, captured)
+            os.close(master)
 
 
 def main():

@@ -19,6 +19,7 @@ import time
 from xml.sax.saxutils import escape
 
 from benchmark import isolated_env
+from pty_harness import wait_or_kill
 
 SPEC = importlib.util.spec_from_file_location(
     "subagent_ui", Path(__file__).with_name("smoke-test-subagent-ui.py"))
@@ -226,11 +227,7 @@ def run(binary, mode):
             finally:
                 Fixture.release.set()
                 process.terminate()
-                try:
-                    process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait(timeout=5)
+                wait_or_kill(process, master, 5, captured)
                 os.close(master)
     finally:
         Fixture.release.set()
