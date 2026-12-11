@@ -179,7 +179,11 @@ func backgroundJobElapsed(job backgroundtasks.Snapshot) string {
 }
 
 func backgroundJobSpinnerAt(ms int64) string {
-	return subagentSpinners[int((ms/1000)%int64(len(subagentSpinners)))]
+	frames := tui.ActiveSymbols().ActivityFrames()
+	if len(frames) == 0 {
+		return ""
+	}
+	return frames[int((ms/1000)%int64(len(frames)))]
 }
 
 func backgroundJobSpinner() string {
@@ -197,14 +201,16 @@ func backgroundJobIcon(job backgroundtasks.Snapshot) string {
 
 func backgroundJobRecordLines(job backgroundtasks.Snapshot, width int) []string {
 	theme := tui.ActiveTheme()
-	header := theme.Fg("dim", "├─ ") + backgroundJobIcon(job) + " " + tui.ChalkBold(job.ID)
-	header += theme.Fg("dim", " · "+job.Tool+" · "+string(job.Status)+" · "+backgroundJobElapsed(job))
+	symbols := tui.SymbolsForWidth(width)
+	separator := symbols.Symbol("sep.dot")
+	header := theme.Fg("dim", symbols.Symbol("tree.branch")+" ") + backgroundJobIcon(job) + " " + tui.ChalkBold(job.ID)
+	header += theme.Fg("dim", separator+job.Tool+separator+string(job.Status)+separator+backgroundJobElapsed(job))
 	lines := []string{clampAgentLine(header, width)}
 	summary := hubSingleLine(job.Summary)
 	if summary == "" {
 		summary = "(no command summary)"
 	}
-	lines = append(lines, clampAgentLine(theme.Fg("dim", "│    ⎿  "+summary), width))
+	lines = append(lines, clampAgentLine(theme.Fg("dim", symbols.Symbol("tree.vertical")+"    "+symbols.Symbol("tree.summaryHook")+"  "+summary), width))
 	return lines
 }
 
@@ -242,28 +248,30 @@ func renderWorkTreeSection(title string, rows []workTreeRow, selectedID string, 
 		start--
 	}
 	theme := tui.ActiveTheme()
-	lines := []string{theme.Fg("accent", "● "+title)}
+	lines := []string{theme.Fg("accent", tui.ActiveSymbols().Symbol("status.enabled")+" "+title)}
 	if start > 0 {
-		lines = append(lines, theme.Fg("dim", fmt.Sprintf("├─ … %d above", start)))
+		lines = append(lines, theme.Fg("dim", fmt.Sprintf("%s %s %d above", tui.ActiveSymbols().Symbol("tree.branch"), tui.ActiveSymbols().Ellipsis(), start)))
 	}
 	for i, group := range groups {
 		for j, line := range group {
 			prefix := "  "
 			if start+i == selected && j == 0 {
-				prefix = theme.Fg("accent", "›") + " "
+				prefix = theme.Fg("accent", tui.ActiveSymbols().Symbol("picker.cursor")) + " "
 			}
 			lines = append(lines, prefix+line)
 		}
 	}
 	if below := len(rows) - end; below > 0 {
-		lines = append(lines, theme.Fg("dim", fmt.Sprintf("└─ … %d below", below)))
+		lines = append(lines, theme.Fg("dim", fmt.Sprintf("%s %s %d below", tui.ActiveSymbols().Symbol("tree.last"), tui.ActiveSymbols().Ellipsis(), below)))
 	} else {
 		for i := len(lines) - 1; i > 0; i-- {
-			if strings.Contains(lines[i], "├─") {
-				lines[i] = strings.Replace(lines[i], "├─", "└─", 1)
+			symbols := tui.ActiveSymbols()
+			branch, last, vertical := symbols.Symbol("tree.branch"), symbols.Symbol("tree.last"), symbols.Symbol("tree.vertical")
+			if strings.Contains(lines[i], branch) {
+				lines[i] = strings.Replace(lines[i], branch, last, 1)
 				for tail := i + 1; tail < len(lines); tail++ {
-					if strings.Contains(widthx.StripTerminalSequences(lines[tail]), "│") {
-						lines[tail] = strings.Replace(lines[tail], "│", " ", 1)
+					if strings.Contains(widthx.StripTerminalSequences(lines[tail]), vertical) {
+						lines[tail] = strings.Replace(lines[tail], vertical, " ", 1)
 					}
 				}
 				break
@@ -292,7 +300,7 @@ func renderCombinedWorkTree(m *InteractiveMode, rows []workTreeRow, settings sub
 	lines = append(lines, renderWorkTreeSection("Background jobs", jobs, m.subagentUI.treeSelected, jobBudget, width, func(row workTreeRow, width int) []string {
 		return backgroundJobRecordLines(row.job, width)
 	})...)
-	lines = append(lines, tui.ActiveTheme().Fg("dim", "↑/↓ select · enter open · alt+j jobs hub · esc close"))
+	lines = append(lines, tui.ActiveTheme().Fg("dim", tui.ActiveSymbols().Symbol("nav.arrowUp")+"/"+tui.ActiveSymbols().Symbol("nav.arrowDown")+" select"+tui.ActiveSymbols().Symbol("sep.dot")+"enter open"+tui.ActiveSymbols().Symbol("sep.dot")+"alt+j jobs hub"+tui.ActiveSymbols().Symbol("sep.dot")+"esc close"))
 	for i := range lines {
 		lines[i] = clampAgentLine(lines[i], width)
 	}
@@ -306,7 +314,7 @@ func backgroundJobOutputPreview(output string, linesWanted int) []string {
 	}
 	lines := strings.Split(clean, "\n")
 	if len(lines) > linesWanted {
-		lines = append(lines[:linesWanted-1], "… "+lines[len(lines)-1])
+		lines = append(lines[:linesWanted-1], tui.ActiveSymbols().Ellipsis()+" "+lines[len(lines)-1])
 	}
 	for i := range lines {
 		lines[i] = hubSingleLine(lines[i])

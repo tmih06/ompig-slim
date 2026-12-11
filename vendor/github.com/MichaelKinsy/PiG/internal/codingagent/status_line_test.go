@@ -512,7 +512,7 @@ func TestFooterShowsCommitsTheUpstreamDoesNotHave(t *testing.T) {
 // spends ↑ and ↓ on the input and output counters, so divergence uses ⇡ and ⇣. A
 // repeated arrow on the row under the prompt would read as one more usage stat.
 func TestFooterDivergenceKeepsTheUsageArrowsDistinct(t *testing.T) {
-	divergence := widthx.StripTerminalSequences(footerDivergence(gitStatusCounts{ahead: 1, behind: 1}))
+	divergence := widthx.StripTerminalSequences(footerDivergence(gitStatusCounts{ahead: 1, behind: 1}, tui.ActiveSymbols()))
 	if strings.ContainsAny(divergence, "↑↓") {
 		t.Fatalf("divergence reuses the usage arrows: %q", divergence)
 	}
@@ -587,7 +587,7 @@ func TestFooterPullRequestShowsCISummary(t *testing.T) {
 	if !strings.Contains(line, "feature/status ↗#42 ✓3 ✗1 …2") {
 		t.Fatalf("pull request status missing from footer: %q", line)
 	}
-	clean := widthx.StripTerminalSequences(footerPullRequest(pullRequestStatus{number: 7, green: 2}))
+	clean := widthx.StripTerminalSequences(footerPullRequest(pullRequestStatus{number: 7, green: 2}, tui.ActiveSymbols()))
 	if clean != "↗#7 ✓2" {
 		t.Fatalf("zero CI buckets were not omitted: %q", clean)
 	}
@@ -651,5 +651,38 @@ func TestFooterContextThresholds(t *testing.T) {
 		if !found {
 			t.Fatalf("%d/%d tokens did not draw the context window with %s:\n%q", want.tokens, window, want.token, strings.Join(lines, "\n"))
 		}
+	}
+}
+
+func TestFooterNerdFontIconsAndFallback(t *testing.T) {
+	t.Cleanup(func() { tui.SetSymbolPresetOverride("") })
+	tui.SetSymbolPresetOverride("nerd-font")
+	data := footerLayoutFixture(t)
+	symbols := tui.SymbolsForWidth(120)
+	lines := renderFooter(data, 120)
+	plain := widthx.StripTerminalSequences(strings.Join(lines, "\n"))
+	for _, glyph := range []string{
+		symbols.Icon("folder"), symbols.Icon("branch"), symbols.Icon("model"), symbols.Icon("context"),
+		symbols.Symbol("sep.powerlineThin"),
+	} {
+		if glyph == "" || !strings.Contains(plain, glyph) {
+			t.Fatalf("footer missing nerd-font glyph %q:\n%s", glyph, plain)
+		}
+	}
+	for _, line := range lines {
+		if width := widthx.VisibleWidth(line); width > 120 {
+			t.Fatalf("footer width = %d > 120: %q", width, line)
+		}
+	}
+
+	narrow := widthx.StripTerminalSequences(strings.Join(renderFooter(data, 24), "\n"))
+	if tui.UsesPrivateUse(narrow) {
+		t.Fatalf("narrow footer emitted private-use glyphs: %q", narrow)
+	}
+
+	tui.SetSymbolPresetOverride("")
+	off := widthx.StripTerminalSequences(strings.Join(renderFooter(data, 120), "\n"))
+	if tui.UsesPrivateUse(off) {
+		t.Fatalf("default footer emitted private-use glyphs: %q", off)
 	}
 }

@@ -219,16 +219,15 @@ func checkThemeDocument(errs *themeSchemaErrors, root any, data []byte) {
 	if value, present := object["colors"]; present {
 		checkThemeColors(errs, value, themeObjectKeys(data, "colors"))
 	}
-	// ThemeJsonSchema.terminal and .symbols describe the terminal a theme was made for rather than anything this engine draws,
-	// but OMP writes them into every built-in palette and into custom themes saved from one. They are checked and then ignored:
-	// rejecting them made every OMP palette unreadable here, and silently dropping unknown keys would hide a real typo.
+	// ThemeJsonSchema.terminal still describes the terminal a palette was made
+	// for rather than anything this engine paints. symbols is different: it is
+	// the authoritative glyph table the theme selects, so its shape is checked
+	// here and then resolved into Theme.Symbols.
 	if value, present := object["terminal"]; present {
 		checkThemeTerminal(errs, value, themeObjectKeys(data, "terminal"))
 	}
 	if value, present := object["symbols"]; present {
-		if _, ok := value.(map[string]any); !ok {
-			errs.add(themeSchemaError{path: "/symbols", message: "must be object"})
-		}
+		checkThemeSymbols(errs, value)
 	}
 	if value, present := object["export"]; present {
 		exports, ok := value.(map[string]any)
@@ -330,6 +329,86 @@ func checkThemeTerminal(errs *themeSchemaErrors, value any, keys []string) {
 		}
 		for index, entry := range entries {
 			checkThemeColorValue(errs, "/terminal/ansi/"+strconv.Itoa(index), entry)
+		}
+	}
+}
+
+// checkThemeSymbols checks the OMP-compatible symbols section: a known preset,
+// string-valued per-key overrides, and non-empty spinner frame arrays in either
+// the flat or per-spinner form.
+func checkThemeSymbols(errs *themeSchemaErrors, value any) {
+	symbols, ok := value.(map[string]any)
+	if !ok {
+		errs.add(themeSchemaError{path: "/symbols", message: "must be object"})
+		return
+	}
+	if preset, present := symbols["preset"]; present {
+		name, isString := preset.(string)
+		if !isString {
+			errs.add(themeSchemaError{path: "/symbols/preset", message: "must be string"})
+		} else if _, valid := NormalizeSymbolPreset(name); !valid {
+			errs.add(themeSchemaError{path: "/symbols/preset", message: "must be one of unicode, nerd-font, ascii"})
+		}
+	}
+	if overrides, present := symbols["overrides"]; present {
+		record, isObject := overrides.(map[string]any)
+		if !isObject {
+			errs.add(themeSchemaError{path: "/symbols/overrides", message: "must be object"})
+		} else {
+			for key, glyph := range record {
+				if _, isString := glyph.(string); !isString {
+					errs.add(themeSchemaError{path: "/symbols/overrides/" + key, message: "must be string"})
+				}
+			}
+		}
+	}
+	if frames, present := symbols["spinnerFrames"]; present {
+		checkThemeSpinnerFrames(errs, "/symbols/spinnerFrames", frames)
+	}
+}
+
+func checkThemeSpinnerFrames(errs *themeSchemaErrors, path string, value any) {
+	if entries, isArray := value.([]any); isArray {
+		checkThemeFrameList(errs, path, entries)
+		return
+	}
+	object, isObject := value.(map[string]any)
+	if !isObject {
+		errs.add(themeSchemaError{path: path, message: "must be a non-empty string array or object"})
+		return
+	}
+	status, hasStatus := object["status"]
+	activity, hasActivity := object["activity"]
+	if !hasStatus && !hasActivity {
+		errs.add(themeSchemaError{path: path, message: "must set status or activity"})
+		return
+	}
+	if hasStatus {
+		entries, isArray := status.([]any)
+		if !isArray {
+			errs.add(themeSchemaError{path: path + "/status", message: "must be array"})
+		} else {
+			checkThemeFrameList(errs, path+"/status", entries)
+		}
+	}
+	if hasActivity {
+		entries, isArray := activity.([]any)
+		if !isArray {
+			errs.add(themeSchemaError{path: path + "/activity", message: "must be array"})
+		} else {
+			checkThemeFrameList(errs, path+"/activity", entries)
+		}
+	}
+}
+
+func checkThemeFrameList(errs *themeSchemaErrors, path string, entries []any) {
+	if len(entries) == 0 {
+		errs.add(themeSchemaError{path: path, message: "must not have fewer than 1 items"})
+		return
+	}
+	for index, frame := range entries {
+		if _, isString := frame.(string); !isString {
+			errs.add(themeSchemaError{path: path + "/" + strconv.Itoa(index), message: "must be string"})
 		}
 	}
 }

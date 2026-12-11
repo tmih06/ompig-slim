@@ -51,3 +51,27 @@ func TestAttachmentSearchLiteralNames(t *testing.T) {
 		})
 	}
 }
+
+func TestDirectPathSuggestionsCarryFileTypeMetadata(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "demo.go"), []byte("package main\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p := NewCombinedProvider(nil, dir, "")
+	suggestions := p.GetSuggestions(context.Background(), []string{"./d"}, 0, 3, AutocompleteSuggestionOptions{Force: true})
+	if suggestions == nil || len(suggestions.Items) == 0 {
+		t.Fatal("missing direct path suggestions")
+	}
+	var found bool
+	for _, item := range suggestions.Items {
+		if item.Label == "demo.go" {
+			found = true
+			if item.filePath != "demo.go" || item.fileDir {
+				t.Fatalf("file metadata = %q, %t", item.filePath, item.fileDir)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("demo.go missing from %#v", suggestions.Items)
+	}
+}

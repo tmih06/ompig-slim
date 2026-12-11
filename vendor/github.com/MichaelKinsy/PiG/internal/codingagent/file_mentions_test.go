@@ -608,3 +608,30 @@ func tail(s string, n int) string {
 	}
 	return s[len(s)-n:]
 }
+
+func TestFileMentionCardUsesNerdFontFileIconsOnlyWhenOptedIn(t *testing.T) {
+	tui.SetSymbolPresetOverride("")
+	t.Cleanup(func() {
+		tui.SetSymbolPresetOverride("")
+	})
+	mentions := []FileMention{
+		{Path: "main.go", LineCount: 1, Content: "x"},
+		{Path: "docs", IsDirectory: true},
+	}
+	plain := widthx.StripTerminalSequences(strings.Join((&fileMentionCard{mentions: mentions}).Render(80), "\n"))
+	if tui.UsesPrivateUse(plain) {
+		t.Fatalf("unicode file mention card emitted private-use glyphs: %q", plain)
+	}
+	tui.SetSymbolPresetOverride("nerd-font")
+	decorated := widthx.StripTerminalSequences(strings.Join((&fileMentionCard{mentions: mentions}).Render(80), "\n"))
+	if !strings.Contains(decorated, tui.ActiveSymbols().FileIcon("main.go")+" main.go") {
+		t.Fatalf("nerd-font file mention missing file icon: %q", decorated)
+	}
+	if !strings.Contains(decorated, tui.ActiveSymbols().Icon("folder")+" docs") {
+		t.Fatalf("nerd-font file mention missing folder icon: %q", decorated)
+	}
+	narrow := widthx.StripTerminalSequences(strings.Join((&fileMentionCard{mentions: mentions}).Render(20), "\n"))
+	if tui.UsesPrivateUse(narrow) {
+		t.Fatalf("narrow file mention card emitted private-use glyphs: %q", narrow)
+	}
+}

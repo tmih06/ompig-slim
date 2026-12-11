@@ -141,15 +141,20 @@ func hubStatusOrder(status string) int {
 }
 func hubGlyph(status string) string {
 	theme := tui.ActiveTheme()
+	symbols := tui.ActiveSymbols()
 	switch status {
 	case "running":
-		return theme.Fg("accent", subagentSpinners[time.Now().UnixMilli()/100%10])
+		frames := symbols.ActivityFrames()
+		if len(frames) == 0 {
+			return ""
+		}
+		return theme.Fg("accent", frames[time.Now().UnixMilli()/100%int64(len(frames))])
 	case "idle":
-		return theme.Fg("success", "●")
+		return theme.Fg("success", symbols.Symbol("status.enabled"))
 	case "parked":
-		return theme.Fg("muted", "○")
+		return theme.Fg("muted", symbols.Symbol("status.shadowed"))
 	}
-	return theme.Fg("error", "✕")
+	return theme.Fg("error", symbols.Symbol("status.unknown"))
 }
 func hubDuration(milliseconds int64) string {
 	seconds := max(0, milliseconds) / 1000
@@ -445,11 +450,11 @@ func (h *agentHub) roster(width, height int) []string {
 		r := h.rows[i]
 		cursor := " "
 		if r.ID == h.selected {
-			cursor = tui.ActiveTheme().Fg("accent", "›")
+			cursor = tui.ActiveTheme().Fg("accent", tui.ActiveSymbols().Symbol("picker.cursor"))
 		}
 		indent := ""
 		if h.tree && h.depth[r.ID] > 0 {
-			indent = strings.Repeat("  ", min(12, h.depth[r.ID]-1)) + "└─ "
+			indent = strings.Repeat("  ", min(12, h.depth[r.ID]-1)) + tui.ActiveSymbols().Symbol("tree.last") + " "
 		}
 		label := hubSingleLine(hubLabel(r))
 		if r.ID == h.selected {
@@ -459,7 +464,7 @@ func (h *agentHub) roster(width, height int) []string {
 		}
 		title := cursor + " " + indent + hubGlyph(r.State) + " " + label
 		if !h.tree && r.ParentID != "" {
-			title += "  ↳ " + hubSingleLine(h.labelFor(r.ParentID))
+			title += "  " + tui.ActiveSymbols().Symbol("tree.child") + " " + hubSingleLine(h.labelFor(r.ParentID))
 		}
 		model := h.hubRoleModel(r)
 		if model != "" && widthx.VisibleWidth(title)+widthx.VisibleWidth(model)+2 <= width {
@@ -604,21 +609,22 @@ func (h *agentHub) activityLines(width, height int) []string {
 	}
 	budget := max(1, height-len(lines))
 	start := max(0, min(h.activityIndex-budget/2, len(h.events)-budget))
+	symbols := tui.ActiveSymbols()
 	for i := start; i < len(h.events) && len(lines) < height; i++ {
 		e := h.events[i]
 		cursor := " "
 		if i == h.activityIndex {
-			cursor = tui.ActiveTheme().Fg("accent", "›")
+			cursor = tui.ActiveTheme().Fg("accent", symbols.Symbol("picker.cursor"))
 		}
-		icon := "○"
+		icon := symbols.Symbol("status.shadowed")
 		switch e.Kind {
 		case "tool":
-			icon = tui.ActiveTheme().Fg("warning", "→")
+			icon = tui.ActiveTheme().Fg("warning", symbols.Symbol("nav.arrowRight"))
 		case "response":
-			icon = tui.ActiveTheme().Fg("success", "◆")
+			icon = tui.ActiveTheme().Fg("success", symbols.Symbol("activity.response"))
 		}
 		if e.Status == "error" || e.Status == "aborted" {
-			icon = tui.ActiveTheme().Fg("error", "✕")
+			icon = tui.ActiveTheme().Fg("error", symbols.Symbol("status.unknown"))
 		}
 		titleToken := "muted"
 		if e.Kind == "response" {
@@ -643,10 +649,13 @@ func (h *agentHub) Render(width int) []string {
 	inner := width - 4
 	bodyRows := max(1, h.height-5)
 	tabs := []string{hubChip("1 Agents", h.section == 0), hubChip("2 Activity", h.section == 1)}
+	symbols := tui.SymbolsForWidth(width)
+	box := symbols.Box()
+	separator := symbols.Symbol("sep.dot")
 	border := func(text string) string { return theme.Fg("border", text) }
 	lines := []string{
-		hubPad(border("╭─ ")+hubHeading("Agent Hub")+border(" "+strings.Repeat("─", max(0, width-14))+"╮"), width),
-		hubPad(border("│ ")+hubPad(strings.Join(tabs, theme.Fg("dim", " · ")), inner)+border(" │"), width),
+		hubPad(border(box.TopLeft+box.Horizontal+" ")+hubHeading("Agent Hub")+border(" "+strings.Repeat(box.Horizontal, max(0, width-14))+box.TopRight), width),
+		hubPad(border(box.Vertical+" ")+hubPad(strings.Join(tabs, theme.Fg("dim", separator)), inner)+border(" "+box.Vertical), width),
 	}
 	split := width >= hubSplitWidth && h.section == 0
 	h.leftWidth = inner
@@ -673,9 +682,9 @@ func (h *agentHub) Render(width int) []string {
 			if i < len(right) {
 				r = right[i]
 			}
-			lines = append(lines, hubPad(border("│ ")+hubPad(l, h.leftWidth)+border(" │ ")+hubPad(r, width-7-h.leftWidth)+border(" │"), width))
+			lines = append(lines, hubPad(border(box.Vertical+" ")+hubPad(l, h.leftWidth)+border(" "+box.Vertical+" ")+hubPad(r, width-7-h.leftWidth)+border(" "+box.Vertical), width))
 		} else {
-			lines = append(lines, hubPad(border("│ ")+hubPad(l, inner)+border(" │"), width))
+			lines = append(lines, hubPad(border(box.Vertical+" ")+hubPad(l, inner)+border(" "+box.Vertical), width))
 		}
 	}
 	footer := "j/k:select  enter:open  tab:by parent  /:filter  r:revive  x:kill  esc:close"
@@ -689,12 +698,12 @@ func (h *agentHub) Render(width int) []string {
 		footer = "1:agents  j/k:select  enter:transcript  space:follow  f:filter  s:scope  /:search  esc:close"
 	}
 	if h.editing {
-		footer = "/" + h.input.Text() + "  · enter:apply  esc:clear"
+		footer = "/" + h.input.Text() + "  " + strings.TrimSpace(separator) + " enter:apply  esc:clear"
 	}
 	if h.notice != "" {
-		footer = h.notice + " · " + footer
+		footer = h.notice + separator + footer
 	}
-	lines = append(lines, hubPad(border("├"+strings.Repeat("─", width-2)+"┤"), width), hubPad(border("│ ")+hubPad(theme.Fg("dim", footer), inner)+border(" │"), width), hubPad(border("╰"+strings.Repeat("─", width-2)+"╯"), width))
+	lines = append(lines, hubPad(border(box.TeeRight+strings.Repeat(box.Horizontal, width-2)+box.TeeLeft), width), hubPad(border(box.Vertical+" ")+hubPad(theme.Fg("dim", footer), inner)+border(" "+box.Vertical), width), hubPad(border(box.BottomLeft+strings.Repeat(box.Horizontal, width-2)+box.BottomRight), width))
 	for i := range lines {
 		lines[i] = clampAgentLine(lines[i], width)
 	}

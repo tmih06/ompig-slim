@@ -39,7 +39,7 @@ func (c *subagentNotificationCard) Render(width int) []string {
 		label, stats, result := task.Summary, "", task.Result
 		if c.manager != nil && task.ID != "" {
 			if r, ok := c.manager.Find(task.ID); ok {
-				label = subagentName(r) + " · " + r.Description
+				label = subagentName(r) + tui.ActiveSymbols().Symbol("sep.dot") + r.Description
 				stats = subagentStats(r, c.manager.Settings())
 				// A requested delivery owns a frozen payload; substituting the
 				// live record would show a newer generation in its place.
@@ -57,11 +57,12 @@ func (c *subagentNotificationCard) Render(width int) []string {
 		if result == "" {
 			result = strings.TrimSpace(task.Text)
 		}
-		icon, color := "✓", "success"
+		symbols := tui.ActiveSymbols()
+		icon, color := symbols.Symbol("status.check"), "success"
 		// A card stands for a finished child, so it must not show a success mark
 		// for any incomplete outcome, including a budget stop.
 		if outcome := (subagents.Record{Status: task.Status}).Outcome(); outcome != subagents.OutcomeCompleted {
-			icon, color = "✗", "error"
+			icon, color = symbols.Symbol("status.cross"), "error"
 		}
 		lines = append(lines, clampAgentLine(theme.Fg(color, icon+" ")+tui.ChalkBold(label), width))
 		if stats != "" {
@@ -77,10 +78,10 @@ func (c *subagentNotificationCard) Render(width int) []string {
 			body = body[:subagentResultPreviewLines]
 		}
 		for _, line := range body {
-			lines = append(lines, clampAgentLine(theme.Fg("dim", "  ⎿ ")+line, width))
+			lines = append(lines, clampAgentLine(theme.Fg("dim", "  "+symbols.Symbol("tree.summaryHook")+" ")+line, width))
 		}
 		if hidden > 0 {
-			lines = append(lines, clampAgentLine(theme.Fg("dim", fmt.Sprintf("    … %d more lines (ctrl+o to expand)", hidden)), width))
+			lines = append(lines, clampAgentLine(theme.Fg("dim", fmt.Sprintf("    %s %d more lines (ctrl+o to expand)", symbols.Ellipsis(), hidden)), width))
 		}
 	}
 	return lines

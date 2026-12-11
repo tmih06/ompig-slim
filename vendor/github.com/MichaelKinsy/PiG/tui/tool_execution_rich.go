@@ -96,10 +96,10 @@ const richSpinnerInterval = DefaultLoaderIntervalMs * time.Millisecond
 // A card exists from the moment its call starts streaming and is only marked
 // started when its arguments finish, so the wait before execution is just as
 // real as the wait during it: the model is still writing the arguments. Both
-// animate the same DefaultSpinnerFrames, so the icon is never a still picture of
-// progress. Any frame is one cell wide, so the title keeps its column across the
-// switch from pending to running.
-func (c *ToolExecutionComponent) richStatusIcon(now time.Time) (string, string) {
+// animate the same the active activity spinner, so the icon is never a still picture of
+// progress. Frames in each preset have one consistent cell width, so the title
+// keeps its column across the switch from pending to running.
+func (c *ToolExecutionComponent) richStatusIcon(now time.Time, symbols *ThemeSymbols) (string, string) {
 	if c.State == ToolStateRunning {
 		// Before execution the card's own creation is the clock: it goes away
 		// with the card, so nothing has to be reset when the card is reused.
@@ -107,15 +107,19 @@ func (c *ToolExecutionComponent) richStatusIcon(now time.Time) (string, string) 
 		if since.IsZero() {
 			since, role = c.createdAt, "muted" // status.pending
 		}
-		return DefaultSpinnerFrames[int(max(0, now.Sub(since))/richSpinnerInterval)%len(DefaultSpinnerFrames)], role
+		frames := symbols.SpinnerFrames()
+		if len(frames) == 0 {
+			return "", role
+		}
+		return frames[int(max(0, now.Sub(since))/richSpinnerInterval)%len(frames)], role
 	}
 	switch {
 	case c.aborted:
-		return "✘", "error" // status.aborted
+		return symbols.Symbol("status.error"), "error"
 	case c.State == ToolStateError:
-		return "✘", "error" // status.error
+		return symbols.Symbol("status.error"), "error"
 	default:
-		return "✔", "success" // status.success
+		return symbols.Symbol("status.success"), "success"
 	}
 }
 
@@ -162,8 +166,13 @@ func (c *ToolExecutionComponent) richMeta(now time.Time) []string {
 // border row into several rows.
 func (c *ToolExecutionComponent) richStatusLine(width int, now time.Time) string {
 	theme := ActiveTheme()
-	icon, iconRole := c.richStatusIcon(now)
-	line := theme.Fg(iconRole, icon) + " " + theme.Fg("toolTitle", richFlatten(richToolName(c.Name)))
+	symbols := SymbolsForWidth(width)
+	icon, iconRole := c.richStatusIcon(now, symbols)
+	line := theme.Fg(iconRole, icon) + " "
+	if toolIcon := symbols.OptInToolIcon(c.Name); toolIcon != "" {
+		line += theme.Fg("toolTitle", toolIcon) + " "
+	}
+	line += theme.Fg("toolTitle", richFlatten(richToolName(c.Name)))
 	if detail := strings.TrimSpace(richFlatten(c.Detail)); detail != "" {
 		// OMP's read card reads `Read <path>:<range>`; the search tools read
 		// `<Tool>: <subject>`, so only they use a colon.
@@ -171,7 +180,7 @@ func (c *ToolExecutionComponent) richStatusLine(width int, now time.Time) string
 		if c.Name == "read" || c.Name == "write" || c.Name == "edit" {
 			sep = " "
 		}
-		line += sep + theme.Fg("muted", widthx.TruncateToWidth(detail, max(0, width/2), "…", false))
+		line += sep + theme.Fg("muted", widthx.TruncateToWidth(detail, max(0, width/2), symbols.Ellipsis(), false))
 	}
 	if meta := c.richMeta(now); len(meta) > 0 {
 		// Without a description the facts follow the title directly, so the
@@ -180,7 +189,7 @@ func (c *ToolExecutionComponent) richStatusLine(width int, now time.Time) string
 		if strings.TrimSpace(c.Detail) == "" {
 			sep = " · "
 		}
-		line += sep + theme.Fg("dim", strings.Join(meta, " · "))
+		line += sep + theme.Fg("dim", strings.Join(meta, ActiveSymbols().Symbol("sep.dot")))
 	}
 	return line
 }
@@ -250,7 +259,7 @@ func (c *ToolExecutionComponent) richFooterMeta() string {
 	if len(meta) == 0 {
 		return ""
 	}
-	return strings.Join(meta, " · ")
+	return strings.Join(meta, ActiveSymbols().Symbol("sep.dot"))
 }
 
 // richFooterFacts is the tool-owned part of the bottom bar: write.ts labels a
@@ -301,12 +310,14 @@ func (c *ToolExecutionComponent) renderRichFrame(width int, rows []string, outpu
 		return bgOpen + strings.ReplaceAll(s, "\x1b[0m", "\x1b[0m"+bgOpen) + SGRBgReset
 	}
 	// A bar is `left + cap + label + fill + right`, always exactly width cells.
+	symbols := SymbolsForWidth(width)
+	box := symbols.Box()
 	bar := func(left, right, label string) string {
-		lead := left + strings.Repeat("─", richCapWidth)
+		lead := left + strings.Repeat(box.Horizontal, richCapWidth)
 		tail := right
 		maxLabel := max(0, width-widthx.VisibleWidth(lead)-widthx.VisibleWidth(tail))
-		label = widthx.TruncateToWidth(label, maxLabel, "…", false)
-		fill := strings.Repeat("─", max(0, width-widthx.VisibleWidth(lead)-widthx.VisibleWidth(label)-widthx.VisibleWidth(tail)))
+		label = widthx.TruncateToWidth(label, maxLabel, symbols.Ellipsis(), false)
+		fill := strings.Repeat(box.Horizontal, max(0, width-widthx.VisibleWidth(lead)-widthx.VisibleWidth(label)-widthx.VisibleWidth(tail)))
 		return paint(border(lead) + label + border(fill+tail))
 	}
 
@@ -316,16 +327,16 @@ func (c *ToolExecutionComponent) renderRichFrame(width int, rows []string, outpu
 	if label := c.richStatusLine(content, now); label != "" {
 		header = " " + label + " "
 	}
-	out = append(out, bar("╭", "╮", header))
+	out = append(out, bar(box.TopLeft, box.TopRight, header))
 
 	appendRow := func(line string) {
-		text := widthx.TruncateToWidth(line, content, "…", true)
+		text := widthx.TruncateToWidth(line, content, symbols.Ellipsis(), true)
 		text += strings.Repeat(" ", max(0, content-widthx.VisibleWidth(text)))
-		out = append(out, paint(border("│")+" "+text+" "+border("│")))
+		out = append(out, paint(border(box.Vertical)+" "+text+" "+border(box.Vertical)))
 	}
 	for i, line := range rows {
 		if i == outputStart {
-			out = append(out, bar("├", "┤", " "+theme.Fg("toolTitle", "Output")+" "))
+			out = append(out, bar(box.TeeRight, box.TeeLeft, " "+theme.Fg("toolTitle", "Output")+" "))
 		}
 		appendRow(line)
 	}
@@ -334,7 +345,7 @@ func (c *ToolExecutionComponent) renderRichFrame(width int, rows []string, outpu
 	if meta := c.richFooterMeta(); meta != "" {
 		footer = " " + theme.Fg("dim", richFlatten(meta)) + " "
 	}
-	out = append(out, bar("╰", "╯", footer))
+	out = append(out, bar(box.BottomLeft, box.BottomRight, footer))
 	return out
 }
 

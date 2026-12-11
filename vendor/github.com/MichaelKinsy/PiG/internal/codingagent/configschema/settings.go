@@ -159,6 +159,7 @@ func settingsSchema() *Schema {
 		Optional("steeringMode", Union(literals("all", "one-at-a-time"), Default(d.steeringMode))),
 		Optional("followUpMode", Union(literals("all", "one-at-a-time"), Default(d.followUpMode))),
 		Optional("theme", String()),
+		Optional("symbolPreset", Union(literals("unicode", "nerd-font", "nerd", "ascii"), D("Glyph table override; unset uses the active theme's symbols preset."))),
 		Optional("compaction", compaction),
 		Optional("branchSummary", branchSummary),
 		Optional("retry", retry),

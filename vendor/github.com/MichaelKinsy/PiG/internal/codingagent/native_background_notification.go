@@ -31,6 +31,7 @@ func (c *backgroundNotificationCard) Render(width int) []string {
 		return widthx.WrapTextWithAnsi(c.text, max(1, width))
 	}
 	theme := tui.ActiveTheme()
+	symbols := tui.ActiveSymbols()
 	var lines []string
 	for _, task := range root.Tasks {
 		if len(lines) > 0 {
@@ -42,7 +43,7 @@ func (c *backgroundNotificationCard) Render(width int) []string {
 			header += "  " + theme.Fg("muted", task.ID)
 		}
 		if task.Tool != "" {
-			header += theme.Fg("dim", " · "+task.Tool)
+			header += theme.Fg("dim", symbols.Symbol("sep.dot")+task.Tool)
 		}
 		lines = append(lines, clampAgentLine(header, width))
 		if summary := hubSingleLine(task.Summary); summary != "" {
@@ -50,7 +51,7 @@ func (c *backgroundNotificationCard) Render(width int) []string {
 		}
 		output := strings.TrimSpace(task.Output)
 		if output == "" || output == "(no output)" {
-			lines = append(lines, clampAgentLine(theme.Fg("dim", "  ⎿ (no output)"), width))
+			lines = append(lines, clampAgentLine(theme.Fg("dim", "  "+symbols.Symbol("tree.summaryHook")+" (no output)"), width))
 			continue
 		}
 		var body []string
@@ -63,24 +64,25 @@ func (c *backgroundNotificationCard) Render(width int) []string {
 			body = body[:subagentResultPreviewLines]
 		}
 		for _, line := range body {
-			lines = append(lines, clampAgentLine(theme.Fg("dim", "  ⎿ ")+line, width))
+			lines = append(lines, clampAgentLine(theme.Fg("dim", "  "+symbols.Symbol("tree.summaryHook")+" ")+line, width))
 		}
 		if hidden > 0 {
-			lines = append(lines, clampAgentLine(theme.Fg("dim", fmt.Sprintf("    … %d more lines (ctrl+o to expand)", hidden)), width))
+			lines = append(lines, clampAgentLine(theme.Fg("dim", fmt.Sprintf("    %s %d more lines (ctrl+o to expand)", symbols.Ellipsis(), hidden)), width))
 		}
 	}
 	return lines
 }
 
 func backgroundStatusVisual(status string) (string, string) {
+	symbols := tui.ActiveSymbols()
 	switch status {
 	case "completed":
-		return "✓", "success"
+		return symbols.Symbol("status.check"), "success"
 	case "cancelled":
-		return "■", "warning"
+		return symbols.Symbol("status.stopped"), "warning"
 	case "running":
-		return "…", "warning"
+		return symbols.Ellipsis(), "warning"
 	default:
-		return "✗", "error"
+		return symbols.Symbol("status.cross"), "error"
 	}
 }

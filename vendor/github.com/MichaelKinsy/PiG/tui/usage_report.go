@@ -206,15 +206,15 @@ func formatUsageAccountHeaderRow(
 func usageStatusIcon(theme *Theme, status usageDisplayStatus) string {
 	switch status {
 	case usageStatusNeutral:
-		return theme.Fg(string(ThemeColorDim), UsageGlyphInfo)
+		return theme.Fg(string(ThemeColorDim), ActiveSymbols().Symbol("status.info"))
 	case usageDisplayStatus(ai.UsageStatusExhausted):
-		return theme.Fg(string(ThemeColorError), UsageGlyphError)
+		return theme.Fg(string(ThemeColorError), ActiveSymbols().Symbol("status.error"))
 	case usageDisplayStatus(ai.UsageStatusWarning):
-		return theme.Fg(string(ThemeColorWarning), UsageGlyphWarning)
+		return theme.Fg(string(ThemeColorWarning), ActiveSymbols().Symbol("status.warning"))
 	case usageDisplayStatus(ai.UsageStatusOK):
-		return theme.Fg(string(ThemeColorSuccess), UsageGlyphSuccess)
+		return theme.Fg(string(ThemeColorSuccess), ActiveSymbols().Symbol("status.success"))
 	}
-	return theme.Fg(string(ThemeColorDim), UsageGlyphPending)
+	return theme.Fg(string(ThemeColorDim), ActiveSymbols().Symbol("status.pending"))
 }
 
 // resolveUsageAggregateStatus maps an aggregate limit status to the report's
@@ -831,7 +831,7 @@ func RenderUsageReports(options UsageReportOptions) string {
 			if metadataBool(report, "daybreak") {
 				daybreakSuffix = theme.Fg(string(ThemeColorSuccess), " daybreak")
 			}
-			lines = append(lines, theme.Fg(string(ThemeColorSuccess), UsageGlyphSuccess)+" "+label+daybreakSuffix+
+			lines = append(lines, theme.Fg(string(ThemeColorSuccess), ActiveSymbols().Symbol("status.success"))+" "+label+daybreakSuffix+
 				" "+theme.Fg(string(ThemeColorDim), "-- no limits"))
 		}
 	}

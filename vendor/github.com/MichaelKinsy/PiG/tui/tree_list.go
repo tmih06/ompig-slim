@@ -74,9 +74,10 @@ func RenderTreeList(items []TreeItem, options TreeListOptions) []string {
 	// Every row is `<glyph><gutter><text>` with the same gutter width, so a
 	// file row, a match row and a wrapped continuation all start at the same
 	// column and the tree reads as one connected shape.
-	branch := treePrefix("├")
-	last := treePrefix("└")
-	rail := treePrefix("│")
+	symbols := SymbolsForWidth(options.Width)
+	branch := treePrefix(symbols.Symbol("tree.nodeMiddle"))
+	last := treePrefix(symbols.Symbol("tree.nodeLast"))
+	rail := treePrefix(symbols.Symbol("tree.vertical"))
 
 	shown := items
 	hidden := 0
@@ -124,7 +125,7 @@ func RenderTreeList(items []TreeItem, options TreeListOptions) []string {
 		case options.Summary != "":
 			label = options.Summary
 		case options.ItemType != "":
-			label = fmt.Sprintf("… %d more %s%s", hidden, options.ItemType, pluralItems(options.ItemType, hidden))
+			label = fmt.Sprintf("%s %d more %s%s", symbols.Ellipsis(), hidden, options.ItemType, pluralItems(options.ItemType, hidden))
 		}
 		if label != "" {
 			// An inline card has no bottom bar, so the summary row also names
@@ -181,15 +182,16 @@ func entryRows(prefix, text string, width int, expanded bool) []string {
 	}
 	padWidth := widthx.VisibleWidth(prefix)
 	if !expanded || padWidth >= width {
-		return []string{widthx.TruncateToWidth(prefix+text, width, "…", true)}
+		return []string{widthx.TruncateToWidth(prefix+text, width, ActiveSymbols().Ellipsis(), true)}
 	}
 	wrapped := widthx.WrapTextWithAnsi(text, width-padWidth)
 	if len(wrapped) <= 1 {
 		return []string{prefix + text}
 	}
+	symbols := ActiveSymbols()
 	continuation := treePrefix(" ")
-	if glyph := strings.TrimSpace(widthx.StripAnsi(prefix)); glyph == "├" || glyph == "│" {
-		continuation = treePrefix("│")
+	if glyph := strings.TrimSpace(widthx.StripAnsi(prefix)); glyph == symbols.Symbol("tree.nodeMiddle") || glyph == symbols.Symbol("tree.vertical") {
+		continuation = treePrefix(symbols.Symbol("tree.vertical"))
 	}
 	out := make([]string, 0, len(wrapped))
 	out = append(out, prefix+wrapped[0])
@@ -253,7 +255,7 @@ func wrapTreeRows(prefix, indent, row string, width int) []string {
 // TruncateRow clips one already-styled row to width in terminal cells, keeping
 // its escape sequences intact.
 func TruncateRow(row string, width int) string {
-	return widthx.TruncateToWidth(row, max(0, width), "…", true)
+	return widthx.TruncateToWidth(row, max(0, width), ActiveSymbols().Ellipsis(), true)
 }
 
 // SearchMatch is one `path:line:text` row of grep output, the shape the tool's
@@ -295,8 +297,20 @@ func ParseSearchRow(row string) (SearchMatch, bool) {
 // list of paths, so each is a single-branch entry. Rows that do not parse
 // (a truncation notice, an unreadable-file marker) attach to the file they
 // follow so nothing is silently dropped.
+func searchTreeFileLabel(label string, width int) string {
+	symbols := SymbolsForWidth(width)
+	if symbols.Preset() != SymbolPresetNerdFont {
+		return label
+	}
+	if icon := symbols.FileIcon(label); icon != "" {
+		return icon + " " + label
+	}
+	return label
+}
+
 func SearchTreeRows(toolName, output string, options TreeListOptions) []string {
 	theme := ActiveTheme()
+	symbols := SymbolsForWidth(options.Width)
 	var files []TreeSearchFile
 	index := map[string]int{}
 	for _, row := range strings.Split(strings.TrimRight(output, "\n"), "\n") {
@@ -304,7 +318,7 @@ func SearchTreeRows(toolName, output string, options TreeListOptions) []string {
 			continue
 		}
 		if toolName == "find" {
-			files = append(files, TreeSearchFile{Label: theme.Fg("accent", strings.TrimSpace(row))})
+			files = append(files, TreeSearchFile{Label: theme.Fg("accent", searchTreeFileLabel(strings.TrimSpace(row), options.Width))})
 			continue
 		}
 		match, ok := ParseSearchRow(row)
@@ -320,9 +334,9 @@ func SearchTreeRows(toolName, output string, options TreeListOptions) []string {
 		if !seen {
 			at = len(files)
 			index[match.Path] = at
-			files = append(files, TreeSearchFile{Label: theme.Fg("accent", match.Path)})
+			files = append(files, TreeSearchFile{Label: theme.Fg("accent", searchTreeFileLabel(match.Path, options.Width))})
 		}
-		line := theme.Fg("dim", "*"+match.Line+"│") + theme.Fg("toolOutput", match.Text)
+		line := theme.Fg("dim", "*"+match.Line+symbols.Symbol("tree.vertical")) + theme.Fg("toolOutput", match.Text)
 		files[at].Lines = append(files[at].Lines, line)
 	}
 	if len(files) == 0 {
@@ -339,7 +353,7 @@ func SearchTreeRows(toolName, output string, options TreeListOptions) []string {
 			hidden += max(1, len(file.Lines))
 		}
 		noun := options.ItemType
-		options.Summary = fmt.Sprintf("… %d more %s%s", hidden, noun, pluralItems(noun, hidden))
+		options.Summary = fmt.Sprintf("%s %d more %s%s", ActiveSymbols().Ellipsis(), hidden, noun, pluralItems(noun, hidden))
 	}
 	return RenderSearchTree(files, options)
 }

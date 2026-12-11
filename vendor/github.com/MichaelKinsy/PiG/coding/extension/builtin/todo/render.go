@@ -21,21 +21,9 @@ import (
 // a different tool, and the differences are easy to mistake for a bug in the
 // agent's progress.
 //
-// Symbols, colors, counts and thresholds come from OMP's theme and preview
-// limits. They are constants here instead of theme lookups because the vendored
-// runtime's Theme exposes foreground tokens but not OMP's symbol table; the
-// glyphs below are OMP's values, so a user comparing the two sees one design.
-
-// Card symbols, from OMP's theme symbol table (packages/tui/src/theme/symbols.ts).
-const (
-	symCheckboxChecked   = "☑"
-	symCheckboxUnchecked = "☐"
-	symTreeBranch        = "├─"
-	symTreeLast          = "└─"
-	symSepDot            = " · "
-	// symTodoTool is OMP's theme symbol "tool.todo" in the default symbol set.
-	symTodoTool = "☑"
-)
+// Symbols resolve through the active theme symbol table. The Unicode
+// preset keeps OMP's values byte-identical; ASCII and Nerd Font are explicit
+// alternatives.
 
 // collapsedItems is OMP's PREVIEW_LIMITS.COLLAPSED_ITEMS: how many task rows a
 // collapsed phase previews before summarizing the rest.
@@ -77,7 +65,7 @@ func renderStatusLine(icon, title string, meta []string) string {
 		}
 	}
 	if len(kept) > 0 {
-		line += " " + fg(tui.ThemeColorDim, strings.Join(kept, symSepDot))
+		line += " " + fg(tui.ThemeColorDim, strings.Join(kept, tui.ActiveSymbols().Symbol("sep.dot")))
 	}
 	return line
 }
@@ -146,21 +134,24 @@ func isActiveTask(task Task) bool { return task.Status == StatusInProgress }
 // formatTodoLine is OMP's formatTodoLine: one checkbox row, colored by status.
 func formatTodoLine(item Task) string {
 	text := stripForHeader(item.Content)
+	symbols := tui.ActiveSymbols()
+	checked := symbols.Symbol("checkbox.checked")
+	unchecked := symbols.Symbol("checkbox.unchecked")
 	switch item.Status {
 	case StatusCompleted:
-		return fg(tui.ThemeColorSuccess, fmt.Sprintf("%s %s", symCheckboxChecked, strikethrough(text)))
+		return fg(tui.ThemeColorSuccess, fmt.Sprintf("%s %s", checked, strikethrough(text)))
 	case StatusInProgress:
-		return fg(tui.ThemeColorAccent, fmt.Sprintf("%s %s", symCheckboxUnchecked, text))
+		return fg(tui.ThemeColorAccent, fmt.Sprintf("%s %s", unchecked, text))
 	case StatusAbandoned:
-		return fg(tui.ThemeColorError, fmt.Sprintf("%s %s", symCheckboxUnchecked, strikethrough(text)))
+		return fg(tui.ThemeColorError, fmt.Sprintf("%s %s", unchecked, strikethrough(text)))
 	case StatusBlocked:
 		note := "blocked"
 		if item.Blocker != "" {
 			note = "blocked: " + stripForHeader(item.Blocker)
 		}
-		return fg(tui.ThemeColorWarning, fmt.Sprintf("%s %s (%s)", symCheckboxUnchecked, text, note))
+		return fg(tui.ThemeColorWarning, fmt.Sprintf("%s %s (%s)", unchecked, text, note))
 	default:
-		return fg(tui.ThemeColorDim, fmt.Sprintf("%s %s", symCheckboxUnchecked, text))
+		return fg(tui.ThemeColorDim, fmt.Sprintf("%s %s", unchecked, text))
 	}
 }
 
@@ -182,7 +173,7 @@ func formatMoreItems(remaining int, itemType string) string {
 	if remaining != 1 {
 		noun = itemType + "s"
 	}
-	return fmt.Sprintf("… %d more %s", remaining, noun)
+	return fmt.Sprintf("%s %d more %s", tui.ActiveSymbols().Ellipsis(), remaining, noun)
 }
 
 // selectWithinCap is OMP's selectWithinCap: the rows to show for a list already
@@ -215,7 +206,7 @@ func selectWithinCap(base []Task, cap int) collapsedSelection {
 		}
 		return collapsedSelection{
 			items:   active[:cap],
-			summary: fmt.Sprintf("… %d more active %s", hidden, noun),
+			summary: fmt.Sprintf("%s %d more active %s", tui.ActiveSymbols().Ellipsis(), hidden, noun),
 		}
 	}
 	firstActive := 0
@@ -288,9 +279,10 @@ func renderTreeRows(rows []treeRow) []string {
 			out = append(out, row.text)
 			continue
 		}
-		prefix := symTreeBranch
+		symbols := tui.ActiveSymbols()
+		prefix := symbols.Symbol("tree.branch")
 		if i == len(rows)-1 {
-			prefix = symTreeLast
+			prefix = symbols.Symbol("tree.last")
 		}
 		out = append(out, fg(tui.ThemeColorDim, prefix)+" "+row.text)
 	}
@@ -379,7 +371,7 @@ func renderCall(args json.RawMessage, _ extension.Theme, context extension.ToolR
 		return blankComponent()
 	}
 	ops := describeOps(args)
-	header := renderStatusLine(fg(tui.ThemeColorWarning, "●"), "Todo", ops)
+	header := renderStatusLine(fg(tui.ThemeColorWarning, tui.ActiveSymbols().Symbol("status.enabled")), "Todo", ops)
 	return tui.NewPaddedText(header, 0, 0, nil)
 }
 
@@ -416,7 +408,7 @@ func describeOps(args json.RawMessage) []string {
 // the phase tree.
 func renderResult(result extension.AgentToolResult, options extension.ToolRenderResultOptions, _ extension.Theme, context extension.ToolRenderContext) extension.Component {
 	if result.IsError {
-		rows := []string{renderStatusLine(fg(tui.ThemeColorError, "✗"), "Todo", nil)}
+		rows := []string{renderStatusLine(fg(tui.ThemeColorError, tui.ActiveSymbols().Symbol("status.cross")), "Todo", nil)}
 		for _, line := range strings.Split(toolResultText(result), "\n") {
 			if strings.TrimSpace(line) == "" {
 				continue
@@ -437,7 +429,7 @@ func renderResult(result extension.AgentToolResult, options extension.ToolRender
 	for _, phase := range phases {
 		total += len(phase.Tasks)
 	}
-	icon := fg(tui.ThemeColorAccent, symTodoTool)
+	icon := fg(tui.ThemeColorAccent, tui.ActiveSymbols().ToolIcon("todo"))
 	rows := []string{renderStatusLine(icon, "Todo", []string{fmt.Sprintf("%d tasks", total)})}
 
 	if total == 0 {

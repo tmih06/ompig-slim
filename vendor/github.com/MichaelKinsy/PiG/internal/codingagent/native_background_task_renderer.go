@@ -31,7 +31,7 @@ func renderBackgroundReceiptLines(receipt backgroundReceiptRenderDetails, width 
 	header := theme.Fg(color, icon+" ") + tui.ChalkBold("Background task started")
 	header += "  " + theme.Fg("muted", receipt.ID)
 	if receipt.Tool != "" {
-		header += theme.Fg("dim", " · "+receipt.Tool)
+		header += theme.Fg("dim", tui.ActiveSymbols().Symbol("sep.dot")+receipt.Tool)
 	}
 	return []string{
 		clampAgentLine(header, width),
@@ -143,7 +143,7 @@ func renderBackgroundTaskList(tasks []backgroundTaskRenderItem, width int) []str
 	for _, task := range tasks {
 		icon, color := backgroundStatusVisual(task.Status)
 		line := "  " + theme.Fg(color, icon+" ") + tui.ChalkBold(task.ID)
-		line += "  " + theme.Fg("muted", task.Status+" · "+task.Tool)
+		line += "  " + theme.Fg("muted", task.Status+tui.ActiveSymbols().Symbol("sep.dot")+task.Tool)
 		lines = append(lines, clampAgentLine(line, width))
 		if summary := hubSingleLine(task.Summary); summary != "" {
 			lines = append(lines, clampAgentLine(theme.Fg("dim", "    "+summary), width))
@@ -156,21 +156,21 @@ func renderBackgroundTaskOutput(task backgroundTaskRenderItem, text string, expa
 	theme := tui.ActiveTheme()
 	icon, color := backgroundStatusVisual(task.Status)
 	header := theme.Fg(color, icon+" ") + tui.ChalkBold(task.ID)
-	header += "  " + theme.Fg("muted", task.Status+" · "+task.Tool)
+	header += "  " + theme.Fg("muted", task.Status+tui.ActiveSymbols().Symbol("sep.dot")+task.Tool)
 	lines := []string{clampAgentLine(header, width)}
 	if summary := hubSingleLine(task.Summary); summary != "" {
 		lines = append(lines, clampAgentLine(theme.Fg("dim", "  "+summary), width))
 	}
 	output := backgroundOutputText(text)
 	if output == "" {
-		return append(lines, clampAgentLine(theme.Fg("dim", "  ⎿ (no output yet)"), width))
+		return append(lines, clampAgentLine(theme.Fg("dim", "  "+tui.ActiveSymbols().Symbol("tree.summaryHook")+" (no output yet)"), width))
 	}
 	return append(lines, renderBackgroundOutputBody(output, expanded, width)...)
 }
 
 func renderBackgroundTaskCancel(task backgroundTaskRenderItem, requested bool, width int) []string {
 	theme := tui.ActiveTheme()
-	icon, color := "■", "warning"
+	icon, color := tui.ActiveSymbols().Symbol("status.stopped"), "warning"
 	title := "Cancellation requested"
 	if !requested {
 		icon, color = backgroundStatusVisual(task.Status)
@@ -181,7 +181,7 @@ func renderBackgroundTaskCancel(task backgroundTaskRenderItem, requested bool, w
 		header += "  " + theme.Fg("muted", task.ID)
 	}
 	if task.Tool != "" {
-		header += theme.Fg("dim", " · "+task.Tool)
+		header += theme.Fg("dim", tui.ActiveSymbols().Symbol("sep.dot")+task.Tool)
 	}
 	lines := []string{clampAgentLine(header, width)}
 	if requested {
@@ -192,13 +192,14 @@ func renderBackgroundTaskCancel(task backgroundTaskRenderItem, requested bool, w
 
 func renderBackgroundTaskFallback(text string, isError, expanded bool, width int) []string {
 	theme := tui.ActiveTheme()
-	icon, color := "✓", "success"
+	symbols := tui.ActiveSymbols()
+	icon, color := symbols.Symbol("status.check"), "success"
 	if isError {
-		icon, color = "✗", "error"
+		icon, color = symbols.Symbol("status.cross"), "error"
 	}
 	lines := []string{clampAgentLine(theme.Fg(color, icon+" ")+tui.ChalkBold("Background task"), width)}
 	if strings.TrimSpace(text) == "" {
-		return append(lines, clampAgentLine(theme.Fg("dim", "  ⎿ (empty)"), width))
+		return append(lines, clampAgentLine(theme.Fg("dim", "  "+symbols.Symbol("tree.summaryHook")+" (empty)"), width))
 	}
 	return append(lines, renderBackgroundOutputBody(text, expanded, width)...)
 }
@@ -228,10 +229,10 @@ func renderBackgroundOutputBody(output string, expanded bool, width int) []strin
 	}
 	lines := make([]string, 0, len(body)+1)
 	for _, line := range body {
-		lines = append(lines, clampAgentLine(theme.Fg("dim", "  ⎿ ")+line, width))
+		lines = append(lines, clampAgentLine(theme.Fg("dim", "  "+tui.ActiveSymbols().Symbol("tree.summaryHook")+" ")+line, width))
 	}
 	if hidden > 0 {
-		lines = append(lines, clampAgentLine(theme.Fg("dim", fmt.Sprintf("    … %d more lines (ctrl+o to expand)", hidden)), width))
+		lines = append(lines, clampAgentLine(theme.Fg("dim", fmt.Sprintf("    %s %d more lines (ctrl+o to expand)", tui.ActiveSymbols().Ellipsis(), hidden)), width))
 	}
 	return lines
 }

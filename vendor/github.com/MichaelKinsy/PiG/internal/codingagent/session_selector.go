@@ -212,17 +212,17 @@ func sessionSelectorHeader(s *SessionSelectorComponent, width int) []string {
 	s.expireStatusMessage()
 	th := tui.ActiveTheme()
 	title := "Resume Session (All)"
-	scopeText := sessionFg(th.Muted, "○ Current Folder | ") + sessionFg(th.Accent, "◉ All")
+	scopeText := sessionFg(th.Muted, tui.ActiveSymbols().Symbol("radio.unselected")+" Current Folder | ") + sessionFg(th.Accent, tui.ActiveSymbols().Symbol("radio.selected")+" All")
 	if s.scope == sessionScopeCurrent {
 		title = "Resume Session (Current Folder)"
-		scopeText = sessionFg(th.Accent, "◉ Current Folder") + sessionFg(th.Muted, " | ○ All")
+		scopeText = sessionFg(th.Accent, tui.ActiveSymbols().Symbol("radio.selected")+" Current Folder") + sessionFg(th.Muted, " | "+tui.ActiveSymbols().Symbol("radio.unselected")+" All")
 	}
 	if s.loading {
 		progressText := "..."
 		if s.loadProgress != nil {
 			progressText = fmt.Sprintf("%d/%d", s.loadProgress[0], s.loadProgress[1])
 		}
-		scopeText = sessionFg(th.Muted, "○ Current Folder | ") + sessionFg(th.Accent, "Loading "+progressText)
+		scopeText = sessionFg(th.Muted, tui.ActiveSymbols().Symbol("radio.unselected")+" Current Folder | ") + sessionFg(th.Accent, "Loading "+progressText)
 	}
 	sortLabel := map[sessionSortMode]string{sessionSortThreaded: "Threaded", sessionSortRecent: "Recent", sessionSortRelevance: "Fuzzy"}[s.sortMode]
 	nameLabel := map[sessionNameFilter]string{sessionNameAll: "All", sessionNameNamed: "Named"}[s.nameFilter]
@@ -244,7 +244,7 @@ func sessionSelectorHeader(s *SessionSelectorComponent, width int) []string {
 		}
 		return []string{line1, sessionFg(color, widthx.TruncateToWidth(s.statusState.message, width, "…", false)), ""}
 	}
-	sep := sessionFg(th.Muted, " · ")
+	sep := sessionFg(th.Muted, tui.ActiveSymbols().Symbol("sep.dot"))
 	hint1 := sessionKeyHint(s, tui.KBInputTab, "scope") + sep + sessionFg(th.Muted, `re:<pattern> regex · "phrase" exact`)
 	pathState := "(off)"
 	if s.showPath {
@@ -965,7 +965,7 @@ func (s *SessionSelectorComponent) renderNode(node sessionDisplayNode, selected 
 	}
 	cursor := "  "
 	if selected {
-		cursor = sessionFg(th.Accent, "› ")
+		cursor = sessionFg(th.Accent, tui.ActiveSymbols().Symbol("picker.cursor")+" ")
 	}
 	available := width - 2 - widthx.VisibleWidth(prefix) - (widthx.VisibleWidth(rightPart) + 2)
 	styled := widthx.TruncateToWidth(message, max(10, available), "…", false)
@@ -1004,15 +1004,15 @@ func (s *SessionSelectorComponent) buildTreePrefix(node sessionDisplayNode) stri
 	parts := make([]string, 0, len(node.Ancestors)+1)
 	for _, cont := range node.Ancestors {
 		if cont {
-			parts = append(parts, "│  ")
+			parts = append(parts, tui.ActiveSymbols().Symbol("tree.vertical")+"  ")
 		} else {
 			parts = append(parts, "   ")
 		}
 	}
 	if node.IsLast {
-		parts = append(parts, "└─ ")
+		parts = append(parts, tui.ActiveSymbols().Symbol("tree.last")+" ")
 	} else {
-		parts = append(parts, "├─ ")
+		parts = append(parts, tui.ActiveSymbols().Symbol("tree.branch")+" ")
 	}
 	return strings.Join(parts, "")
 }

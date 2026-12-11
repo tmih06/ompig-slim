@@ -362,6 +362,7 @@ type settingsWire struct {
 	ExtensionsAutoUpgrade       *bool                   `json:"extensionsAutoUpgrade,omitempty"`
 	ExtensionsTypescriptRuntime *string                 `json:"extensionsTypescriptRuntime,omitempty"`
 	Theme                       *string                 `json:"theme,omitempty"`
+	SymbolPreset                string                  `json:"symbolPreset,omitempty"`
 	Compaction                  *CompactionSettingsJSON `json:"compaction,omitempty"`
 	BranchSummary               *branchSummaryWire      `json:"branchSummary,omitempty"`
 	Retry                       *RetrySettingsJSON      `json:"retry,omitempty"`
@@ -541,6 +542,9 @@ type Settings struct {
 	// Theme is the configured name. JSON and SettingsManager.SetTheme preserve explicitly empty values.
 	Theme      string `json:"theme,omitempty"`
 	themeEmpty bool   `json:"-"`
+	// SymbolPreset is the settings override for the theme's glyph table.
+	// Empty means the theme chooses; valid values are unicode, nerd-font and ascii.
+	SymbolPreset string `json:"symbolPreset,omitempty"`
 	// emptyStrings records which of defaultProvider, defaultModel, shellPath, shellCommandPrefix and externalEditor the file holds as an empty string: Pi writes and keeps
 	// those keys (a defined value), where the plain string fields cannot tell "" from absent.
 	emptyStrings emptyStringSet
@@ -986,6 +990,7 @@ func cloneSettings(s Settings) Settings {
 		HideThinkingBlock:              s.HideThinkingBlock,
 		hideThinkingBlockSet:           s.hideThinkingBlockSet,
 		Theme:                          s.Theme,
+		SymbolPreset:                   s.SymbolPreset,
 		themeEmpty:                     s.themeEmpty,
 		themeNonString:                 s.themeNonString,
 		ShellPath:                      s.ShellPath,
@@ -1083,6 +1088,7 @@ func (s Settings) MarshalJSON() ([]byte, error) {
 		ExtensionsAutoUpgrade:       s.ExtensionsAutoUpgrade,
 		ExtensionsTypescriptRuntime: s.ExtensionsTypescriptRuntime,
 		Theme:                       s.themeSetting(),
+		SymbolPreset:                s.SymbolPreset,
 		Compaction:                  s.Compaction,
 		Retry:                       s.Retry,
 		ShellPath:                   optionalString(s.ShellPath, s.emptyStrings.shellPath),
@@ -1231,6 +1237,7 @@ func (s *Settings) UnmarshalJSON(data []byte) error {
 	if w.Theme != nil {
 		s.Theme = *w.Theme
 	}
+	s.SymbolPreset = w.SymbolPreset
 	s.Compaction = w.Compaction
 	if w.BranchSummary != nil {
 		s.BranchSummary = &BranchSummaryConfig{}
@@ -2943,6 +2950,18 @@ func (sm *SettingsManager) GetWarnings() WarningSettings {
 	})
 }
 
+// GetSymbolPreset returns the canonical configured glyph preset, or "" when no
+// settings layer overrides the theme. Invalid stored values are inert rather
+// than making the rest of settings unreadable.
+func (sm *SettingsManager) GetSymbolPreset() tui.SymbolPreset {
+	raw := readMerged(sm, func(s *Settings) string { return s.SymbolPreset })
+	preset, ok := tui.NormalizeSymbolPreset(raw)
+	if raw == "" || !ok {
+		return ""
+	}
+	return preset
+}
+
 // ─── Setters (all persist to global settings) ─────────────────────────────────
 
 // SetDefaultProvider sets the default provider.
@@ -3006,6 +3025,18 @@ func (sm *SettingsManager) SetTheme(theme string) error {
 		s.themeEmpty = theme == ""
 		s.themeNonString = false
 	})
+}
+
+// SetSymbolPreset stores the glyph preset override. An empty value clears the
+// override so the active theme's symbols section chooses again.
+func (sm *SettingsManager) SetSymbolPreset(preset tui.SymbolPreset) error {
+	if preset != "" {
+		if _, ok := tui.NormalizeSymbolPreset(string(preset)); !ok {
+			return fmt.Errorf("invalid symbol preset %q", preset)
+		}
+	}
+	canonical, _ := tui.NormalizeSymbolPreset(string(preset))
+	return sm.UpdateGlobal(func(s *Settings) { s.SymbolPreset = string(canonical) })
 }
 
 // SetDefaultThinkingLevel sets the default thinking level.
@@ -3781,6 +3812,9 @@ func mergeSettings(global, project Settings) Settings {
 		m.Theme = project.Theme
 		m.themeEmpty = project.themeEmpty
 		m.themeNonString = project.themeNonString
+	}
+	if project.SymbolPreset != "" {
+		m.SymbolPreset = project.SymbolPreset
 	}
 	if project.ShellPath != "" || project.emptyStrings.shellPath {
 		m.ShellPath, m.emptyStrings.shellPath = project.ShellPath, project.emptyStrings.shellPath

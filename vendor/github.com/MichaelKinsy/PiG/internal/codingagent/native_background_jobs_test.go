@@ -178,7 +178,7 @@ func TestBackgroundJobSpinnerAdvancesOncePerRefresh(t *testing.T) {
 }
 
 func TestFooterStatsShowBackgroundJobsGuide(t *testing.T) {
-	text := widthx.StripTerminalSequences(footerStats(footerData{jobs: 2, jobsRunning: 1, autoCompactEnabled: true}))
+	text := widthx.StripTerminalSequences(footerStats(footerData{jobs: 2, jobsRunning: 1, autoCompactEnabled: true}, tui.ActiveSymbols()))
 	if !strings.Contains(text, "2 background jobs · 1 running ↓") {
 		t.Fatalf("footer does not guide Down to the background job tree: %q", text)
 	}

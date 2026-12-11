@@ -36,7 +36,7 @@ func optionalPalette(t *testing.T, name string) *Theme {
 // TestOptionalPalettesLoad ensures every optional palette resolves every UI token.
 func TestOptionalPalettesLoad(t *testing.T) {
 	paths, err := filepath.Glob(filepath.Join(filepath.Dir(optionalThemePath(t, "titanium")), "*.json"))
-	if err != nil || len(paths) != 100 {
+	if err != nil || len(paths) != 101 {
 		t.Fatalf("palettes=%d, err=%v", len(paths), err)
 	}
 	for _, path := range paths {
@@ -51,6 +51,16 @@ func TestOptionalPalettesLoad(t *testing.T) {
 				theme.Fg(token.Name, "x")
 			}
 		}
+	}
+}
+
+func TestNerdFontPaletteSelectsSymbols(t *testing.T) {
+	theme := optionalPalette(t, "dark-terminal-nerd")
+	if theme.Symbols == nil || theme.Symbols.ThemePreset() != SymbolPresetNerdFont {
+		t.Fatalf("symbols preset = %#v", theme.Symbols)
+	}
+	if !UsesPrivateUse(theme.Symbols.Icon("model")) {
+		t.Fatalf("model icon is not a Nerd Font private-use glyph: %q", theme.Symbols.Icon("model"))
 	}
 }
 

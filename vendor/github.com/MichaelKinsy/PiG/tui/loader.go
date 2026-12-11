@@ -14,9 +14,6 @@ import (
 // ["", ...text.render(width)]. The text content is the styled indicator
 // (spinner frame + space) concatenated with the styled message.
 
-// DefaultSpinnerFrames is the Braille spinner used by upstream.
-var DefaultSpinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
-
 // DefaultLoaderIntervalMs is upstream's DEFAULT_INTERVAL_MS.
 const DefaultLoaderIntervalMs = 80
 
@@ -116,9 +113,16 @@ func (l *Loader) stopAnimation() {
 	}
 }
 
+func (l *Loader) activeFramesLocked() []string {
+	if l.IndicatorVerbatim {
+		return l.Frames
+	}
+	return ActiveSymbols().ActivityFrames()
+}
+
 func (l *Loader) restartAnimation() {
 	l.stopAnimation()
-	if len(l.Frames) <= 1 {
+	if len(l.activeFramesLocked()) <= 1 {
 		return
 	}
 	interval := time.Duration(l.IntervalMs) * time.Millisecond
@@ -142,7 +146,7 @@ func (l *Loader) restartAnimation() {
 					return
 				default:
 				}
-				l.Frame = (l.Frame + 1) % len(l.Frames)
+				l.Frame = (l.Frame + 1) % len(l.activeFramesLocked())
 				l.updateDisplay()
 				l.invalidatable.Invalidate()
 				l.mu.Unlock()
@@ -218,7 +222,7 @@ func (l *Loader) SetIndicator(indicator *LoaderIndicatorOptions) {
 }
 
 func (l *Loader) setIndicatorLocked(indicator *LoaderIndicatorOptions) {
-	frames := DefaultSpinnerFrames
+	frames := ActiveSymbols().ActivityFrames()
 	l.IndicatorVerbatim = indicator != nil
 	l.IntervalMs = DefaultLoaderIntervalMs
 	if indicator != nil {
@@ -259,10 +263,11 @@ func (l *Loader) Tick() {
 }
 
 func (l *Loader) renderedIndicator() string {
-	if len(l.Frames) == 0 {
+	frames := l.activeFramesLocked()
+	if len(frames) == 0 {
 		return ""
 	}
-	frame := l.Frames[l.Frame%len(l.Frames)]
+	frame := frames[l.Frame%len(frames)]
 	if l.spinnerColorFn != nil && !l.IndicatorVerbatim {
 		return l.spinnerColorFn(frame)
 	}

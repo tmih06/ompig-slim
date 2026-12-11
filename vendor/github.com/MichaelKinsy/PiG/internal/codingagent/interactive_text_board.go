@@ -111,15 +111,17 @@ func (v *textBoard) CapturesViewportInput() bool { return true }
 
 func (v *textBoard) Render(width int) []string {
 	if width < 6 {
-		return []string{widthx.TruncateToWidth(v.name, max(1, width), "…", false)}
+		return []string{widthx.TruncateToWidth(v.name, max(1, width), tui.ActiveSymbols().Ellipsis(), false)}
 	}
 	theme := tui.ActiveTheme()
+	symbols := tui.SymbolsForWidth(width)
+	box := symbols.Box()
 	border := func(s string) string { return theme.Fg("border", s) }
 	inner := width - 4
 	rows := max(1, max(textBoardChrome+2, v.height())-textBoardChrome)
 
 	row := func(text string) string {
-		return border("│ ") + widthx.TruncateToWidth(text, inner, "…", true) + border(" │")
+		return border(box.Vertical+" ") + widthx.TruncateToWidth(text, inner, symbols.Ellipsis(), true) + border(" "+box.Vertical)
 	}
 	if v.framed == nil || v.framedWidth != width || v.framedTheme != theme {
 		text := v.lines(inner)
@@ -134,7 +136,7 @@ func (v *textBoard) Render(width int) []string {
 	v.scroll = min(v.scroll, max(0, v.total-rows))
 
 	lines := make([]string, 0, rows+textBoardChrome)
-	lines = append(lines, border("╭"+strings.Repeat("─", width-2)+"╮"))
+	lines = append(lines, border(box.TopLeft+strings.Repeat(box.Horizontal, width-2)+box.TopRight))
 	visible := v.framed[v.scroll:min(v.total, v.scroll+rows)]
 	lines = append(lines, visible...)
 	for range rows - len(visible) {
@@ -143,12 +145,12 @@ func (v *textBoard) Render(width int) []string {
 	// The position leads so a narrow screen clips the keys, not where you are.
 	hint := textBoardHint(v.refresh != nil)
 	if v.total > rows {
-		hint = strconv.Itoa(min(v.total, v.scroll+rows)) + "/" + strconv.Itoa(v.total) + " · " + hint
+		hint = strconv.Itoa(min(v.total, v.scroll+rows)) + "/" + strconv.Itoa(v.total) + tui.ActiveSymbols().Symbol("sep.dot") + hint
 	}
 	lines = append(lines,
-		border("├"+strings.Repeat("─", width-2)+"┤"),
+		border(box.TeeRight+strings.Repeat(box.Horizontal, width-2)+box.TeeLeft),
 		row(theme.Fg("dim", hint)),
-		border("╰"+strings.Repeat("─", width-2)+"╯"))
+		border(box.BottomLeft+strings.Repeat(box.Horizontal, width-2)+box.BottomRight))
 	return lines
 }
 

@@ -647,6 +647,7 @@ func (t *TreeList) flatten(n TreeNode, parentID string, parentMultipleChildren b
 
 // buildTreePrefix renders the connector and gutter cells. Fold and active-path markers are composed by Render.
 func buildTreePrefix(displayIndent int, showConnector, isLast bool, gutters []gutterInfo) string {
+	symbols := ActiveSymbols()
 	if displayIndent <= 0 {
 		// Top-level row in single-root case: no leading prefix.
 		return ""
@@ -660,7 +661,7 @@ func buildTreePrefix(displayIndent int, showConnector, isLast bool, gutters []gu
 	for level := range displayIndent {
 		if g, ok := gutterAt(gutters, level); ok {
 			if g.show {
-				b.WriteString("│  ")
+				b.WriteString(symbols.Symbol("tree.vertical") + "  ")
 			} else {
 				b.WriteString("   ")
 			}
@@ -668,9 +669,9 @@ func buildTreePrefix(displayIndent int, showConnector, isLast bool, gutters []gu
 		}
 		if level == connectorPosition {
 			if isLast {
-				b.WriteString("└─ ")
+				b.WriteString(symbols.Symbol("tree.last") + " ")
 			} else {
-				b.WriteString("├─ ")
+				b.WriteString(symbols.Symbol("tree.branch") + " ")
 			}
 			continue
 		}
@@ -1143,7 +1144,7 @@ func (t *TreeList) renderTreeList(width int) []string {
 		if isSelected {
 			// Space inside the accent span, mirroring upstream's
 			// `theme.fg("accent", "› ")`.
-			cursor = fg(ActiveTheme().Accent, "› ")
+			cursor = fg(ActiveTheme().Accent, ActiveSymbols().Symbol("picker.cursor")+" ")
 		}
 
 		// Fold marker. When the row's connector is
@@ -1162,7 +1163,7 @@ func (t *TreeList) renderTreeList(width int) []string {
 		}
 		foldMarker := ""
 		if folded && !r.showConnector {
-			foldMarker = fg(ActiveTheme().Accent, "⊞ ")
+			foldMarker = fg(ActiveTheme().Accent, ActiveSymbols().Symbol("tree.folded")+" ")
 		}
 
 		// User-set branch label and optional inline timestamp.
@@ -1194,7 +1195,7 @@ func (t *TreeList) renderTreeList(width int) []string {
 		// survives.
 		pathMarker := ""
 		if t.activePathIds[r.id] {
-			pathMarker = fg(ActiveTheme().Accent, "• ")
+			pathMarker = fg(ActiveTheme().Accent, ActiveSymbols().Symbol("picker.active")+" ")
 		}
 		prefixPart := fg(ActiveTheme().Dim, prefix) + foldMarker + pathMarker
 		label := t.rowLabel(r)
@@ -1304,14 +1305,15 @@ func swapConnectorMiddle(prefix string, folded, foldable bool) string {
 	// The connector occupies runes[len-3..len-1]: e.g. `└`, `─`, ` `.
 	// Confirm rune len-2 is the dash before swapping (defensive
 	// against future prefix-grid changes).
-	if runes[len(runes)-2] != '─' {
+	symbols := ActiveSymbols()
+	if horizontal := []rune(symbols.Symbol("tree.horizontal")); len(horizontal) != 1 || runes[len(runes)-2] != horizontal[0] {
 		return prefix
 	}
 	switch {
 	case folded:
-		runes[len(runes)-2] = '⊞'
+		runes[len(runes)-2] = []rune(symbols.Symbol("tree.folded"))[0]
 	case foldable:
-		runes[len(runes)-2] = '⊟'
+		runes[len(runes)-2] = []rune(symbols.Symbol("tree.unfolded"))[0]
 	}
 	return string(runes)
 }
@@ -1665,11 +1667,12 @@ func compactTreeHelpKeys(keys []string) string {
 	return prefixes[0] + strings.Join(suffixes, "/")
 }
 
-// treeHelpLines mirrors upstream TreeHelp.render: " · "-joined help items
+// treeHelpLines mirrors upstream TreeHelp.render: separator-joined help items
 // packed into width-limited rows behind a two-space indent, in muted color.
 func treeHelpLines(width int) []string {
 	availableWidth := max(1, width)
-	const indent, separator = "  ", " · "
+	const indent = "  "
+	separator := ActiveSymbols().Symbol("sep.dot")
 	var lines []string
 	flush := func(line string) {
 		lines = append(lines, widthx.WrapTextWithAnsi(strings.TrimRight(line, " "), availableWidth)...)

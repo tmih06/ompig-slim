@@ -68,3 +68,9 @@ are retained in vendor/github.com/MichaelKinsy/PiG/ai/omp_catalog_data/manifest.
 The optional theme palettes in themes/*.json are copied from
 oh-my-pi's packages/tui/src/theme/defaults.json (MIT). The upstream copyright
 and permission notice are reproduced in LICENSE.
+
+The glyph names, preset assignments, file-type icon mapping, and spinner data in
+vendor/github.com/MichaelKinsy/PiG/tui/symbols.json are translated from
+can1357/oh-my-pi's packages/tui/src/theme/data/symbols.json at commit
+e72481be4275d2151a5fff7580d8d7eaf5b0cdec (MIT). The upstream copyright and
+permission notice are reproduced in LICENSE.

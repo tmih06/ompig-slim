@@ -145,12 +145,14 @@ func TestRenderCardStatusMarkers(t *testing.T) {
 	rows := renderCard(t, d, true)
 	joined := strings.Join(rows, "\n")
 
+	checked := tui.ActiveSymbols().Symbol("checkbox.checked")
+	unchecked := tui.ActiveSymbols().Symbol("checkbox.unchecked")
 	for _, want := range []string{
-		symCheckboxChecked + " did it",     // completed: checked box
-		symCheckboxUnchecked + " doing it", // in progress
-		symCheckboxUnchecked + " waiting (blocked: needs a decision)",
-		symCheckboxUnchecked + " gave up", // dropped: unchecked, struck through
-		symCheckboxUnchecked + " todo",    // pending
+		checked + " did it",     // completed: checked box
+		unchecked + " doing it", // in progress
+		unchecked + " waiting (blocked: needs a decision)",
+		unchecked + " gave up", // dropped: unchecked, struck through
+		unchecked + " todo",    // pending
 	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("card should contain %q, got:\n%s", want, joined)
@@ -158,7 +160,7 @@ func TestRenderCardStatusMarkers(t *testing.T) {
 	}
 	// A dropped task must not read as completed, so it may not use the checked box.
 	for _, row := range rows {
-		if strings.Contains(row, "gave up") && strings.Contains(row, symCheckboxChecked) {
+		if strings.Contains(row, "gave up") && strings.Contains(row, checked) {
 			t.Fatalf("dropped task must not use the checked box: %q", row)
 		}
 	}

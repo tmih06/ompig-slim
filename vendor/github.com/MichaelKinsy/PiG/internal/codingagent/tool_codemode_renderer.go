@@ -171,17 +171,21 @@ func codemodeRenderResult(result extension.AgentToolResult, options extension.To
 			icon := ""
 			switch call.Status {
 			case "running":
-				icon = codemodeFg("warning", "…")
+				icon = codemodeFg("warning", tui.ActiveSymbols().Ellipsis())
 			case "ok":
-				icon = codemodeFg("success", "✓")
+				icon = codemodeFg("success", tui.ActiveSymbols().Symbol("status.check"))
 			case "error":
-				icon = codemodeFg("error", "✗")
+				icon = codemodeFg("error", tui.ActiveSymbols().Symbol("status.cross"))
 			case "cancelled":
-				icon = codemodeFg("muted", "⊘")
+				icon = codemodeFg("muted", tui.ActiveSymbols().Symbol("status.cancelled"))
 			}
 			args := call.Args
 			if !options.Expanded && jsstring.Length(args) > codemodeCollapsedArgs {
-				args = jsstring.Slice(args, 0, codemodeCollapsedArgs-3) + "..."
+				ellipsis := "..."
+				if tui.ActiveSymbols().Preset() == tui.SymbolPresetNerdFont {
+					ellipsis = tui.ActiveSymbols().Ellipsis()
+				}
+				args = jsstring.Slice(args, 0, codemodeCollapsedArgs-3) + ellipsis
 			}
 			line := icon + " " + codemodeFg("toolTitle", call.Name)
 			if args != "" {

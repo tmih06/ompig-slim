@@ -564,13 +564,13 @@ func (d *UsageDashboardComponent) statusGlyph(status ai.UsageStatus) string {
 	theme := ActiveTheme()
 	switch status {
 	case ai.UsageStatusExhausted:
-		return theme.Fg(string(ThemeColorError), UsageGlyphError)
+		return theme.Fg(string(ThemeColorError), ActiveSymbols().Symbol("status.error"))
 	case ai.UsageStatusWarning:
-		return theme.Fg(string(ThemeColorWarning), UsageGlyphWarning)
+		return theme.Fg(string(ThemeColorWarning), ActiveSymbols().Symbol("status.warning"))
 	case ai.UsageStatusOK:
-		return theme.Fg(string(ThemeColorSuccess), UsageGlyphSuccess)
+		return theme.Fg(string(ThemeColorSuccess), ActiveSymbols().Symbol("status.success"))
 	}
-	return theme.Fg(string(ThemeColorDim), UsageGlyphInfo)
+	return theme.Fg(string(ThemeColorDim), ActiveSymbols().Symbol("status.info"))
 }
 
 func miniBar(fraction *float64, status ai.UsageStatus, width int) string {
@@ -881,7 +881,7 @@ func (d *UsageDashboardComponent) renderCardsGrid(innerWidth int) []string {
 			names = append(names, card.Name)
 		}
 		lines = append(lines, clipRow(
-			theme.Fg(string(ThemeColorSuccess), UsageGlyphSuccess)+" "+
+			theme.Fg(string(ThemeColorSuccess), ActiveSymbols().Symbol("status.success"))+" "+
 				theme.Fg(string(ThemeColorDim), "untouched: "+strings.Join(names, " · ")), innerWidth))
 	}
 	return lines

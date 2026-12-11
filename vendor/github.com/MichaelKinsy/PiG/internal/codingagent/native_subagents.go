@@ -111,23 +111,26 @@ func subagentElapsed(r subagents.Record) string {
 	return fmt.Sprintf("%dm%ds", int(d.Minutes()), int(d.Seconds())%60)
 }
 
-var subagentSpinners = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
-
 func subagentIcon(r subagents.Record) string {
 	theme := tui.ActiveTheme()
+	symbols := tui.ActiveSymbols()
 	switch r.Status {
 	case "running":
-		return theme.Fg("accent", subagentSpinners[time.Now().UnixMilli()/100%10])
+		frames := symbols.ActivityFrames()
+		if len(frames) == 0 {
+			return ""
+		}
+		return theme.Fg("accent", frames[time.Now().UnixMilli()/100%int64(len(frames))])
 	case "queued":
-		return theme.Fg("muted", "◦")
+		return theme.Fg("muted", symbols.Symbol("status.queued"))
 	case "completed":
-		return theme.Fg("success", "✓")
+		return theme.Fg("success", symbols.Symbol("status.check"))
 	case "steered":
-		return theme.Fg("warning", "✓")
+		return theme.Fg("warning", symbols.Symbol("status.check"))
 	case "stopped":
-		return theme.Fg("dim", "■")
+		return theme.Fg("dim", symbols.Symbol("status.stopped"))
 	}
-	return theme.Fg("error", "✗")
+	return theme.Fg("error", symbols.Symbol("status.cross"))
 }
 func subagentName(r subagents.Record) string {
 	name := subagentIdentity(r)
@@ -193,20 +196,20 @@ func subagentStats(r subagents.Record, s subagents.Settings) string {
 			signals = append(signals, theme.Fg(color, fmt.Sprintf("%.0f%%", percent))+theme.GetFgAnsi("dim"))
 		}
 		if r.Compactions > 0 {
-			signals = append(signals, fmt.Sprintf("⇊%d", r.Compactions))
+			signals = append(signals, fmt.Sprintf("%s%d", tui.ActiveSymbols().Symbol("agent.compact"), r.Compactions))
 		}
 		if len(signals) > 0 {
-			tokens += " (" + strings.Join(signals, " · ") + ")"
+			tokens += " (" + strings.Join(signals, tui.ActiveSymbols().Symbol("sep.dot")) + ")"
 		}
 		parts = append(parts, tokens)
 	}
 	if s.ShowCost && r.Cost > 0 {
 		parts = append(parts, fmt.Sprintf("$%.4f", r.Cost))
 	}
-	return strings.Join(append(parts, subagentElapsed(r)), " · ")
+	return strings.Join(append(parts, subagentElapsed(r)), tui.ActiveSymbols().Symbol("sep.dot"))
 }
 func clampAgentLine(s string, width int) string {
-	return widthx.TruncateToWidth(s, max(1, width), "…", false)
+	return widthx.TruncateToWidth(s, max(1, width), tui.ActiveSymbols().Ellipsis(), false)
 }
 
 func (m *InteractiveMode) agentTreeRecords() ([]subagents.Record, subagents.Settings) {
@@ -298,15 +301,17 @@ func (m *InteractiveMode) agentTreeIndex(rows []subagents.Record) int {
 
 func (m *InteractiveMode) agentRecordLines(r subagents.Record, s subagents.Settings, width int) []string {
 	theme := tui.ActiveTheme()
-	lines := []string{theme.Fg("dim", "├─ ") + subagentIcon(r) + " " + m.subagentRow(r) + "  " + theme.Fg("muted", r.Description) + theme.Fg("dim", " · "+subagentStats(r, s))}
+	symbols := tui.SymbolsForWidth(width)
+	separator := symbols.Symbol("sep.dot")
+	lines := []string{theme.Fg("dim", symbols.Symbol("tree.branch")+" ") + subagentIcon(r) + " " + m.subagentRow(r) + "  " + theme.Fg("muted", r.Description) + theme.Fg("dim", separator+subagentStats(r, s))}
 	if r.Status == "running" {
 		activity := r.Activity
 		if activity == "" {
-			activity = "thinking…"
+			activity = "thinking" + symbols.Ellipsis()
 		}
-		lines = append(lines, theme.Fg("dim", "│    ⎿  "+activity))
+		lines = append(lines, theme.Fg("dim", symbols.Symbol("tree.vertical")+"    "+symbols.Symbol("tree.summaryHook")+"  "+activity))
 		if thinking := subagentThinkingPreview(m.subagentManager(), r.ID); thinking != "" {
-			lines = append(lines, theme.Fg("dim", "│       ")+subagentThinkingLine(thinking, max(1, width-10)))
+			lines = append(lines, theme.Fg("dim", symbols.Symbol("tree.vertical")+"       ")+subagentThinkingLine(thinking, max(1, width-10)))
 		}
 	}
 	return lines
@@ -370,36 +375,38 @@ func (w *nativeAgentTree) Render(width int) []string {
 		start--
 	}
 	theme := tui.ActiveTheme()
-	lines := []string{theme.Fg("accent", "● Agents")}
+	lines := []string{theme.Fg("accent", tui.ActiveSymbols().Symbol("status.enabled")+" Agents")}
 	if start > 0 {
-		lines = append(lines, theme.Fg("dim", fmt.Sprintf("├─ … %d above", start)))
+		lines = append(lines, theme.Fg("dim", fmt.Sprintf("%s %s %d above", tui.ActiveSymbols().Symbol("tree.branch"), tui.ActiveSymbols().Ellipsis(), start)))
 	}
 	for i, group := range groups {
 		for j, line := range group {
 			prefix := "  "
 			if start+i == selected && j == 0 {
-				prefix = theme.Fg("accent", "›") + " "
+				prefix = theme.Fg("accent", tui.ActiveSymbols().Symbol("picker.cursor")) + " "
 			}
 			lines = append(lines, prefix+line)
 		}
 	}
 	below := len(rows) - end
 	if below > 0 {
-		lines = append(lines, theme.Fg("dim", fmt.Sprintf("└─ … %d below", below)))
+		lines = append(lines, theme.Fg("dim", fmt.Sprintf("%s %s %d below", tui.ActiveSymbols().Symbol("tree.last"), tui.ActiveSymbols().Ellipsis(), below)))
 	} else {
 		for i := len(lines) - 1; i > 0; i-- {
-			if strings.Contains(lines[i], "├─") {
-				lines[i] = strings.Replace(lines[i], "├─", "└─", 1)
+			symbols := tui.ActiveSymbols()
+			branch, last, vertical := symbols.Symbol("tree.branch"), symbols.Symbol("tree.last"), symbols.Symbol("tree.vertical")
+			if strings.Contains(lines[i], branch) {
+				lines[i] = strings.Replace(lines[i], branch, last, 1)
 				for tail := i + 1; tail < len(lines); tail++ {
-					if strings.Contains(widthx.StripTerminalSequences(lines[tail]), "│") {
-						lines[tail] = strings.Replace(lines[tail], "│", " ", 1)
+					if strings.Contains(widthx.StripTerminalSequences(lines[tail]), vertical) {
+						lines[tail] = strings.Replace(lines[tail], vertical, " ", 1)
 					}
 				}
 				break
 			}
 		}
 	}
-	lines = append(lines, theme.Fg("dim", "↑/↓ select · enter inspect · esc close"))
+	lines = append(lines, theme.Fg("dim", tui.ActiveSymbols().Symbol("nav.arrowUp")+"/"+tui.ActiveSymbols().Symbol("nav.arrowDown")+" select"+tui.ActiveSymbols().Symbol("sep.dot")+"enter inspect"+tui.ActiveSymbols().Symbol("sep.dot")+"esc close"))
 	for i := range lines {
 		lines[i] = clampAgentLine(lines[i], width)
 	}

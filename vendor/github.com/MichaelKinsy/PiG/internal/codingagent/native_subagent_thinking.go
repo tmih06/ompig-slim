@@ -62,7 +62,7 @@ func subagentThinkingLine(text string, width int) string {
 		return ""
 	}
 	if columns := widthx.VisibleWidth(text); columns > width {
-		text = "…" + widthx.SliceByColumn(text, columns-width+1, width-1, false)
+		text = tui.ActiveSymbols().Ellipsis() + widthx.SliceByColumn(text, columns-width+1, width-1, false)
 	}
 	return tui.ActiveTheme().Fg("thinkingText", tui.ChalkItalic(text))
 }

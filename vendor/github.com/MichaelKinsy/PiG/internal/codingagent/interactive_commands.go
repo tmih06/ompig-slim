@@ -981,6 +981,10 @@ func (m *InteractiveMode) buildSlashContext(ctx context.Context) *SlashContext {
 				if m.statusLine != nil {
 					m.statusLine.SetAutoCompactEnabled(value == "true")
 				}
+			case "symbol-preset":
+				if m.tuiInst != nil {
+					m.tuiInst.Invalidate()
+				}
 			case "theme":
 				m.themeState.currentThemeSetting.Store(&value)
 				m.applyThemeFromSettings(ctx)

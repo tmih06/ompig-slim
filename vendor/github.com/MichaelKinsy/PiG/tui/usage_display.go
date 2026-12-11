@@ -646,15 +646,6 @@ func ActiveAccountLabel(active *ai.UsageActiveAccount) string {
 
 // ─── Status presentation ─────────────────────────────────────────────────────
 
-// Usage status glyphs used by the board and report.
-const (
-	UsageGlyphSuccess = "✔"
-	UsageGlyphError   = "✘"
-	UsageGlyphWarning = "⚠"
-	UsageGlyphInfo    = "ⓘ"
-	UsageGlyphPending = "⏳"
-)
-
 // StatusColorToken maps a quota status to its theme foreground token.
 func StatusColorToken(status ai.UsageStatus) string {
 	switch status {

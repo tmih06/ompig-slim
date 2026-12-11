@@ -1,0 +1,518 @@
+package tui
+
+import (
+	_ "embed"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"golang.org/x/term"
+)
+
+// The glyph vocabulary and Nerd Font assignments translate can1357/oh-my-pi's
+// packages/tui/src/theme/data/symbols.json (MIT). ompig-slim names the opt-in
+// preset "nerd-font"; oh-my-pi's legacy spelling "nerd" remains an input alias.
+//
+//go:embed symbols.json
+var symbolsJSON []byte
+
+// SymbolPreset is one glyph vocabulary. Unicode is the default and is the only
+// preset whose ordinary output contains no private-use terminal-font glyphs.
+type SymbolPreset string
+
+const (
+	SymbolPresetUnicode  SymbolPreset = "unicode"
+	SymbolPresetNerdFont SymbolPreset = "nerd-font"
+	SymbolPresetASCII    SymbolPreset = "ascii"
+)
+
+// AvailableSymbolPresets is the canonical settings order.
+func AvailableSymbolPresets() []SymbolPreset {
+	return []SymbolPreset{SymbolPresetUnicode, SymbolPresetNerdFont, SymbolPresetASCII}
+}
+
+// NormalizeSymbolPreset accepts the canonical names, the oh-my-pi legacy
+// "nerd" alias, and explicit off spellings (which mean the Unicode default).
+func NormalizeSymbolPreset(value string) (SymbolPreset, bool) {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case string(SymbolPresetUnicode), "off", "none", "default":
+		return SymbolPresetUnicode, true
+	case string(SymbolPresetNerdFont), "nerd", "nerdfont", "nerd_font":
+		return SymbolPresetNerdFont, true
+	case string(SymbolPresetASCII):
+		return SymbolPresetASCII, true
+	default:
+		return "", false
+	}
+}
+
+type symbolDataFile struct {
+	Presets  map[SymbolPreset]map[string]string `json:"presets"`
+	Spinners map[SymbolPreset]struct {
+		Status   []string `json:"status"`
+		Activity []string `json:"activity"`
+	} `json:"spinners"`
+	Languages           map[string]string `json:"languages"`
+	CommandIcons        map[string]string `json:"commandIcons"`
+	LanguageBrandColors map[string]string `json:"languageBrandColors"`
+}
+
+var builtinSymbols = func() symbolDataFile {
+	var data symbolDataFile
+	if err := json.Unmarshal(symbolsJSON, &data); err != nil {
+		panic(err)
+	}
+	return data
+}()
+
+// SpinnerFramesOverride is a theme's symbols.spinnerFrames value. A flat JSON
+// array fills both Status and Activity; an object may fill either one.
+type SpinnerFramesOverride struct {
+	Status   []string
+	Activity []string
+}
+
+// UnmarshalJSON accepts either a non-empty string array or an object with
+// non-empty status/activity string arrays.
+func (o *SpinnerFramesOverride) UnmarshalJSON(data []byte) error {
+	var frames []string
+	if err := json.Unmarshal(data, &frames); err == nil {
+		o.Status = append([]string(nil), frames...)
+		o.Activity = append([]string(nil), frames...)
+		return nil
+	}
+	var object struct {
+		Status   []string `json:"status"`
+		Activity []string `json:"activity"`
+	}
+	if err := json.Unmarshal(data, &object); err != nil {
+		return err
+	}
+	o.Status = append([]string(nil), object.Status...)
+	o.Activity = append([]string(nil), object.Activity...)
+	return nil
+}
+
+// ThemeSymbolsJSON is the symbols section of a theme file.
+type ThemeSymbolsJSON struct {
+	Preset        string                 `json:"preset,omitempty"`
+	Overrides     map[string]string      `json:"overrides,omitempty"`
+	SpinnerFrames *SpinnerFramesOverride `json:"spinnerFrames,omitempty"`
+}
+
+func cloneThemeSymbolsJSON(in *ThemeSymbolsJSON) *ThemeSymbolsJSON {
+	if in == nil {
+		return nil
+	}
+	out := *in
+	out.Overrides = make(map[string]string, len(in.Overrides))
+	for key, value := range in.Overrides {
+		out.Overrides[key] = value
+	}
+	if in.SpinnerFrames != nil {
+		frames := *in.SpinnerFrames
+		frames.Status = append([]string(nil), in.SpinnerFrames.Status...)
+		frames.Activity = append([]string(nil), in.SpinnerFrames.Activity...)
+		out.SpinnerFrames = &frames
+	}
+	return &out
+}
+
+// BoxGlyphs is one box-drawing vocabulary.
+type BoxGlyphs struct {
+	TopLeft, TopRight, BottomLeft, BottomRight string
+	Horizontal, Vertical                       string
+	TeeDown, TeeUp, TeeLeft, TeeRight, Cross   string
+}
+
+// ThemeSymbols resolves the active preset, a theme's per-key overrides, and
+// its spinner frames through one table. The effective preset is read when a
+// glyph is requested, so changing the settings override applies to a live TUI
+// without rebuilding cached components.
+type ThemeSymbols struct {
+	themePreset                  SymbolPreset
+	overrides                    map[string]string
+	statusFrames, activityFrames []string
+	forcedPreset                 SymbolPreset
+}
+
+// NewThemeSymbols resolves a theme file's symbols section.
+func NewThemeSymbols(config *ThemeSymbolsJSON) *ThemeSymbols {
+	preset := SymbolPresetUnicode
+	if config != nil && config.Preset != "" {
+		if parsed, ok := NormalizeSymbolPreset(config.Preset); ok {
+			preset = parsed
+		}
+	}
+	symbols := &ThemeSymbols{
+		themePreset: preset,
+		overrides:   make(map[string]string),
+	}
+	if config == nil {
+		return symbols
+	}
+	for key, value := range config.Overrides {
+		if _, known := builtinSymbols.Presets[SymbolPresetUnicode][key]; known {
+			symbols.overrides[key] = value
+			continue
+		}
+		if _, known := builtinSymbols.Presets[SymbolPresetNerdFont][key]; known {
+			symbols.overrides[key] = value
+		}
+	}
+	if config.SpinnerFrames != nil {
+		symbols.statusFrames = append([]string(nil), config.SpinnerFrames.Status...)
+		symbols.activityFrames = append([]string(nil), config.SpinnerFrames.Activity...)
+	}
+	return symbols
+}
+
+var settingsSymbolPreset atomic.Pointer[SymbolPreset]
+
+// SetSymbolPresetOverride installs the process-wide settings override. An
+// empty or invalid value clears it. Environment variables still outrank this
+// settings value for one process invocation.
+func SetSymbolPresetOverride(value string) {
+	preset, ok := NormalizeSymbolPreset(value)
+	if value == "" || !ok {
+		settingsSymbolPreset.Store(nil)
+		return
+	}
+	settingsSymbolPreset.Store(&preset)
+}
+
+// SymbolPresetOverride reports the explicit non-theme selection: first the
+// process environment, then the live settings value.
+func SymbolPresetOverride() (SymbolPreset, bool) {
+	for _, name := range []string{"OMPIG_SYMBOL_PRESET", "PIG_SYMBOL_PRESET"} {
+		if value, present := os.LookupEnv(name); present {
+			if preset, ok := NormalizeSymbolPreset(value); ok {
+				return preset, true
+			}
+		}
+	}
+	if override := settingsSymbolPreset.Load(); override != nil {
+		return *override, true
+	}
+	return "", false
+}
+
+// dumbTerminalCannotUseNerdFont reports the explicit low-capability terminal
+// case. Nerd Font mode is an opt-in visual enhancement, so a dumb terminal gets
+// the ASCII compatibility vocabulary even when configuration asks for it.
+func dumbTerminalCannotUseNerdFont() bool {
+	return strings.EqualFold(strings.TrimSpace(os.Getenv("TERM")), "dumb")
+}
+
+// narrowSymbolWidth is the point at which icon prefixes stop being an
+// enhancement and start consuming the columns their labels need. Only the
+// opt-in Nerd Font preset is demoted; the default Unicode rendering is left
+// byte-identical at every width.
+const narrowSymbolWidth = 32
+
+func (s *ThemeSymbols) configuredPreset() SymbolPreset {
+	if s == nil {
+		return SymbolPresetUnicode
+	}
+	if s.forcedPreset != "" {
+		return s.forcedPreset
+	}
+	if preset, ok := SymbolPresetOverride(); ok {
+		return preset
+	}
+	return s.themePreset
+}
+
+// ThemePreset is the preset selected by the theme before a settings or
+// environment override and terminal fallback. A theme without symbols selects Unicode.
+func (s *ThemeSymbols) ThemePreset() SymbolPreset {
+	if s == nil {
+		return SymbolPresetUnicode
+	}
+	return s.themePreset
+}
+
+// Preset is the effective preset before width-specific demotion.
+func (s *ThemeSymbols) Preset() SymbolPreset {
+	preset := s.configuredPreset()
+	if preset == SymbolPresetNerdFont && dumbTerminalCannotUseNerdFont() {
+		return SymbolPresetASCII
+	}
+	return preset
+}
+
+// ForWidth applies terminal-width fallback. Unicode and ASCII are already
+// width-safe, so only an opted-in Nerd Font table is demoted in a very narrow
+// terminal.
+func (s *ThemeSymbols) ForWidth(width int) *ThemeSymbols {
+	if s == nil || width <= 0 || width >= narrowSymbolWidth || s.Preset() != SymbolPresetNerdFont {
+		return s
+	}
+	narrow := *s
+	narrow.forcedPreset = SymbolPresetUnicode
+	return &narrow
+}
+
+var terminalSymbolWidthAt atomic.Int64
+var terminalSymbolWidthValue atomic.Int32
+
+// terminalSymbolWidth reads the real terminal width for legacy glyph helpers
+// that predate width-aware components. It is cached briefly so a frame does
+// not pay one ioctl per glyph.
+func terminalSymbolWidth() int {
+	now := time.Now().UnixNano()
+	if width := terminalSymbolWidthValue.Load(); width != 0 && now-terminalSymbolWidthAt.Load() < int64(50*time.Millisecond) {
+		return int(width)
+	}
+	width, _, err := term.GetSize(int(os.Stdout.Fd()))
+	if err != nil || width <= 0 {
+		width = envTerminalSize("COLUMNS", 80)
+	}
+	terminalSymbolWidthValue.Store(int32(width))
+	terminalSymbolWidthAt.Store(now)
+	return width
+}
+
+// ActiveSymbols is the glyph table of the active theme. Widthless legacy
+// surfaces still get narrow-terminal fallback from the real terminal size;
+// width-aware renderers should use SymbolsForWidth instead.
+func ActiveSymbols() *ThemeSymbols {
+	theme := ActiveTheme()
+	if theme == nil || theme.Symbols == nil {
+		return NewThemeSymbols(nil).ForWidth(terminalSymbolWidth())
+	}
+	return theme.Symbols.ForWidth(terminalSymbolWidth())
+}
+
+// SymbolsForWidth is ActiveSymbols with narrow-terminal fallback applied.
+func SymbolsForWidth(width int) *ThemeSymbols { return ActiveSymbols().ForWidth(width) }
+
+func (s *ThemeSymbols) table() map[string]string {
+	preset := s.Preset()
+	if table, ok := builtinSymbols.Presets[preset]; ok {
+		return table
+	}
+	return builtinSymbols.Presets[SymbolPresetUnicode]
+}
+
+// Symbol returns one glyph by dotted key. Unknown keys render empty rather
+// than leaking a fallback glyph into a layout that did not ask for one.
+func (s *ThemeSymbols) Symbol(key string) string {
+	if s == nil {
+		return ""
+	}
+	value, overridden := s.overrides[key]
+	if !overridden {
+		value = s.table()[key]
+	}
+	if s.Preset() != SymbolPresetNerdFont && UsesPrivateUse(value) {
+		value = s.table()[key]
+		if UsesPrivateUse(value) {
+			return ""
+		}
+	}
+	return value
+}
+
+// Decorated reports whether the user explicitly selected a non-default glyph
+// vocabulary. Unicode is deliberately undecorated in legacy chrome so the
+// default rendering remains byte-identical; ASCII and Nerd Font are opt-in
+// alternatives and may decorate it.
+func (s *ThemeSymbols) Decorated() bool { return s.Preset() != SymbolPresetUnicode }
+
+// OptInSymbol resolves key only for an explicitly decorated vocabulary. It
+// lets a surface offer richer icons in ASCII/Nerd Font mode without changing
+// the Unicode default.
+func (s *ThemeSymbols) OptInSymbol(key string) string {
+	if !s.Decorated() {
+		return ""
+	}
+	return s.Symbol(key)
+}
+
+// OptInIcon is OptInSymbol for an icon name.
+func (s *ThemeSymbols) OptInIcon(name string) string {
+	if !s.Decorated() {
+		return ""
+	}
+	return s.Icon(name)
+}
+
+// Icon resolves a short icon name through icon.*, cmd.*, and the shared
+// command-icon aliases, matching oh-my-pi's vocabulary.
+func (s *ThemeSymbols) Icon(name string) string {
+	if s == nil {
+		return ""
+	}
+	if value := s.Symbol(name); value != "" {
+		return value
+	}
+	if value := s.Symbol("icon." + name); value != "" {
+		return value
+	}
+	if value := s.Symbol("cmd." + name); value != "" {
+		return value
+	}
+	if key, ok := builtinSymbols.CommandIcons[name]; ok {
+		return s.Symbol(key)
+	}
+	return ""
+}
+
+var toolIconKeys = func() map[string]string {
+	keys := map[string]string{}
+	for key := range builtinSymbols.Presets[SymbolPresetNerdFont] {
+		if !strings.HasPrefix(key, "tool.") {
+			continue
+		}
+		name := strings.TrimPrefix(key, "tool.")
+		folded := strings.NewReplacer("-", "", "_", "", " ", "").Replace(strings.ToLower(name))
+		keys[folded] = name
+	}
+	return keys
+}()
+
+// OptInToolIcon is ToolIcon only for an explicitly decorated vocabulary. It
+// keeps the default Unicode tool chrome free of icons OMP never drew there.
+func (s *ThemeSymbols) OptInToolIcon(name string) string {
+	if !s.Decorated() {
+		return ""
+	}
+	return s.ToolIcon(name)
+}
+
+// ToolIcon resolves the per-tool identity glyph. Unknown tools have no icon.
+func (s *ThemeSymbols) ToolIcon(name string) string {
+	if s == nil {
+		return ""
+	}
+	trimmed := strings.TrimSpace(name)
+	if value := s.Symbol("tool." + trimmed); value != "" {
+		return value
+	}
+	folded := strings.NewReplacer("-", "", "_", "", " ", "").Replace(strings.ToLower(trimmed))
+	if canonical, ok := toolIconKeys[folded]; ok {
+		return s.Symbol("tool." + canonical)
+	}
+	return ""
+}
+
+// LanguageKey maps a language, extension, or file-type name to its lang.* suffix.
+func LanguageKey(language string) string {
+	return builtinSymbols.Languages[strings.ToLower(strings.TrimSpace(language))]
+}
+
+// LangIcon returns the file-type icon for a language or extension name.
+func (s *ThemeSymbols) LangIcon(language string) string {
+	if s == nil {
+		return ""
+	}
+	key := LanguageKey(language)
+	if key == "" {
+		return s.Symbol("lang.default")
+	}
+	return s.Symbol("lang." + key)
+}
+
+// FileIcon returns the file-type icon for path. Directory callers should pass
+// an empty base name or use Icon("folder") explicitly.
+func (s *ThemeSymbols) FileIcon(path string) string {
+	base := strings.ToLower(filepath.Base(path))
+	if base == "dockerfile" || strings.HasPrefix(base, "dockerfile.") {
+		return s.LangIcon("dockerfile")
+	}
+	ext := strings.TrimPrefix(filepath.Ext(base), ".")
+	if ext == "" {
+		return s.LangIcon("")
+	}
+	return s.LangIcon(ext)
+}
+
+// LanguageBrandColor is the brand color associated with a lang.* suffix, when
+// the symbol data names one.
+func LanguageBrandColor(language string) string {
+	return builtinSymbols.LanguageBrandColors[LanguageKey(language)]
+}
+
+// SpinnerFrames returns the status spinner frames.
+func (s *ThemeSymbols) SpinnerFrames() []string {
+	if s == nil {
+		return builtinSymbols.Spinners[SymbolPresetUnicode].Status
+	}
+	if len(s.statusFrames) > 0 {
+		return s.safeFrames(s.statusFrames, builtinSymbols.Spinners[SymbolPresetUnicode].Status)
+	}
+	return builtinSymbols.Spinners[s.Preset()].Status
+}
+
+// ActivityFrames returns the lower-impact activity spinner frames.
+func (s *ThemeSymbols) ActivityFrames() []string {
+	if s == nil {
+		return builtinSymbols.Spinners[SymbolPresetUnicode].Activity
+	}
+	if len(s.activityFrames) > 0 {
+		return s.safeFrames(s.activityFrames, builtinSymbols.Spinners[SymbolPresetUnicode].Activity)
+	}
+	return builtinSymbols.Spinners[s.Preset()].Activity
+}
+
+func (s *ThemeSymbols) safeFrames(frames, fallback []string) []string {
+	if s.Preset() == SymbolPresetNerdFont {
+		return frames
+	}
+	safe := make([]string, 0, len(frames))
+	for _, frame := range frames {
+		if !UsesPrivateUse(frame) {
+			safe = append(safe, frame)
+		}
+	}
+	if len(safe) == 0 {
+		return fallback
+	}
+	return safe
+}
+
+// Ellipsis is the truncation marker for the active vocabulary. Unicode and
+// Nerd Font use the single-cell ellipsis; ASCII falls back to three dots.
+func (s *ThemeSymbols) Ellipsis() string {
+	if value := s.Symbol("text.ellipsis"); value != "" {
+		return value
+	}
+	return "…"
+}
+
+func (s *ThemeSymbols) box(corners string) BoxGlyphs {
+	return BoxGlyphs{
+		TopLeft: s.Symbol(corners + ".topLeft"), TopRight: s.Symbol(corners + ".topRight"),
+		BottomLeft: s.Symbol(corners + ".bottomLeft"), BottomRight: s.Symbol(corners + ".bottomRight"),
+		Horizontal: s.Symbol(corners + ".horizontal"), Vertical: s.Symbol(corners + ".vertical"),
+		TeeDown: s.Symbol("boxSharp.teeDown"), TeeUp: s.Symbol("boxSharp.teeUp"),
+		TeeLeft: s.Symbol("boxSharp.teeLeft"), TeeRight: s.Symbol("boxSharp.teeRight"),
+		Cross: s.Symbol("boxSharp.cross"),
+	}
+}
+
+// Box returns rounded box glyphs.
+func (s *ThemeSymbols) Box() BoxGlyphs { return s.box("boxRound") }
+
+// SharpBox returns square box glyphs.
+func (s *ThemeSymbols) SharpBox() BoxGlyphs { return s.box("boxSharp") }
+
+// UsesPrivateUse reports whether text contains a Unicode private-use glyph.
+func UsesPrivateUse(text string) bool {
+	for _, r := range text {
+		if IsPrivateUseRune(r) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsPrivateUseRune reports the basic and supplementary private-use areas used
+// by patched terminal fonts.
+func IsPrivateUseRune(r rune) bool {
+	return r >= 0xE000 && r <= 0xF8FF || r >= 0xF0000 && r <= 0xFFFFD || r >= 0x100000 && r <= 0x10FFFD
+}

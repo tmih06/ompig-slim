@@ -1646,7 +1646,7 @@ func (h *ModelHub) roleBody(width, height int) []string {
 		selected := i == h.cursor
 		cursor := " "
 		if selected && !h.sidebarFocus {
-			cursor = fg(th.Accent, "❯")
+			cursor = fg(th.Accent, ActiveSymbols().Symbol("nav.cursor"))
 		}
 		line := ""
 		switch row.kind {
@@ -1901,7 +1901,7 @@ func (h *ModelHub) Render(width int) []string {
 				}
 				cursor := " "
 				if index == h.side && h.sidebarFocus {
-					cursor = fg(th.Accent, "❯")
+					cursor = fg(th.Accent, ActiveSymbols().Symbol("nav.cursor"))
 				}
 				label := SanitizeModelText(e.label)
 				if index == h.side {

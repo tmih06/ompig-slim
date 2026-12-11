@@ -27,6 +27,18 @@ func themeColorsSchema() *Schema {
 		Opt{"additionalProperties", colorValue("Additional color token understood by another client")})
 }
 
+func themeSymbolsSchema() *Schema {
+	frames := Array(String(), Opt{"minItems", 1}, D("Spinner frame strings"))
+	return Object([]Prop{
+		Optional("preset", Union(literals("unicode", "nerd-font", "nerd", "ascii"), D("Glyph vocabulary selected by this theme"))),
+		Optional("overrides", Record(String(), D("Per-key glyph overrides from the theme symbol table"))),
+		Optional("spinnerFrames", Union([]*Schema{
+			frames,
+			Object([]Prop{Optional("status", frames), Optional("activity", frames)}, Opt{"additionalProperties", false}),
+		}, D("Spinner frames, either one array for both families or per-family arrays"))),
+	}, D("Glyph table preset, overrides and spinner frames"), Opt{"additionalProperties", false})
+}
+
 func themeJSONSchema() *Schema {
 	return Object([]Prop{
 		Optional("$schema", String(D("JSON schema reference"))),
@@ -34,6 +46,7 @@ func themeJSONSchema() *Schema {
 		Optional("appearance", Union(literals("dark", "light"), D("Background the theme is designed for. Detected from the theme colors when omitted."))),
 		Optional("vars", Record(colorValue(""), D("Reusable color variables"))),
 		P("colors", themeColorsSchema()),
+		Optional("symbols", themeSymbolsSchema()),
 		Optional("export", Object([]Prop{
 			Optional("pageBg", colorValue("Page background color")),
 			Optional("cardBg", colorValue("Card/container background color")),

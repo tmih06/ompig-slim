@@ -292,14 +292,14 @@ func (s *AutoResetSelectorComponent) setAccounts(provider, tier, target string, 
 
 func checkbox(enabled bool) string {
 	if enabled {
-		return "☑"
+		return ActiveSymbols().Symbol("checkbox.checked")
 	}
-	return "☐"
+	return ActiveSymbols().Symbol("checkbox.unchecked")
 }
 
 func providerLabel(locked bool, label string) string {
 	if locked {
-		return "🔒 " + label
+		return ActiveSymbols().Symbol("chip.secret") + " " + label
 	}
 	return checkbox(false) + " " + label
 }

@@ -1234,7 +1234,11 @@ func (e *Editor) renderAutocomplete(width int) []string {
 	}
 	items := make([]SelectItem, len(e.autocompleteItems))
 	for i, item := range e.autocompleteItems {
-		items[i] = SelectItem{Value: item.Label, Label: item.Label, Description: item.Description}
+		label := item.Label
+		if item.filePath != "" {
+			label = fileSuggestionLabel(label, item.filePath, item.fileDir, width)
+		}
+		items[i] = SelectItem{Value: item.Label, Label: label, Description: item.Description}
 	}
 	var layout SelectListLayoutOptions
 	if strings.HasPrefix(e.autocompletePrefix, "/") {

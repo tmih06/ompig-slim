@@ -122,6 +122,10 @@ type Theme struct {
 	ExportCardBg string // hex string
 	ExportInfoBg string // hex string
 
+	// Symbols is this theme's authoritative glyph table: preset, per-key overrides,
+	// spinner frames, tool and file-type icons.
+	Symbols *ThemeSymbols
+
 	// Reset escapes.
 	BgClose string
 	Reset   string
