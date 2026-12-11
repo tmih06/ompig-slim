@@ -463,7 +463,8 @@ func (c *Client) syncFile(ctx context.Context, name string, changed *bool) error
 		return nil
 	}
 	if !known {
-		if remote.Data != nil && !sameDocument(local, remote.Data) {
+		switch {
+		case remote.Data != nil && !sameDocument(local, remote.Data):
 			if local != nil {
 				if err = replaceFile(c.statePath(name+".backup"), local); err != nil {
 					return err
@@ -477,12 +478,19 @@ func (c *Client) syncFile(ctx context.Context, name string, changed *bool) error
 			}
 			*changed = true
 			local = remote.Data
-		} else if remote.Data == nil && local != nil {
+		case remote.Data == nil && local != nil:
 			if err = c.request(ctx, "PUT", "/v1/items/"+url.PathEscape(name), remote.Revision, item{Data: local}, nil); err != nil {
 				return err
 			}
 			remote.Data = local
 			remote.Revision = localHash
+		case remote.Data != nil:
+			// Matching bytes can be the visible half of a prior write whose directory
+			// sync failed before ancestry was saved. Repeat that durability step before
+			// trusting the bytes as the first ancestor.
+			if err := privatefs.SyncDir(filepath.Dir(filepath.Join(c.dir, name))); err != nil {
+				return fmt.Errorf("sync adopted document directory: %w", err)
+			}
 		}
 	} else {
 		localChanged := localHash != state.Local
