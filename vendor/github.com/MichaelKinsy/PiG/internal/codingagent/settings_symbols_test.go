@@ -92,3 +92,38 @@ func TestSyncSymbolPresetOverrideUsesReloadedMergedSettings(t *testing.T) {
 		t.Fatalf("reloaded live preset = %q", got)
 	}
 }
+
+func TestApplySymbolPresetSettingHonorsProjectPrecedence(t *testing.T) {
+	tui.SetSymbolPresetOverride("")
+	t.Cleanup(func() { tui.SetSymbolPresetOverride("") })
+	cwd := t.TempDir()
+	agentDir := t.TempDir()
+	projectDir := filepath.Join(cwd, ".pi")
+	if err := os.MkdirAll(projectDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(projectDir, "settings.json"), []byte(`{"symbolPreset":"ascii"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sm := NewSettingsManager(cwd, agentDir)
+	if err := applySymbolPresetSetting(sm, tui.SymbolPresetNerdFont); err != nil {
+		t.Fatal(err)
+	}
+	if got := sm.GetSymbolPreset(); got != tui.SymbolPresetASCII {
+		t.Fatalf("merged project preset = %q", got)
+	}
+	if got := tui.NewThemeSymbols(nil).Preset(); got != tui.SymbolPresetASCII {
+		t.Fatalf("live preset bypassed project precedence: %q", got)
+	}
+	raw, err := os.ReadFile(filepath.Join(agentDir, "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored map[string]any
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		t.Fatal(err)
+	}
+	if got := stored["symbolPreset"]; got != "nerd-font" {
+		t.Fatalf("global symbolPreset = %v in %s", got, raw)
+	}
+}
