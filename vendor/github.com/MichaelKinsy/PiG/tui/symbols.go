@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"golang.org/x/term"
+
+	"github.com/MichaelKinsy/PiG/tui/widthx"
 )
 
 // The glyph vocabulary and Nerd Font assignments translate can1357/oh-my-pi's
@@ -298,6 +300,19 @@ func (s *ThemeSymbols) table() map[string]string {
 	return builtinSymbols.Presets[SymbolPresetUnicode]
 }
 
+func structuralSymbolKey(key string) bool {
+	switch key {
+	case "tree.horizontal", "tree.folded", "tree.unfolded":
+		return true
+	default:
+		return strings.HasPrefix(key, "boxRound.") || strings.HasPrefix(key, "boxSharp.")
+	}
+}
+
+func validStructuralSymbol(value string) bool {
+	return widthx.VisibleWidth(value) == 1
+}
+
 // Symbol returns one glyph by dotted key. Unknown keys render empty rather
 // than leaking a fallback glyph into a layout that did not ask for one.
 func (s *ThemeSymbols) Symbol(key string) string {
@@ -307,6 +322,12 @@ func (s *ThemeSymbols) Symbol(key string) string {
 	value, overridden := s.overrides[key]
 	if !overridden {
 		value = s.table()[key]
+	}
+	if structuralSymbolKey(key) && !validStructuralSymbol(value) {
+		value = builtinSymbols.Presets[SymbolPresetUnicode][key]
+		if !validStructuralSymbol(value) {
+			return ""
+		}
 	}
 	if s.Preset() != SymbolPresetNerdFont && UsesPrivateUse(value) {
 		value = s.table()[key]

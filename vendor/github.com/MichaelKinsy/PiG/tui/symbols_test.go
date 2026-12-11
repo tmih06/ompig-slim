@@ -342,3 +342,48 @@ func TestSelectListCursorWidthIsStableAcrossPresets(t *testing.T) {
 		}
 	}
 }
+
+func TestStructuralSymbolOverridesFallBackUnlessSingleCell(t *testing.T) {
+	resetSymbolPresetState(t)
+	symbols := NewThemeSymbols(&ThemeSymbolsJSON{Overrides: map[string]string{
+		"tree.folded":         "",
+		"tree.unfolded":       "wide",
+		"tree.horizontal":     "══",
+		"boxRound.horizontal": "══",
+	}})
+	if got := symbols.Symbol("tree.folded"); got != "⊞" {
+		t.Fatalf("empty tree folded fallback = %q", got)
+	}
+	if got := symbols.Symbol("tree.unfolded"); got != "⊟" {
+		t.Fatalf("wide tree unfolded fallback = %q", got)
+	}
+	if got := symbols.Symbol("tree.horizontal"); got != "─" {
+		t.Fatalf("wide tree horizontal fallback = %q", got)
+	}
+	if got := symbols.Box().Horizontal; got != "─" {
+		t.Fatalf("wide box horizontal fallback = %q", got)
+	}
+}
+
+func TestThemeFileRejectsNonSingleCellStructuralOverrides(t *testing.T) {
+	raw, err := builtinThemes.ReadFile("theme_dark.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var theme map[string]any
+	if err := json.Unmarshal(raw, &theme); err != nil {
+		t.Fatal(err)
+	}
+	theme["symbols"] = map[string]any{"overrides": map[string]any{"tree.folded": ""}}
+	data, err := json.Marshal(theme)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "bad-structural-symbols.json")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadThemeFromPath(path, TerminalColorModeTrueColor); err == nil || !strings.Contains(err.Error(), "exactly one terminal cell") {
+		t.Fatalf("structural override error = %v", err)
+	}
+}

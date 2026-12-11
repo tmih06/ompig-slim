@@ -356,8 +356,13 @@ func checkThemeSymbols(errs *themeSchemaErrors, value any) {
 			errs.add(themeSchemaError{path: "/symbols/overrides", message: "must be object"})
 		} else {
 			for key, glyph := range record {
-				if _, isString := glyph.(string); !isString {
+				text, isString := glyph.(string)
+				if !isString {
 					errs.add(themeSchemaError{path: "/symbols/overrides/" + key, message: "must be string"})
+					continue
+				}
+				if structuralSymbolKey(key) && !validStructuralSymbol(text) {
+					errs.add(themeSchemaError{path: "/symbols/overrides/" + key, message: "must occupy exactly one terminal cell"})
 				}
 			}
 		}
