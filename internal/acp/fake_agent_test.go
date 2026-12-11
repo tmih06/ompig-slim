@@ -53,7 +53,7 @@ type fakeAgent struct {
 	replies        map[string]chan json.RawMessage
 	cwds           map[string]string
 	sessions       int
-	prompts        sync.WaitGroup
+	prompts        []chan struct{}
 	wedged         bool
 	sessionFailure bool
 }
@@ -89,7 +89,9 @@ func runFakeAgent(in io.Reader, out io.Writer) {
 		}
 		agent.handle(msg)
 	}
-	agent.prompts.Wait()
+	for _, done := range agent.prompts {
+		<-done
+	}
 }
 
 // send writes one frame. The bridge closing the pipe is how a fake agent is
@@ -174,10 +176,14 @@ func (a *fakeAgent) handle(msg rpcMessage) {
 		a.mu.Lock()
 		cancelled := a.cancel[session]
 		a.mu.Unlock()
-		a.prompts.Add(1)
+		done := make(chan struct{})
+		a.prompts = append(a.prompts, done)
 		go func() {
-			defer a.prompts.Done()
 			a.prompt(msg.ID, session, params, cancelled)
+			close(done)
+			if os.Getenv("ACP_FAKE_EXIT_WITH_BACKLOG") == "1" {
+				os.Exit(0)
+			}
 		}()
 	default:
 		a.send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "error": map[string]any{"code": -32601, "message": "unknown"}})
@@ -292,6 +298,14 @@ func (a *fakeAgent) prompt(id json.RawMessage, session string, params map[string
 		}
 		a.update(session, map[string]any{"sessionUpdate": "agent_thought_chunk", "content": map[string]any{"type": "text", "text": "thinking"}})
 		a.update(session, map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "ECHO" + label + profile + ": " + text}})
+		if os.Getenv("ACP_FAKE_EXIT_WITH_BACKLOG") == "1" {
+			noise := strings.Repeat("{}\n", 1024)
+			for range 32 {
+				if _, err := fmt.Fprint(os.Stdout, noise); err != nil {
+					return
+				}
+			}
+		}
 		a.reply(id, map[string]any{"stopReason": "end_turn"})
 	}
 }

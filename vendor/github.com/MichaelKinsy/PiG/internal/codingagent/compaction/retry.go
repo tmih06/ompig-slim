@@ -11,6 +11,7 @@ package compaction
 
 import (
 	"context"
+	"errors"
 
 	"github.com/MichaelKinsy/PiG/ai"
 )
@@ -37,7 +38,7 @@ func completeSimpleWithRetries(ctx context.Context, policy *ai.RetryPolicy, call
 			abortedInCall = true
 			return ai.AssistantMessage{StopReason: ai.StopReasonAborted}, nil
 		}
-		message := ai.AssistantMessage{StopReason: ai.StopReasonError, ErrorMessage: callErr.Error()}
+		message := ai.AssistantMessage{StopReason: ai.StopReasonError, ErrorMessage: callErr.Error(), ReplayUnsafe: errors.Is(callErr, errReplayUnsafe)}
 		ai.RecordProviderFailure(&message, callErr)
 		return message, nil
 	}, policy, callbacks)
@@ -55,4 +56,16 @@ func completeSimpleWithRetries(ctx context.Context, policy *ai.RetryPolicy, call
 		return "", nil, callErr
 	}
 	return text, usage, nil
+}
+
+// errReplayUnsafe marks a failure after hidden side effects. The sentinel never
+// reaches user-facing text; errors.Is only uses it to stop outer retries.
+var errReplayUnsafe = errors.New("replay unsafe")
+
+type replayUnsafeError struct{ err error }
+
+func (e *replayUnsafeError) Error() string { return e.err.Error() }
+func (e *replayUnsafeError) Unwrap() error { return e.err }
+func (e *replayUnsafeError) Is(target error) bool {
+	return target == errReplayUnsafe
 }

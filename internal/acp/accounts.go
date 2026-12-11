@@ -479,8 +479,8 @@ func rollbackLocation(agentDir, harnessID, rel string) (string, bool) {
 }
 
 // rollbackProfileImport restores every replaced file from the transaction
-// backup, removes files the failed import added, then removes the backup. It
-// deliberately leaves unknown runtime files alone.
+// backup and removes files the failed import added. The backup is removed only
+// after a complete restore. It deliberately leaves unknown runtime files alone.
 func rollbackProfileImport(profile accountProfile, backupRel string) error {
 	agentDir := profileAgentDir(profile)
 	harnessID := filepath.Base(filepath.Dir(profile.dir))
@@ -496,30 +496,48 @@ func rollbackProfileImport(profile accountProfile, backupRel string) error {
 	if err := json.Unmarshal(data, &manifest); err != nil {
 		return fmt.Errorf("parse rollback manifest: %w", err)
 	}
-	var result error
-	for _, entry := range manifest.Files {
+	restore := func(entry profileRollbackFile) error {
 		rel := filepath.Clean(filepath.FromSlash(entry.Rel))
 		if rel == "." || filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) || strings.Contains(rel, string(os.PathSeparator)+".."+string(os.PathSeparator)) {
-			result = errors.Join(result, fmt.Errorf("invalid rollback file %q", entry.Rel))
-			continue
+			return fmt.Errorf("invalid rollback file %q", entry.Rel)
 		}
 		dest := filepath.Join(profile.dir, rel)
 		if !entry.Present {
 			if err := os.Remove(dest); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				result = errors.Join(result, err)
+				return err
 			}
-			continue
+			return nil
 		}
 		data, err := readProfileFile(filepath.Join(backupDir, rel))
 		if err != nil {
-			result = errors.Join(result, err)
+			return err
+		}
+		return writePrivateFile(dest, data)
+	}
+	var result error
+	var stateEntry *profileRollbackFile
+	for i := range manifest.Files {
+		entry := &manifest.Files[i]
+		if filepath.Clean(filepath.FromSlash(entry.Rel)) == "state.json" {
+			stateEntry = entry
 			continue
 		}
-		if err := writePrivateFile(dest, data); err != nil {
+		if err := restore(*entry); err != nil {
 			result = errors.Join(result, err)
 		}
 	}
-	return errors.Join(result, removeProfileArtifact(agentDir, backupRel))
+	// Leave the failed import's transaction marker in place unless every file it
+	// replaced was restored; reconciliation can then finish the rollback instead
+	// of the backup becoming an untracked leftover.
+	if result == nil && stateEntry != nil {
+		result = restore(*stateEntry)
+	}
+	if result != nil {
+		// Keep the backup when any restore fails: it may be the only remaining
+		// copy of the pre-import credential files.
+		return result
+	}
+	return removeProfileArtifact(agentDir, backupRel)
 }
 
 func newAccountCredential(harnessID string, profile accountProfile, identity accountIdentity, importedAt string) ai.Credential {

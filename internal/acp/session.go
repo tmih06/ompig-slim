@@ -235,8 +235,19 @@ func (s *session) prompt(ctx context.Context, blocks []contentBlock) {
 		Prompt    []contentBlock `json:"prompt"`
 	}{s.id, blocks}
 	p.tasks.Add(1)
+	p.turnMu.Lock()
+	p.turns++
+	p.turnMu.Unlock()
 	go func() {
 		defer p.tasks.Done()
+		defer func() {
+			p.turnMu.Lock()
+			p.turns--
+			if p.turns == 0 {
+				p.turnsEmpty.Broadcast()
+			}
+			p.turnMu.Unlock()
+		}()
 		var response promptResponse
 		err := p.conn.call(turnCtx, "session/prompt", request, &response)
 		if err == nil {
@@ -323,7 +334,7 @@ func (s *session) awaitTool(ctx context.Context, id string, onUpdate func(toolTr
 		select {
 		case <-ctx.Done():
 			return snapshot, errors.Join(errOperationAborted, s.cancel())
-		case <-s.proc.exited:
+		case <-s.proc.unavailable:
 			return snapshot, s.proc.exitError()
 		case <-changed:
 		}

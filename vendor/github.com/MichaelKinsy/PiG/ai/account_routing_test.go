@@ -1100,6 +1100,33 @@ func TestStreamRoutesAllBlockedNamesTheSoonestQuotaReset(t *testing.T) {
 	}
 }
 
+func TestStreamRoutesAllBlockedUsesSharedACPQuotaReset(t *testing.T) {
+	key := keyOf("a")
+	store := newFakeAccountStore(accountInfo("acp-claude", key, true))
+	store.put("acp-claude", key, ai.Credential{Type: ai.CredentialOAuth})
+	now := time.Now()
+	router := ai.NewAccountRouter(store)
+	router.SetClock(func() time.Time { return now })
+	model := okModel("acp-claude", "claude-sonnet-4-6")
+	response := &ai.ProviderResponse{Status: 429, Headers: map[string]string{"retry-after": "2"}}
+	block := router.Fail(t.Context(), model, &store.accounts[0], "quota exhausted", response)
+	if block == nil || block.Scope != "" {
+		t.Fatalf("shared ACP quota block = %+v, want unscoped account block", block)
+	}
+
+	tried := 0
+	_, message := collectStream(t, router.StreamRoutes(t.Context(), model, ai.AccountRouteRequest{}, func(context.Context, ai.AccountSelection, ai.AccountObserve, bool) (*ai.AssistantMessageEventStream, error) {
+		tried++
+		return okStream(), nil
+	}))
+	if tried != 0 {
+		t.Fatalf("blocked account was attempted %d times", tried)
+	}
+	if message == nil || !strings.Contains(message.ErrorMessage, "Try again in 2s when the quota resets.") {
+		t.Fatalf("shared ACP quota reset missing from exhausted-pool message: %+v", message)
+	}
+}
+
 func TestStreamRoutesUsesTypedFailureCategory(t *testing.T) {
 	for _, code := range []string{"usage_limit_reached", "invalid_api_key", "permission_denied"} {
 		t.Run(code, func(t *testing.T) {

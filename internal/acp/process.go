@@ -28,20 +28,26 @@ func (l launch) String() string { return strings.Join(append([]string{l.path}, l
 // process is one running ACP agent. Its sessions share the connection; the
 // read loop routes session/update notifications to them in wire order.
 type process struct {
-	conn    *conn
-	cmd     *exec.Cmd
-	stdin   io.Closer
-	stdout  io.Closer
-	caps    agentCapabilities
-	stderr  *tailBuffer
-	exited  chan struct{}
-	exitErr error
+	conn        *conn
+	cmd         *exec.Cmd
+	stdin       io.Closer
+	stdout      io.Closer
+	caps        agentCapabilities
+	stderr      *tailBuffer
+	exited      chan struct{}
+	inputClosed chan struct{}
+	unavailable chan struct{}
+	exitMu      sync.Mutex
+	exitErr     error
 
 	mu       sync.Mutex
 	sessions map[string]*session
 	orphans  map[string][]sessionUpdate
 
-	tasks sync.WaitGroup
+	tasks      sync.WaitGroup
+	turnMu     sync.Mutex
+	turns      int
+	turnsEmpty *sync.Cond
 }
 
 // startProcess launches spec and completes the ACP handshake. The process lives
@@ -56,39 +62,67 @@ func startProcess(ctx context.Context, spec launch, cwd string) (*process, error
 	if err != nil {
 		return nil, fmt.Errorf("acp: stdin pipe: %w", err)
 	}
-	stdout, err := cmd.StdoutPipe()
+	stdout, stdoutWriter, err := os.Pipe()
 	if err != nil {
-		return nil, fmt.Errorf("acp: stdout pipe: %w", err)
+		closeErr := stdin.Close()
+		return nil, errors.Join(fmt.Errorf("acp: stdout pipe: %w", err), closeErr)
 	}
-	p := &process{cmd: cmd, stdin: stdin, stdout: stdout, stderr: &tailBuffer{limit: 4096}, exited: make(chan struct{}), sessions: map[string]*session{}, orphans: map[string][]sessionUpdate{}}
+	cmd.Stdout = stdoutWriter
+	p := &process{cmd: cmd, stdin: stdin, stdout: stdout, stderr: &tailBuffer{limit: 4096}, exited: make(chan struct{}), inputClosed: make(chan struct{}), unavailable: make(chan struct{}), sessions: map[string]*session{}, orphans: map[string][]sessionUpdate{}}
+	p.turnsEmpty = sync.NewCond(&p.turnMu)
 	cmd.Stderr = p.stderr
 	p.conn = newConn(stdin, p)
 	prepareHarnessProcessTree(cmd)
 	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("acp: start %s: %w", spec, err)
+		closeErr := errors.Join(stdin.Close(), stdout.Close(), stdoutWriter.Close())
+		return nil, errors.Join(fmt.Errorf("acp: start %s: %w", spec, err), closeErr)
+	}
+	if err := stdoutWriter.Close(); err != nil {
+		stopErr := stopStartedHarness(cmd)
+		closeErr := errors.Join(stdin.Close(), stdout.Close())
+		return nil, errors.Join(fmt.Errorf("acp: close harness stdout writer: %w", err), stopErr, closeErr)
 	}
 	if err := attachHarnessProcessTree(cmd); err != nil {
-		killErr := cmd.Process.Kill()
-		waitErr := cmd.Wait()
-		if errors.Is(killErr, os.ErrProcessDone) {
-			killErr = nil
-		}
-		// Once Kill succeeds, Wait's nonzero exit status is the expected result of
-		// that kill rather than another launch failure.
-		if killErr != nil {
-			err = errors.Join(err, killErr, waitErr)
-		}
-		return nil, fmt.Errorf("acp: prepare %s process tree: %w", spec, err)
+		stopErr := stopStartedHarness(cmd)
+		closeErr := errors.Join(stdin.Close(), stdout.Close())
+		return nil, errors.Join(fmt.Errorf("acp: prepare %s process tree: %w", spec, err), stopErr, closeErr)
 	}
 	p.tasks.Add(2)
 	go func() {
 		defer p.tasks.Done()
 		p.conn.serve(ctx, stdout)
+		close(p.inputClosed)
 	}()
 	go func() {
 		defer p.tasks.Done()
+		p.exitMu.Lock()
 		p.exitErr = cmd.Wait()
+		p.exitMu.Unlock()
 		close(p.exited)
+		// A final response can still be unread in the pipe when the harness exits.
+		// Give the protocol reader the EOF drain, but do not let a grandchild that
+		// inherited stdout make a dead harness look alive forever.
+		timer := time.NewTimer(500 * time.Millisecond)
+		defer timer.Stop()
+		select {
+		case <-p.inputClosed:
+		case <-timer.C:
+			if err := p.stdout.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+				p.exitMu.Lock()
+				p.exitErr = errors.Join(p.exitErr, err)
+				p.exitMu.Unlock()
+			}
+			<-p.inputClosed
+		}
+		// conn.serve can wake a prompt call and reach EOF before that prompt
+		// goroutine queues its terminal event. Wait for the handoff before
+		// callers treat the dead harness as the turn's result.
+		p.turnMu.Lock()
+		for p.turns > 0 {
+			p.turnsEmpty.Wait()
+		}
+		p.turnMu.Unlock()
+		close(p.unavailable)
 	}()
 	initCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
@@ -167,7 +201,9 @@ func (p *process) alive() bool {
 func (p *process) exitError() error {
 	select {
 	case <-p.exited:
+		p.exitMu.Lock()
 		reason := errors.Join(p.exitErr, p.conn.replyFailure())
+		p.exitMu.Unlock()
 		if reason != nil {
 			return fmt.Errorf("acp: harness exited: %w%s", reason, p.stderr.hint())
 		}
@@ -321,4 +357,19 @@ func (t *tailBuffer) hint() string {
 		}
 	}
 	return ""
+}
+
+// stopStartedHarness kills a process whose launch failed after Start. Once the
+// kill is delivered, the resulting nonzero Wait status is expected rather than
+// a second launch failure.
+func stopStartedHarness(cmd *exec.Cmd) error {
+	killErr := cmd.Process.Kill()
+	waitErr := cmd.Wait()
+	if errors.Is(killErr, os.ErrProcessDone) {
+		killErr = nil
+	}
+	if killErr != nil {
+		return errors.Join(killErr, waitErr)
+	}
+	return nil
 }

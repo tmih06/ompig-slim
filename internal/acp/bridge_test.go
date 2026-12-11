@@ -342,6 +342,31 @@ func TestRoutedAccountsUseSeparateHarnessProcesses(t *testing.T) {
 	}
 }
 
+func TestHarnessExitDrainsFinalReply(t *testing.T) {
+	spec := fakeLaunch()
+	spec.env = append(spec.env, "ACP_FAKE_EXIT_WITH_BACKLOG=1")
+	b := newBridge(harness{id: "fake", name: "Fake"}, spec, &rosterCache{})
+	t.Cleanup(func() {
+		if err := b.Close(); err != nil {
+			t.Errorf("close: %v", err)
+		}
+	})
+	model := roster{Models: []rosterModel{{ID: "m1"}}}.models("acp-fake")[0]
+	stream, err := b.stream(t.Context(), model, ai.NormalizeContext(ai.Context{Messages: []ai.Message{user("final answer", 1)}}), ai.StreamOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitCtx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	reply, err := stream.ResultContext(waitCtx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reply.StopReason != ai.StopReasonStop || !strings.Contains(textOf(reply), "final answer") {
+		t.Fatalf("final reply after harness exit = %+v", reply)
+	}
+}
+
 func TestCloseDoesNotWaitOnAGrandchildHoldingStdout(t *testing.T) {
 	b, pidFile, marker := startOrphanHarness(t)
 	done := make(chan error, 1)

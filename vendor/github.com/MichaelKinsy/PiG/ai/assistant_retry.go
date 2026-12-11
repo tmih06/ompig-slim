@@ -312,6 +312,9 @@ func sleepContext(ctx context.Context, delay time.Duration) error {
 // like a transient provider or transport error. It does not implement retry
 // policy; callers handle context overflow first.
 func IsRetryableAssistantError(message AssistantMessage) bool {
+	if message.ReplayUnsafe {
+		return false
+	}
 	if message.StopReason != StopReasonError || message.ErrorMessage == "" {
 		return false
 	}

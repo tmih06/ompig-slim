@@ -239,6 +239,50 @@ func TestFailedReimportRollbackRestoresTheExistingProfile(t *testing.T) {
 	}
 }
 
+func TestFailedReimportRollbackPreservesItsBackup(t *testing.T) {
+	home := fixtureHome(t)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CLAUDE_SECURESTORAGE_CONFIG_DIR", "")
+	agentDir := t.TempDir()
+	spec := harness{id: harnessClaude, name: "Claude Code"}
+	writeFixtureFile(t, filepath.Join(home, ".claude", ".credentials.json"), `{"claudeAiOauth":{"accessToken":"old-access","refreshToken":"old-refresh","accountUuid":"account-1"}}`)
+	first, err := importCurrentAccount(t.Context(), spec, profileRoot(agentDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := commitAccountProfile(t.Context(), agentDir, first); err != nil {
+		t.Fatal(err)
+	}
+
+	writeFixtureFile(t, filepath.Join(home, ".claude", ".credentials.json"), `{"claudeAiOauth":{"accessToken":"new-access","refreshToken":"new-refresh","accountUuid":"account-1"}}`)
+	second, err := importCurrentAccount(t.Context(), spec, profileRoot(agentDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile := profileForCredential(agentDir, second)
+	state, err := readAccountProfileState(profile.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backupDir := filepath.Join(agentDir, filepath.FromSlash(state.Backup))
+	if err := os.Remove(filepath.Join(backupDir, ".credentials.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := rollbackProfileImport(profile, state.Backup); err == nil {
+		t.Fatal("rollback without a backup credential file succeeded")
+	}
+	if _, err := os.Stat(filepath.Join(backupDir, "manifest.json")); err != nil {
+		t.Fatalf("failed rollback destroyed its backup: %v", err)
+	}
+	state, err = readAccountProfileState(profile.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Backup == "" {
+		t.Fatal("failed rollback closed its transaction marker before restoring every file")
+	}
+}
+
 func TestFailedFreshImportRollbackRemovesItsProfile(t *testing.T) {
 	home := fixtureHome(t)
 	t.Setenv("CLAUDE_CONFIG_DIR", "")

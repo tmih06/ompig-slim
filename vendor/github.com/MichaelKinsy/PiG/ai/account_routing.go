@@ -579,8 +579,15 @@ func (r *AccountRouter) quotaResetAt(ctx context.Context, model AnyModel, accoun
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	scope := AccountQuotaScope(model.ProviderID(), model.ModelID())
-	reset := r.localBlocks[model.ProviderID()][accountKeyOf(account.AccountKey)][scope].resetAt
+	scopes := append([]string{""}, AccountRequestBlockScopes(model.ProviderID(), model.ModelID())...)
+	blocks := r.localBlocks[model.ProviderID()][accountKeyOf(account.AccountKey)]
+	reset := int64(0)
+	for _, scope := range scopes {
+		block := blocks[scope]
+		if block.until == *until && block.resetAt > reset {
+			reset = block.resetAt
+		}
+	}
 	if reset <= r.nowMillis() || reset < *until {
 		return nil, nil
 	}

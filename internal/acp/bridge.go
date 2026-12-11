@@ -425,7 +425,7 @@ func (b *bridge) consume(ctx context.Context, conv *conversation, model *ai.Mode
 	w.replayUnsafe = continuation
 	sess := conv.sess
 	for {
-		event, err := sess.events.pop(ctx, sess.proc.exited)
+		event, err := sess.events.pop(ctx, sess.proc.unavailable)
 		if err != nil {
 			if ctx.Err() != nil {
 				w.diagnose("acp_cancel", b.interrupt(ctx, conv))
@@ -554,7 +554,7 @@ func (b *bridge) interrupt(ctx context.Context, conv *conversation) error {
 	wait, stop := context.WithTimeout(context.WithoutCancel(ctx), b.interruptTimeout)
 	defer stop()
 	for {
-		event, popErr := sess.events.pop(wait, sess.proc.exited)
+		event, popErr := sess.events.pop(wait, sess.proc.unavailable)
 		if popErr != nil {
 			return errors.Join(err, conv.reset(ctx))
 		}
@@ -622,7 +622,7 @@ func (b *bridge) runOneShot(ctx context.Context, sess *session, model *ai.Model,
 	}
 	sess.prompt(ctx, buildPrompt(history, users, preamble.String(), sess.proc.caps))
 	for {
-		event, err := sess.events.pop(ctx, sess.proc.exited)
+		event, err := sess.events.pop(ctx, sess.proc.unavailable)
 		if err != nil {
 			if ctx.Err() != nil {
 				return sessionEvent{}, err
