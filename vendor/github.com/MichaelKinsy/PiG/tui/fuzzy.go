@@ -28,7 +28,7 @@ type FuzzyText struct{ units []uint16 }
 
 // NewFuzzyText prepares text for Match.
 func NewFuzzyText(text string) FuzzyText {
-	return FuzzyText{units: jsstring.ToUTF16(jsstring.ToLower(text))}
+	return FuzzyText{units: jsstring.ToLowerUTF16(text)}
 }
 
 // FuzzyQuery is a query prepared for matching many texts: its lowercase UTF-16 units and those of its letter/digit swap.
@@ -40,10 +40,10 @@ type FuzzyQuery struct {
 // NewFuzzyQuery prepares query for Match.
 func NewFuzzyQuery(query string) FuzzyQuery {
 	q := jsstring.ToLower(query)
-	prepared := FuzzyQuery{units: jsstring.ToUTF16(q)}
+	prepared := FuzzyQuery{units: jsstring.ToLowerUTF16(q)}
 	// Letter/digit half swap (e.g. user types "5opus" wanting "opus5").
 	if swapped := swapAlphaDigit(q); swapped != "" {
-		prepared.swapped, prepared.hasSwap = jsstring.ToUTF16(swapped), true
+		prepared.swapped, prepared.hasSwap = jsstring.ToLowerUTF16(swapped), true
 	}
 	return prepared
 }
@@ -236,13 +236,17 @@ func FuzzyFilter[T any](items []T, query string, getText func(T) string) []T {
 		idx   int // for stable sort
 		score float64
 	}
+	queries := make([]FuzzyQuery, len(tokens))
+	for i, token := range tokens {
+		queries[i] = NewFuzzyQuery(token)
+	}
 	results := make([]scored, 0, len(items))
 	for i, it := range items {
-		text := getText(it)
+		text := NewFuzzyText(getText(it))
 		total := 0.0
 		ok := true
-		for _, tok := range tokens {
-			m := FuzzyMatchScore(tok, text)
+		for _, query := range queries {
+			m := text.Match(query)
 			if !m.Matches {
 				ok = false
 				break

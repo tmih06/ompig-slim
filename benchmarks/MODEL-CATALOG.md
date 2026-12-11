@@ -179,6 +179,58 @@ python3 scripts/measure-model-menu.py ./bin/ompig-slim --legacy-settings --runs 
 python3 scripts/measure-model-menu.py ./bin/ompig-slim --stale-cycle --runs 1
 ```
 
+## Interactive assignment-input optimization
+
+Measured on this checkout's Linux amd64 Xeon Devin host, Go 1.27.4, before and
+after the December 2026 assignment-input optimization. The browser cases use
+the complete warmed bundled catalog and the manager case composes every visible
+provider. Before samples were taken at the parent revision with the same row
+set; after microbenchmark medians are of three 500 ms runs, while before
+microbenchmarks are the recorded 100-iteration browser/sidebar and 20-iteration
+catalog samples. They are host-specific comparisons, not universal latency promises.
+
+| Path | Before | After | Allocated bytes/op before → after | Allocations/op before → after |
+| --- | ---: | ---: | ---: | ---: |
+| Full browser alternating search | 5.84 ms | 1.11 ms | 2,753,887 → 933,904 | 30,217 → 13,423 |
+| Provider-sidebar ordering/count pass | 7.91 ms | 1.35 ms | 2,276,690 → 862,255 | 46,373 → 14,143 |
+| Hub catalog composition, warmed | 63.16 ms | 18.59 ms | 42,629,352 → 42,636,792 | 628,361 → 628,384 |
+| First `/model` display, offline fixture | 423 ms median | 282 ms median | not measured | not measured |
+| Reopen `/model`, same process | 85.5 ms median | 44.6 ms median | not measured | not measured |
+
+Attribution:
+
+- `tui/fuzzy.go:FuzzyFilter` prepares each query token once instead of
+  rebuilding it for every catalog row; ASCII text lowercases directly into
+  UTF-16 units. This removes repeated conversion work without changing the
+  fuzzy scoring oracle.
+- `tui/model_browser.go:filter` keeps the sorted catalog while only the query's
+  characters change. Ranking still runs for data/role/MRU changes and for the
+  empty↔search mode transition, because only that mode affects role rank and
+  separator placement. Cost: one bounded ordering-state bit per browser.
+- `tui/model_hub.go:matchCounts` scores a row once per query and projects that
+  into provider/recent/all counts. The old comparator rescanned the catalog for
+  every provider comparison, so sidebar ordering cost grew with both catalog
+  and provider count. Cost: one per-query count map, invalidated on reload.
+- `internal/codingagent/interactive_model_hub_runtime.go:hubCatalogItems`
+  composes independent providers concurrently, bounded at eight workers. Wall
+  time falls while allocated bytes stay flat; the cost is a larger transient
+  parallel heap during composition.
+- `internal/codingagent/interactive_model_hub_runtime.go:start` composes the
+  refreshed snapshot on the refresh worker and publishes it atomically on the
+  UI loop. Catalog composition no longer appears as a multi-frame input/render
+  stall after background discovery. Cost: composition can overlap another
+  refresh's CPU work, though publication remains serialized on the owner loop.
+
+Not applied:
+
+- Process-lifetime hub snapshot caching (*hypothesis*): could remove reopen
+  composition entirely, but auth, account, extension-provider, disabled-provider,
+  and catalog invalidation need one generationed ownership contract first.
+- Decoding only the initially visible providers (*measured largest remaining
+  cost*): locked-provider row counts and role/fallback facts currently require
+  the complete roster, so lazy composition needs a count/index contract rather
+  than omitting rows.
+
 ## Reproduce
 
 Use the repository's isolated canonical GOPATH setup (populated by `make check`)
