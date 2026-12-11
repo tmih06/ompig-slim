@@ -58,7 +58,7 @@ func TestLoginPersistsLocalConnection(t *testing.T) {
 	if slices.Contains(SharedFiles, connectionFile) {
 		t.Fatal("bootstrap secret would be uploaded")
 	}
-	connected, err := Connect(context.Background(), a.dir)
+	connected, err := connect(context.Background(), a.dir)
 	if err != nil || connected == nil {
 		t.Fatal("saved login did not reconnect", err)
 	}
@@ -187,12 +187,12 @@ func TestDisconnectRemovesSavedConnectionPreservesState(t *testing.T) {
 	if has, err := HasSavedConnection(a.dir); err != nil || !has {
 		t.Fatalf("expected saved connection after login, got has=%v err=%v", has, err)
 	}
-	if client, err := Connect(ctx, a.dir); err != nil || client == nil {
+	if client, err := connect(ctx, a.dir); err != nil || client == nil {
 		t.Fatalf("connect after login: %v %v", client, err)
 	}
 
 	// Disconnect removes only the saved local connection file.
-	result, err := Disconnect(ctx, a.dir)
+	result, err := disconnect(ctx, a.dir)
 	if err != nil {
 		t.Fatalf("disconnect: %v", err)
 	}
@@ -255,7 +255,7 @@ func TestDisconnectRemovesSavedConnectionPreservesState(t *testing.T) {
 	// does not contact the broker, and does not copy hosted credentials to local SQLite.
 	ai.CredentialStoreFactory = nil
 	server.Close()
-	reconnected, err := Connect(ctx, a.dir)
+	reconnected, err := connect(ctx, a.dir)
 	if err != nil || reconnected != nil {
 		t.Fatalf("restart unexpectedly reconnected to broker: %v %v", reconnected, err)
 	}
@@ -284,7 +284,7 @@ func TestDisconnectCancellationAndRepeatedIdempotency(t *testing.T) {
 
 	cancelledCtx, cancel := context.WithCancelCause(context.Background())
 	cancel(errors.New("cancelled"))
-	if _, err := Disconnect(cancelledCtx, dir); err == nil {
+	if _, err := disconnect(cancelledCtx, dir); err == nil {
 		t.Fatal("expected error for cancelled context")
 	}
 	data, err := os.ReadFile(connPath)
@@ -292,11 +292,11 @@ func TestDisconnectCancellationAndRepeatedIdempotency(t *testing.T) {
 		t.Fatalf("cancelled disconnect modified connection file: %q %v", string(data), err)
 	}
 
-	first, err := Disconnect(context.Background(), dir)
+	first, err := disconnect(context.Background(), dir)
 	if err != nil || !first.Removed {
 		t.Fatalf("first disconnect failed: %+v %v", first, err)
 	}
-	second, err := Disconnect(context.Background(), dir)
+	second, err := disconnect(context.Background(), dir)
 	if err != nil || second.Removed {
 		t.Fatalf("second disconnect should be an idempotent no-op: %+v %v", second, err)
 	}
@@ -319,7 +319,7 @@ func TestDisconnectEnvironmentOverrides(t *testing.T) {
 		if err != nil || has {
 			t.Fatalf("env-only connection reported as saved local connection: has=%v err=%v", has, err)
 		}
-		res, err := Disconnect(context.Background(), dir)
+		res, err := disconnect(context.Background(), dir)
 		if err != nil || res.Removed || !slices.Equal(res.EnvOverrides, []string{EnvURL, EnvToken}) {
 			t.Fatalf("unexpected result: %+v %v", res, err)
 		}
@@ -347,7 +347,7 @@ func TestDisconnectEnvironmentOverrides(t *testing.T) {
 		if err != nil || !has {
 			t.Fatalf("expected saved local connection when file exists: has=%v err=%v", has, err)
 		}
-		res, err := Disconnect(context.Background(), dir)
+		res, err := disconnect(context.Background(), dir)
 		if err != nil || !res.Removed || !slices.Equal(res.EnvOverrides, []string{EnvURL, EnvTokenFile}) {
 			t.Fatalf("unexpected result: %+v %v", res, err)
 		}

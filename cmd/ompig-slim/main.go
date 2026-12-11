@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"ompig-slim/internal/agentstate"
+	"ompig-slim/internal/appinit"
 	"ompig-slim/internal/broker"
 	"ompig-slim/internal/contextprune"
 	"ompig-slim/internal/loopguard"
@@ -16,7 +17,6 @@ import (
 	"ompig-slim/prompts"
 	"os"
 	"os/signal"
-	"slices"
 	"syscall"
 
 	_ "github.com/MichaelKinsy/PiG/ai/all" // Register bundled providers, including Amazon Bedrock.
@@ -33,25 +33,18 @@ import (
 	goalext "ompig-slim/internal/goalext"
 )
 
-// brokerStartupNeeded reports whether normal CLI execution can use broker-backed
-// credentials. These fast paths are handled without opening the configured broker.
-func brokerStartupNeeded(args []string) bool {
-	if len(args) > 0 && args[0] == "durable" && (len(args) < 2 || (args[1] != "run" && args[1] != "resume")) {
-		return false
-	}
-	if slices.Contains(args, "--offline") || slices.Contains(args, "--version") || slices.Contains(args, "-v") || slices.Contains(args, "--help") || slices.Contains(args, "-h") {
-		return false
-	}
-	return len(args) == 0 || args[0] != "diagnose"
-}
-
 func main() {
 	args := os.Args[1:]
 	// The updater runs the replacement binary with this private command before
 	// swapping it into place. It must happen before normal CLI startup, because
 	// loading extensions would otherwise observe the old staged SDK.
 	if len(args) == 1 && args[0] == selfupdate.StageReplacementArg {
-		if _, _, err := pigsdk.Sync(coding.ConfigRoot(), false); err != nil {
+		root, err := coding.ResolveConfigRoot()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "stage extension SDKs:", err)
+			os.Exit(1)
+		}
+		if _, _, err := pigsdk.Sync(root, false); err != nil {
 			fmt.Fprintln(os.Stderr, "stage extension SDKs:", err)
 			os.Exit(1)
 		}
@@ -86,25 +79,19 @@ func main() {
 	var finishSync func() error
 	var syncedDocuments <-chan struct{}
 	var syncConflicts <-chan any
-	if brokerStartupNeeded(args) {
+	if appinit.BrokerStartupNeeded(args) {
 		// One buffered slot coalesces signals: the receiver re-reads every document
 		// from disk, so a second signal for the same files says nothing new, and a
 		// full slot must never stall the worker holding the profile lock.
 		documents := make(chan struct{}, 1)
-		conflicts := make(chan broker.Conflict, 8)
 		conflictEvents := make(chan any, 8)
-		go func() {
-			for conflict := range conflicts {
-				conflictEvents <- conflict
-			}
-		}()
 		var err error
 		finishSync, err = broker.Start(context.Background(), coding.DefaultAgentDir(), os.Stderr, func() {
 			select {
 			case documents <- struct{}{}:
 			default:
 			}
-		}, conflicts)
+		}, conflictEvents)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)

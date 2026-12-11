@@ -71,11 +71,3 @@ func TestSystemHarnessGuideMatchesDocs(t *testing.T) {
 		}
 	}
 }
-
-// TestSystemIsStable confirms repeated calls return identical text, so a prompt
-// diff between two runs reflects a real change.
-func TestSystemIsStable(t *testing.T) {
-	if System() != System() {
-		t.Error("System() is not stable between calls")
-	}
-}

@@ -190,14 +190,12 @@ func TestPublishWithoutADestinationDoesNothing(t *testing.T) {
 	if disabled.Enabled() {
 		t.Fatal("an empty destination must be disabled")
 	}
-	if disabled.LastError() != nil {
-		t.Fatalf("a disabled publisher recorded %v", disabled.LastError())
-	}
 }
 
-func TestPublishReportsAWriteFailureWithoutFailing(t *testing.T) {
+func TestPublishToAnUnwritableDirWritesNothing(t *testing.T) {
 	// A directory path where a directory cannot be created: the parent is a
-	// regular file.
+	// regular file. Publish must stay silent (it returns nothing) and must
+	// not leave a document behind.
 	blocker := filepath.Join(t.TempDir(), "not-a-dir")
 	if err := os.WriteFile(blocker, []byte("x"), 0o644); err != nil {
 		t.Fatalf("write blocker: %v", err)
@@ -205,8 +203,8 @@ func TestPublishReportsAWriteFailureWithoutFailing(t *testing.T) {
 	publisher := NewPublisherAt(filepath.Join(blocker, "state"))
 	publisher.Publish(Document{State: Working})
 
-	if publisher.LastError() == nil {
-		t.Fatal("a failed write must be recorded")
+	if _, err := Read(filepath.Join(publisher.dir, "status.json")); err == nil {
+		t.Fatal("failed publish left a readable document behind")
 	}
 }
 
@@ -434,6 +432,24 @@ func TestRemoveProcessClearsACrashedWritersLeftovers(t *testing.T) {
 	// Removing an agent that never existed is not an error.
 	if err := RemoveProcess(4242); err != nil {
 		t.Fatalf("second RemoveProcess: %v", err)
+	}
+}
+
+func TestNewPublisherSweepsDeadProcessDirectories(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("PIG_HOME", root)
+	deadDir := filepath.Join(root, "state", "agent", "2147483646")
+	NewPublisherAt(deadDir).Publish(Document{State: Working, Agent: "ompig-slim"})
+	livePath := filepath.Join(root, "state", "agent", strconv.Itoa(os.Getpid()), "status.json")
+	NewPublisherAt(filepath.Dir(livePath)).Publish(Document{State: Idle, Agent: "ompig-slim"})
+
+	_ = NewPublisher()
+
+	if _, err := os.Stat(deadDir); !os.IsNotExist(err) {
+		t.Fatalf("dead process directory survived the sweep: %v", err)
+	}
+	if _, err := os.Stat(livePath); err != nil {
+		t.Fatalf("live process document was swept: %v", err)
 	}
 }
 

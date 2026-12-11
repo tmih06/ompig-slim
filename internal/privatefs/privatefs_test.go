@@ -34,3 +34,27 @@ func TestSyncDir(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestWriteFileAtomicReplacesAndLeavesNoTempFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state.json")
+	for _, want := range []string{"first", "second"} {
+		if err := WriteFileAtomic(path, []byte(want), 0o600, nil); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(data) != want {
+			t.Fatalf("content = %q, want %q", data, want)
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("directory holds %d entries, want only the destination", len(entries))
+	}
+}

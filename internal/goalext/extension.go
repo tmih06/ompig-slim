@@ -9,7 +9,6 @@ import (
 	"maps"
 	"ompig-slim/internal/goal"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 
@@ -84,7 +83,7 @@ func extensionWithTracker(api extension.API, tracker *goal.Tracker) error {
 		mu.Lock()
 		defer mu.Unlock()
 		start := func(objective string) error {
-			if err := tracker.Create(objective, 0); err != nil {
+			if err := tracker.Create(objective); err != nil {
 				return err
 			}
 			commandContext := extension.CommandContextFromContext(ctx)
@@ -415,11 +414,7 @@ func render(state *goal.State) string {
 	if state == nil {
 		return "No active goal."
 	}
-	budget := "unbounded"
-	if state.TokenBudget > 0 {
-		budget = strconv.Itoa(state.TokenBudget)
-	}
-	out := fmt.Sprintf("Goal: %s\nStatus: %s\nTokens: %d / %s\nPokes: %d", state.Objective, state.Status, state.TokensUsed, budget, state.Pokes)
+	out := fmt.Sprintf("Goal: %s\nStatus: %s\nPokes: %d", state.Objective, state.Status, state.Pokes)
 	if state.Blocker != "" {
 		// The text outlives the streak: it is the explanation of why the goal
 		// paused, and a resumed goal still needs it in its status.

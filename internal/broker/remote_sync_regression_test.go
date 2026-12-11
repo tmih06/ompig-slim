@@ -156,11 +156,15 @@ func TestConflictChoiceCommitsTheSelectedCopy(t *testing.T) {
 	if err := a.SyncFiles(ctx); err != nil {
 		t.Fatal(err)
 	}
-	conflicts := make(chan Conflict, 1)
+	conflicts := make(chan any, 1)
 	b.conflicts = conflicts
 	done := make(chan error, 1)
 	go func() { done <- b.SyncFiles(ctx) }()
-	conflict := <-conflicts
+	conflictValue := <-conflicts
+	conflict, ok := conflictValue.(Conflict)
+	if !ok {
+		t.Fatalf("conflict payload type %T, want Conflict", conflictValue)
+	}
 	if conflict.Name != "settings.json" || string(conflict.Hosted) != `{"host":true}` {
 		t.Fatalf("wrong conflict payload: %+v", conflict)
 	}
@@ -198,7 +202,7 @@ func TestStartReportsConflictWithoutInteractiveResolver(t *testing.T) {
 	t.Setenv(EnvURL, server.URL)
 	t.Setenv(EnvToken, "sync-secret")
 	var report lockedReport
-	conflicts := make(chan Conflict, 1)
+	conflicts := make(chan any, 1)
 	finish, err := Start(context.Background(), b.dir, &report, nil, conflicts)
 	if err != nil || finish == nil {
 		t.Fatalf("conflicted startup did not stay usable: %v", err)

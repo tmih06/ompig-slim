@@ -399,18 +399,6 @@ func TestUpdateReportsAnUnreachableChannel(t *testing.T) {
 	}
 }
 
-// withMarker points the config root at a temporary directory and writes the
-// marker scripts/install.sh would create.
-func withMarker(t *testing.T, downloadBase string) {
-	t.Helper()
-	root := t.TempDir()
-	t.Setenv("PIG_HOME", root)
-	content := "kind=archive\ndownload-base=" + downloadBase + "\n"
-	if err := os.WriteFile(filepath.Join(root, markerName), []byte(content), 0o600); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestResolveRequest(t *testing.T) {
 	cases := []struct {
 		name  string

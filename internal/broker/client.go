@@ -41,7 +41,7 @@ func (c Conflict) ResolveConflict(choice string) error { return c.Resolve(choice
 type Client struct {
 	base, token, dir string
 	http             *http.Client
-	conflicts        chan<- Conflict
+	conflicts        chan<- any
 	mu               sync.Mutex
 
 	snapshotMu   sync.Mutex
@@ -76,7 +76,7 @@ type fileState struct {
 	Local  string `json:"local"`
 }
 
-// Connect opts the existing local profile into hosted storage. First connection
+// openConnection loads the saved connection and opts the existing local profile into hosted storage. First connection
 // adopts existing remote preferences (backing up local differences), or seeds an
 // empty host. Provider configuration is copied unchanged: inference stays local.
 // A preference failure returns the configured client alongside the error so its
@@ -103,7 +103,7 @@ func openConnection(dir string) (*Client, error) {
 	return c, nil
 }
 
-func Connect(ctx context.Context, dir string) (*Client, error) {
+func connect(ctx context.Context, dir string) (*Client, error) {
 	c, err := openConnection(dir)
 	if err != nil || c == nil {
 		return c, err
@@ -383,18 +383,18 @@ func readLocal(path string) ([]byte, error) {
 // allowlist. Discovery failures do not prevent fixed documents from syncing.
 // All failures are returned in file order after every document completes.
 func (c *Client) SyncFiles(ctx context.Context) error {
-	_, err := c.SyncFilesChanged(ctx)
+	_, err := c.syncFilesChanged(ctx)
 	return err
 }
 
-// SyncFilesChanged is SyncFiles reporting whether this call replaced any local
+// syncFilesChanged is SyncFiles reporting whether this call replaced any local
 // document, so a running session can re-read the configuration it already loaded.
 // An idle poll and a document this client just uploaded both report false, which
 // keeps a watcher from re-applying settings on every tick or echoing its own write.
 //
 // The documents are not named: a receiver re-reads every file it cares about from
 // disk, so carrying names would only invite a caller to trust a stale list.
-func (c *Client) SyncFilesChanged(ctx context.Context) (changed bool, err error) {
+func (c *Client) syncFilesChanged(ctx context.Context) (changed bool, err error) {
 	err = c.locked(ctx, func() error {
 		themes, themeErr := c.themeFiles(ctx)
 		names := append(append([]string(nil), SharedFiles...), themes...)
@@ -529,7 +529,7 @@ func (c *Client) syncFile(ctx context.Context, name string, changed *bool) error
 	return c.saveState(name, fileState{Remote: remote.Revision, Local: hashData(local)})
 }
 
-// RunSyncChanged periodically reconciles preferences between local requests,
+// runSyncChanged periodically reconciles preferences between local requests,
 // reporting a poll that replaced documents on disk to notify before report sees
 // that poll's error. Only a poll that rewrote a local file notifies: an idle tick
 // and this client's own upload leave the bytes already what they were, and
@@ -539,7 +539,7 @@ func (c *Client) syncFile(ctx context.Context, name string, changed *bool) error
 // never called after return. Runtime settings/catalog reload behavior remains
 // PiG's own: a new session/startup always sees the synchronized files, and a
 // running session re-reads them through the notification.
-func (c *Client) RunSyncChanged(ctx context.Context, report func(error), notify func()) {
+func (c *Client) runSyncChanged(ctx context.Context, report func(error), notify func()) {
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -547,7 +547,7 @@ func (c *Client) RunSyncChanged(ctx context.Context, report func(error), notify 
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			changed, err := c.SyncFilesChanged(ctx)
+			changed, err := c.syncFilesChanged(ctx)
 			if notify != nil && changed {
 				notify()
 			}
@@ -591,7 +591,7 @@ func (c *Client) warmReadViews(ctx context.Context) {
 // re-reads from disk, so a coalesced signal costs one redundant read and never a
 // lost change. It must not block for long, because the poll that produced it is
 // still holding the profile lock. Nil leaves the worker with nothing to report.
-func Start(ctx context.Context, dir string, stderr io.Writer, notify func(), conflicts ...chan<- Conflict) (finish func() error, err error) {
+func Start(ctx context.Context, dir string, stderr io.Writer, notify func(), conflicts ...chan<- any) (finish func() error, err error) {
 	client, err := openConnection(dir)
 	if err != nil {
 		fmt.Fprintln(stderr, "profile sync inactive:", err)
@@ -618,7 +618,7 @@ func Start(ctx context.Context, dir string, stderr io.Writer, notify func(), con
 		// blocking process launch on one hosted round trip. A rewrite still uses
 		// the normal notification signal, whose buffered startup channel survives
 		// until the session installs its receiver.
-		changed, initialErr := client.SyncFilesChanged(background)
+		changed, initialErr := client.syncFilesChanged(background)
 		<-warmDone
 		// Startup and shutdown have no interactive owner that can answer a
 		// conflict. Resolution is armed only for the lifetime of background polls.
@@ -634,7 +634,7 @@ func Start(ctx context.Context, dir string, stderr io.Writer, notify func(), con
 			fmt.Fprintln(stderr, "profile sync pending (will retry):", initialErr)
 		}
 		last := ""
-		client.RunSyncChanged(background, func(err error) {
+		client.runSyncChanged(background, func(err error) {
 			if err == nil {
 				synced = true
 				last = ""

@@ -41,11 +41,6 @@ type metadata struct {
 	LegacyTrigger stringsField `yaml:"ttsr_trigger"`
 	Scope         stringsField `yaml:"scope"`
 	InterruptMode string       `yaml:"interruptMode"`
-	ASTCondition  any          `yaml:"astCondition"`
-	Question      any          `yaml:"question"`
-	RepeatMode    string       `yaml:"repeatMode"`
-	Globs         any          `yaml:"globs"`
-	Agents        any          `yaml:"agents"`
 }
 
 type scope struct {
@@ -77,7 +72,7 @@ func parseRule(name, file, source string, builtin bool) (*rule, bool, error) {
 	}
 	var meta metadata
 	if err := yaml.Unmarshal([]byte(header), &meta); err != nil {
-		return nil, false, errors.New("invalid frontmatter")
+		return nil, false, fmt.Errorf("invalid frontmatter: %w", err)
 	}
 	if meta.Enabled != nil && !*meta.Enabled {
 		return nil, true, nil
@@ -85,11 +80,11 @@ func parseRule(name, file, source string, builtin bool) (*rule, bool, error) {
 	if len(meta.Condition) == 0 {
 		meta.Condition = meta.LegacyTrigger
 	}
-	if len(meta.Condition) == 0 && meta.ASTCondition == nil && meta.Question == nil {
-		return nil, false, nil
-	}
-	if meta.ASTCondition != nil || meta.Question != nil || meta.Globs != nil || meta.Agents != nil || (meta.RepeatMode != "" && meta.RepeatMode != "once") {
+	if unsupportedRuleMetadata(header) {
 		return nil, false, errors.New("unsupported streaming rule metadata")
+	}
+	if len(meta.Condition) == 0 {
+		return nil, false, nil
 	}
 	r := &rule{name: name, file: file, body: strings.TrimSpace(body), builtin: builtin}
 	if r.body == "" {
@@ -109,7 +104,7 @@ func parseRule(name, file, source string, builtin bool) (*rule, bool, error) {
 		}
 		pattern, err := regexp2.Compile(condition, regexp2.ECMAScript)
 		if err != nil {
-			return nil, false, errors.New("invalid regex condition")
+			return nil, false, fmt.Errorf("invalid regex condition: %w", err)
 		}
 		pattern.MatchTimeout = 50 * time.Millisecond
 		r.patterns = append(r.patterns, pattern)
@@ -141,6 +136,28 @@ type snapshot struct {
 	tool string
 	path string
 	text string
+}
+
+// unsupportedRuleMetadata reports frontmatter keys this loader deliberately
+// does not implement, so a rule written for another tool fails loudly
+// instead of silently never matching. Presence, not value, is what counts
+// (except repeatMode, where "once" is the one supported spelling).
+func unsupportedRuleMetadata(header string) bool {
+	var raw map[string]any
+	if err := yaml.Unmarshal([]byte(header), &raw); err != nil {
+		// The header already decoded into metadata; a shape only this raw
+		// scan rejects is exotic enough to fail loudly as unsupported.
+		return true
+	}
+	if raw["astCondition"] != nil || raw["question"] != nil || raw["globs"] != nil || raw["agents"] != nil {
+		return true
+	}
+	mode, present := raw["repeatMode"]
+	if !present {
+		return false
+	}
+	text, ok := mode.(string)
+	return !ok || (text != "" && text != "once")
 }
 
 func toolSnapshots(tool string, args map[string]any) []snapshot {
@@ -190,6 +207,8 @@ func (r *rule) matches(s snapshot) bool {
 			if !strings.Contains(scope.glob, "/") {
 				file = path.Base(file)
 			}
+			// scope.glob was validated at parse time, so a match error cannot
+			// occur here; the discard is deliberate and a failure is no match.
 			if matched, _ := path.Match(scope.glob, file); !matched {
 				continue
 			}

@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 )
 
 func TestAnAnswerForAnotherEventsFileMovesNoOffset(t *testing.T) {
@@ -37,7 +36,6 @@ func TestAnAnswerForAnotherEventsFileMovesNoOffset(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(state, "session.sqlite"), []byte("not a database, not yet"), 0o600); err != nil {
 			t.Error(err)
 		}
-		time.Sleep(300 * time.Millisecond)
 		if _, err := w.Write([]byte(`{"ackedOffset":100}`)); err != nil {
 			t.Error(err)
 		}

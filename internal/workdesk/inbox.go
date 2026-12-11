@@ -15,7 +15,9 @@ func HighestControlSeq(path string) (int64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("read the control file: %w", err)
 	}
-	messages, _ := decodeControlMessages(data, 0)
+	// Malformed lines are skipped here and reported by the resident watcher;
+	// seeding only needs the highest valid sequence.
+	messages, _, _ := decodeControlMessages(data, 0)
 	var highest int64
 	for _, message := range messages {
 		highest = max(highest, message.Seq)

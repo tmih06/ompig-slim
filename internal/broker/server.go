@@ -234,33 +234,11 @@ func (s *Store) put(w http.ResponseWriter, r *http.Request) {
 
 // replaceFile publishes a fully written private file atomically; fsync ensures
 // acknowledged credential rotations survive an ordinary service restart.
+// The rename retries transient Windows sharing violations.
 func replaceFile(path string, data []byte) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".broker-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	if err = privatefs.RestrictFile(f); err != nil {
-		f.Close()
-		return err
-	}
-	if _, err = f.Write(data); err != nil {
-		f.Close()
-		return err
-	}
-	if err = f.Sync(); err != nil {
-		f.Close()
-		return err
-	}
-	if err = f.Close(); err != nil {
-		return err
-	}
-	root, err := os.OpenRoot(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	return retryTransientFile(isTransientRenameError, func() error {
-		return root.Rename(filepath.Base(f.Name()), filepath.Base(path))
-	}, nil)
+	return privatefs.WriteFileAtomic(path, data, 0o600, func(temp, dest string) error {
+		return retryTransientFile(isTransientRenameError, func() error {
+			return os.Rename(temp, dest)
+		}, nil)
+	})
 }

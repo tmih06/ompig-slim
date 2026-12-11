@@ -18,7 +18,7 @@ import (
 // an unmet goal keeps the run working instead of first reporting idle.
 func TestActiveGoalRequestsContinuationBeforeSettlement(t *testing.T) {
 	tracker := goal.New()
-	if err := tracker.Create("finish the work", 0); err != nil {
+	if err := tracker.Create("finish the work"); err != nil {
 		t.Fatal(err)
 	}
 	var sent extension.SendMessagePayload
@@ -76,7 +76,7 @@ func newSettledGoal(t *testing.T, objective string) *settledGoal {
 	root := t.TempDir()
 	tracker := goal.New()
 	if objective != "" {
-		if err := tracker.Create(objective, 0); err != nil {
+		if err := tracker.Create(objective); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -209,7 +209,7 @@ func TestModelErrorLeavesNonActiveGoalsAlone(t *testing.T) {
 
 func TestAbortedGoalPausesBeforeAnotherPoke(t *testing.T) {
 	tracker := goal.New()
-	if err := tracker.Create("finish the work", 0); err != nil {
+	if err := tracker.Create("finish the work"); err != nil {
 		t.Fatal(err)
 	}
 	pauseAbortedGoal(tracker, true)
@@ -228,7 +228,7 @@ func TestAbortedGoalPausesBeforeAnotherPoke(t *testing.T) {
 // once a goal pauses, the settlement boundary stops requesting turns.
 func TestPausedGoalIsNotPokedAgain(t *testing.T) {
 	tracker := goal.New()
-	if err := tracker.Create("finish the work", 0); err != nil {
+	if err := tracker.Create("finish the work"); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < goal.BlockerThreshold; i++ {
@@ -267,7 +267,7 @@ func TestGoalToolRecordsBlockerAndProgress(t *testing.T) {
 	call := func(args string) (extension.AgentToolResult, error) {
 		return definition.Definition.Execute(context.Background(), "call", json.RawMessage(args), nil)
 	}
-	if err := tracker.Create("ship the fix", 0); err != nil {
+	if err := tracker.Create("ship the fix"); err != nil {
 		t.Fatal(err)
 	}
 	for i := 1; i <= goal.BlockerThreshold; i++ {
@@ -303,7 +303,7 @@ func TestGoalToolRecordsBlockerAndProgress(t *testing.T) {
 // repeating the instruction.
 func TestPauseNoticeNamesTheBlockerAndTheResumeAction(t *testing.T) {
 	tracker := goal.New()
-	if err := tracker.Create("finish the work", 0); err != nil {
+	if err := tracker.Create("finish the work"); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < goal.BlockerThreshold; i++ {
@@ -359,7 +359,7 @@ func TestToolShowsThePauseNoticeOnce(t *testing.T) {
 		}
 		return result.Content[0].(ai.TextContent).Text
 	}
-	if err := tracker.Create("ship the fix", 0); err != nil {
+	if err := tracker.Create("ship the fix"); err != nil {
 		t.Fatal(err)
 	}
 	for i := 1; i < goal.BlockerThreshold; i++ {

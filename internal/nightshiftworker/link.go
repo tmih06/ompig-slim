@@ -60,15 +60,6 @@ type linkResponse struct {
 	Stop bool `json:"stop"`
 }
 
-// controlMessage is what the link encodes into the control file: one admitted
-// inbox message, or a stop. The worker owns decoding it.
-type controlMessage struct {
-	Seq     int64  `json:"seq,omitempty"`
-	ID      string `json:"id,omitempty"`
-	Content string `json:"content"`
-	Stop    bool   `json:"stop,omitempty"` // end a resident worker
-}
-
 type linker struct {
 	statePath, eventsFlag, eventsPath, controlPath string
 	url, tokenPath                                 string
@@ -97,11 +88,11 @@ type linkOptions struct {
 func newLinker(opts linkOptions, diagnostics io.Writer) *linker {
 	control := opts.controlPath
 	if control == "" {
-		control = filepath.Join(opts.statePath, defaultControlFile)
+		control = filepath.Join(opts.statePath, workdesk.DefaultControlFile)
 	}
 	return &linker{
 		statePath: opts.statePath, controlPath: control,
-		eventsFlag: opts.eventsPath, eventsPath: defaultEventsPath(opts.statePath, opts.eventsPath),
+		eventsFlag: opts.eventsPath, eventsPath: workdesk.ResolveEventsPath(opts.statePath, opts.eventsPath),
 		url: opts.url, tokenPath: opts.tokenPath,
 		// The URL is the link's only peer, so a redirect is not followed.
 		client: &http.Client{
@@ -114,15 +105,6 @@ func newLinker(opts linkOptions, diagnostics io.Writer) *linker {
 		backoffMin:  linkBackoffMin,
 		backoffMax:  linkBackoffMax,
 	}
-}
-
-// defaultEventsPath is where events go until an inspection says otherwise:
-// the flag's file, else the state directory's default.
-func defaultEventsPath(statePath, flagPath string) string {
-	if flagPath != "" {
-		return flagPath
-	}
-	return filepath.Join(statePath, defaultEventsFile)
 }
 
 // run links until ctx ends, the controller says stop, or it refuses the token.
@@ -254,8 +236,8 @@ func (l *linker) signature() string {
 	var signature strings.Builder
 	for _, path := range []string{
 		l.eventsPath,
-		filepath.Join(l.statePath, "job.json"),
-		filepath.Join(l.statePath, "session.sqlite"),
+		filepath.Join(l.statePath, workdesk.JobFile),
+		filepath.Join(l.statePath, workdesk.SessionFile),
 	} {
 		if info, err := os.Stat(path); err == nil {
 			fmt.Fprintf(&signature, "%d %d;", info.Size(), info.ModTime().UnixNano())
@@ -263,7 +245,7 @@ func (l *linker) signature() string {
 			signature.WriteString("-;")
 		}
 	}
-	if info, err := os.Stat(filepath.Join(l.statePath, "session.sqlite-wal")); err == nil {
+	if info, err := os.Stat(filepath.Join(l.statePath, workdesk.SessionFile+"-wal")); err == nil {
 		fmt.Fprintf(&signature, "%d", info.Size())
 	}
 	return signature.String()
@@ -272,6 +254,13 @@ func (l *linker) signature() string {
 // refresh rereads the status if the signature changed since the last read, so an
 // idle link does nothing but stat.
 func (l *linker) refresh(ctx context.Context) bool {
+	// Re-resolve on every look: admission may have landed since the last one
+	// naming a different events file, and job.json is in the signature below,
+	// so a switch is caught here rather than as a side effect of a read that
+	// may fail. The old file's acknowledged offset cannot apply to the new one.
+	if resolved := workdesk.ResolveEventsPath(l.statePath, l.eventsFlag); resolved != l.eventsPath {
+		l.eventsPath, l.acked = resolved, 0
+	}
 	signature := l.signature()
 	if l.status != nil && signature == l.seen {
 		return false
@@ -296,11 +285,8 @@ func (l *linker) readStatus(ctx context.Context) (map[string]any, error) {
 	if errors.Is(err, fs.ErrNotExist) {
 		return map[string]any{}, nil
 	}
-	// Switch files even if its status is not yet readable. The old file's
-	// acknowledged byte offset cannot apply to the new file.
-	if inspection.EventsPath != "" && inspection.EventsPath != l.eventsPath {
-		l.eventsPath, l.acked = inspection.EventsPath, 0
-	}
+	// refresh resolved l.eventsPath before this read; Inspect resolves the
+	// same way, so the two agree without a switch side effect here.
 	if err != nil {
 		return nil, err
 	}
@@ -454,12 +440,12 @@ func (l *linker) apply(response linkResponse) error {
 			continue
 		}
 		after = message.Seq
-		if err := encoder.Encode(controlMessage{Seq: message.Seq, ID: message.ID, Content: message.Text}); err != nil {
+		if err := encoder.Encode(workdesk.ControlMessage{Seq: message.Seq, Content: message.Text}); err != nil {
 			return fmt.Errorf("encode message %d: %w", message.Seq, err)
 		}
 	}
 	if response.Stop {
-		if err := encoder.Encode(controlMessage{Stop: true}); err != nil {
+		if err := encoder.Encode(workdesk.ControlMessage{Stop: true}); err != nil {
 			return fmt.Errorf("encode stop: %w", err)
 		}
 	}
@@ -505,7 +491,7 @@ func appendControl(path string, lines []byte) (err error) {
 // stopWorker waits for the worker to act on the stop line and let go of its
 // workdesk, then uploads the rest.
 func (l *linker) stopWorker(ctx context.Context) error {
-	lock := flock.New(filepath.Join(l.statePath, "owner.lock"))
+	lock := flock.New(filepath.Join(l.statePath, workdesk.OwnerLockFile))
 	for ctx.Err() == nil {
 		free, err := lock.TryLock()
 		if err != nil {

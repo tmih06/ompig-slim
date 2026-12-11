@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"ompig-slim/internal/configroot"
+	"ompig-slim/internal/privatefs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -99,17 +100,11 @@ type Publisher struct {
 	// enumerates can never disagree; [NewPublisher] reads the live process, and
 	// [NewPublisherAt] takes it from the directory name so a supervisor can write
 	// or read another process's document.
-	pid int
-	// clock is time.Now in production and a fixed function in tests.
+	pid   int
 	clock func() time.Time
 
-	mu sync.Mutex
-	// last is the document as written, for duplicate suppression.
+	mu   sync.Mutex
 	last *Document
-	// writes counts completed writes; tests use it to wait for a publish.
-	writes int
-	// err is the last write failure, which a caller may log once.
-	err error
 }
 
 // NewPublisher returns a Publisher writing this process's document under the
@@ -121,7 +116,43 @@ func NewPublisher() *Publisher {
 	if err != nil {
 		return &Publisher{}
 	}
-	return NewPublisherAt(filepath.Dir(path))
+	publisher := NewPublisherAt(filepath.Dir(path))
+	publisher.sweepDead()
+	return publisher
+}
+
+// sweepDead removes per-process directories whose process is gone, so agents
+// that crashed or were killed do not accumulate state directories forever.
+// An unreadable root simply skips the sweep: publishing must never fail a turn.
+func (p *Publisher) sweepDead() {
+	root := filepath.Dir(p.dir)
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil || pid == p.pid {
+			continue
+		}
+		removeDeadDir(filepath.Join(root, entry.Name()))
+	}
+}
+
+// removeDeadDir removes dir's document and directory when the process the
+// document describes is gone. The document goes first; the directory removal
+// then only succeeds when nothing else lives there, so a directory still in
+// use (or holding a leftover temp file) is left in place.
+func removeDeadDir(dir string) {
+	document, err := Read(filepath.Join(dir, "status.json"))
+	if err != nil || processAlive(document.ProcessID) {
+		return
+	}
+	_ = os.Remove(filepath.Join(dir, "status.json"))
+	_ = os.Remove(dir)
 }
 
 // NewPublisherAt returns a Publisher that writes status.json into dir, describing
@@ -162,8 +193,7 @@ func (p *Publisher) Refresh() {
 	doc.ProcessID = p.pid
 	doc.UpdatedAt = p.clock().Format(time.RFC3339Nano)
 	p.last = &doc
-	p.err = p.write(doc)
-	p.writes++
+	p.write(doc)
 }
 
 // HeartbeatInterval is how often a running session calls [Publisher.Refresh]:
@@ -176,8 +206,7 @@ const HeartbeatInterval = HeartbeatAfter / 3
 //
 // Publish reports nothing. The state document is an optimization for external
 // tools: a full disk or a read-only home must not surface in the agent's UI or
-// change the exit status of a turn. The last error is kept for
-// [Publisher.LastError] so a caller that wants to log once can.
+// change the exit status of a turn.
 func (p *Publisher) Publish(doc Document) {
 	if !p.Enabled() {
 		return
@@ -195,15 +224,7 @@ func (p *Publisher) Publish(doc Document) {
 	// write fails; the next state change publishes the current truth anyway.
 	stored := doc
 	p.last = &stored
-	p.err = p.write(doc)
-	p.writes++
-}
-
-// LastError returns the most recent write failure, or nil.
-func (p *Publisher) LastError() error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.err
+	p.write(doc)
 }
 
 // Remove deletes the document and its per-process directory, so a consumer
@@ -239,40 +260,25 @@ func RemoveProcess(pid int) error {
 
 // write renders and atomically replaces the document: a reader never sees a
 // half-written file, and a crash mid-write leaves the previous document intact.
-func (p *Publisher) write(doc Document) error {
+// 0o644 because a status document is not a secret: it carries the cwd and
+// session path, which every user of the account can already read, and a status
+// bar running as another process of the same user must be able to read it.
+//
+// It reports nothing: the state document is decorative, so a failed write
+// must never fail or surface in a turn, and there is no caller surface to
+// report it on. The next publish republishes the current truth anyway.
+func (p *Publisher) write(doc Document) {
 	if err := os.MkdirAll(p.dir, 0o755); err != nil {
-		return err
+		return
 	}
 	data, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
-		return err
+		return
 	}
 	data = append(data, '\n')
-
-	temporary, err := os.CreateTemp(p.dir, ".status-*.json")
-	if err != nil {
-		return err
+	if err := privatefs.WriteFileAtomic(p.path(), data, 0o644, nil); err != nil {
+		return
 	}
-	name := temporary.Name()
-	defer func() {
-		// A successful rename consumed the file; removing it again is a no-op.
-		_ = os.Remove(name)
-	}()
-	if _, err := temporary.Write(data); err != nil {
-		temporary.Close()
-		return err
-	}
-	// 0o644: a status document is not a secret. It carries the cwd and session
-	// path, which every user of the account can already read, and a status bar
-	// running as another process of the same user must be able to read it.
-	if err := temporary.Chmod(0o644); err != nil {
-		temporary.Close()
-		return err
-	}
-	if err := temporary.Close(); err != nil {
-		return err
-	}
-	return os.Rename(name, p.path())
 }
 
 func (p *Publisher) path() string { return filepath.Join(p.dir, "status.json") }
@@ -337,8 +343,7 @@ func List() ([]Document, error) {
 		}
 		if !processAlive(document.ProcessID) {
 			// The writer cannot remove its own document once it is gone.
-			_ = os.Remove(path)
-			_ = os.Remove(filepath.Dir(path))
+			removeDeadDir(filepath.Dir(path))
 			continue
 		}
 		documents = append(documents, document)

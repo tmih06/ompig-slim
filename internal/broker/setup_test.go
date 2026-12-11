@@ -37,7 +37,7 @@ func savedConnection(t *testing.T, dir string) connection {
 func TestSetupProvisionsWithoutATerminal(t *testing.T) {
 	setupEnv(t)
 	dir := t.TempDir()
-	result, err := Setup(context.Background(), dir, SetupOptions{URL: "https://sync.example.com", Token: "sync-secret"})
+	result, err := provision(context.Background(), dir, provisionOptions{URL: "https://sync.example.com", Token: "sync-secret"})
 	if err != nil {
 		t.Fatalf("Setup: %v", err)
 	}
@@ -59,17 +59,17 @@ func TestSetupProvisionsWithoutATerminal(t *testing.T) {
 // reordering would point a client at the wrong secret.
 func TestSetupReadsTheSecretFromEverySource(t *testing.T) {
 	cases := map[string]struct {
-		options SetupOptions
+		options provisionOptions
 		env     map[string]string
 		write   string
 		want    string
 	}{
 		"--token": {
-			options: SetupOptions{Token: "from-flag"},
+			options: provisionOptions{Token: "from-flag"},
 			want:    "from-flag",
 		},
 		"--token-file": {
-			options: SetupOptions{TokenFile: "SECRETFILE"},
+			options: provisionOptions{TokenFile: "SECRETFILE"},
 			write:   "from-file\n",
 			want:    "from-file",
 		},
@@ -83,7 +83,7 @@ func TestSetupReadsTheSecretFromEverySource(t *testing.T) {
 			want: "from-env",
 		},
 		"stdin": {
-			options: SetupOptions{},
+			options: provisionOptions{},
 			want:    "from-stdin",
 		},
 	}
@@ -111,7 +111,7 @@ func TestSetupReadsTheSecretFromEverySource(t *testing.T) {
 			if name == "stdin" {
 				options.Stdin = strings.NewReader("from-stdin\n")
 			}
-			if _, err := Setup(context.Background(), dir, options); err != nil {
+			if _, err := provision(context.Background(), dir, options); err != nil {
 				t.Fatalf("Setup: %v", err)
 			}
 			if got := savedConnection(t, dir).Secret; got != testCase.want {
@@ -127,16 +127,16 @@ func TestSetupReadsTheSecretFromEverySource(t *testing.T) {
 func TestSetupRefusesToReplaceWithoutForce(t *testing.T) {
 	setupEnv(t)
 	dir := t.TempDir()
-	if _, err := Setup(context.Background(), dir, SetupOptions{URL: "https://one.example.com", Token: "s"}); err != nil {
+	if _, err := provision(context.Background(), dir, provisionOptions{URL: "https://one.example.com", Token: "s"}); err != nil {
 		t.Fatalf("first setup: %v", err)
 	}
-	if _, err := Setup(context.Background(), dir, SetupOptions{URL: "https://two.example.com", Token: "s"}); err == nil {
+	if _, err := provision(context.Background(), dir, provisionOptions{URL: "https://two.example.com", Token: "s"}); err == nil {
 		t.Fatal("a different URL must require --force")
 	}
 	if got := savedConnection(t, dir).URL; got != "https://one.example.com" {
 		t.Fatalf("the refused setup changed the connection: %q", got)
 	}
-	if _, err := Setup(context.Background(), dir, SetupOptions{URL: "https://two.example.com", Token: "s", Force: true}); err != nil {
+	if _, err := provision(context.Background(), dir, provisionOptions{URL: "https://two.example.com", Token: "s", Force: true}); err != nil {
 		t.Fatalf("forced setup: %v", err)
 	}
 	if got := savedConnection(t, dir).URL; got != "https://two.example.com" {
@@ -149,15 +149,15 @@ func TestSetupRefusesToReplaceWithoutForce(t *testing.T) {
 func TestSetupIsIdempotent(t *testing.T) {
 	setupEnv(t)
 	dir := t.TempDir()
-	options := SetupOptions{URL: "https://sync.example.com", Token: "sync-secret"}
-	if _, err := Setup(context.Background(), dir, options); err != nil {
+	options := provisionOptions{URL: "https://sync.example.com", Token: "sync-secret"}
+	if _, err := provision(context.Background(), dir, options); err != nil {
 		t.Fatalf("first setup: %v", err)
 	}
 	before, err := os.Stat(filepath.Join(dir, connectionFile))
 	if err != nil {
 		t.Fatalf("stat: %v", err)
 	}
-	result, err := Setup(context.Background(), dir, options)
+	result, err := provision(context.Background(), dir, options)
 	if err != nil {
 		t.Fatalf("second setup: %v", err)
 	}
@@ -179,10 +179,10 @@ func TestSetupIsIdempotent(t *testing.T) {
 func TestSetupRotatesTheSecretOfASavedURL(t *testing.T) {
 	setupEnv(t)
 	dir := t.TempDir()
-	if _, err := Setup(context.Background(), dir, SetupOptions{URL: "https://sync.example.com", Token: "old"}); err != nil {
+	if _, err := provision(context.Background(), dir, provisionOptions{URL: "https://sync.example.com", Token: "old"}); err != nil {
 		t.Fatalf("first setup: %v", err)
 	}
-	result, err := Setup(context.Background(), dir, SetupOptions{Token: "new"})
+	result, err := provision(context.Background(), dir, provisionOptions{Token: "new"})
 	if err != nil {
 		t.Fatalf("rotation: %v", err)
 	}
@@ -207,7 +207,7 @@ func TestSetupValidatesTheURL(t *testing.T) {
 	} {
 		t.Run(url, func(t *testing.T) {
 			dir := t.TempDir()
-			if _, err := Setup(context.Background(), dir, SetupOptions{URL: url, Token: "s"}); err == nil {
+			if _, err := provision(context.Background(), dir, provisionOptions{URL: url, Token: "s"}); err == nil {
 				t.Fatalf("Setup accepted %q", url)
 			}
 			if _, err := os.Stat(filepath.Join(dir, connectionFile)); !os.IsNotExist(err) {
@@ -222,10 +222,10 @@ func TestSetupValidatesTheURL(t *testing.T) {
 func TestSetupRequiresAURLAndSecret(t *testing.T) {
 	setupEnv(t)
 	dir := t.TempDir()
-	if _, err := Setup(context.Background(), dir, SetupOptions{Token: "s"}); err == nil {
+	if _, err := provision(context.Background(), dir, provisionOptions{Token: "s"}); err == nil {
 		t.Fatal("Setup accepted a connection with no URL")
 	}
-	if _, err := Setup(context.Background(), dir, SetupOptions{URL: "https://sync.example.com"}); err == nil {
+	if _, err := provision(context.Background(), dir, provisionOptions{URL: "https://sync.example.com"}); err == nil {
 		t.Fatal("Setup accepted a connection with no secret")
 	}
 }
@@ -236,7 +236,7 @@ func TestSetupVerifiesWhenAsked(t *testing.T) {
 	setupEnv(t)
 	_, _, server := testClients(t)
 	dir := t.TempDir()
-	result, err := Setup(context.Background(), dir, SetupOptions{URL: server.URL, Token: "sync-secret", Verify: true})
+	result, err := provision(context.Background(), dir, provisionOptions{URL: server.URL, Token: "sync-secret", Verify: true})
 	if err != nil {
 		t.Fatalf("verified setup: %v", err)
 	}
@@ -249,10 +249,10 @@ func TestSetupVerifiesWhenAsked(t *testing.T) {
 
 	// A wrong secret must fail verification and leave the good connection alone.
 	other := t.TempDir()
-	if _, err := Setup(context.Background(), other, SetupOptions{URL: server.URL, Token: "sync-secret"}); err != nil {
+	if _, err := provision(context.Background(), other, provisionOptions{URL: server.URL, Token: "sync-secret"}); err != nil {
 		t.Fatalf("baseline setup: %v", err)
 	}
-	if _, err := Setup(context.Background(), other, SetupOptions{URL: server.URL, Token: "wrong", Verify: true, Force: true}); err == nil {
+	if _, err := provision(context.Background(), other, provisionOptions{URL: server.URL, Token: "wrong", Verify: true, Force: true}); err == nil {
 		t.Fatal("verification accepted a wrong secret")
 	}
 	if got := savedConnection(t, other).Secret; got != "sync-secret" {
@@ -265,19 +265,20 @@ func TestSetupVerifiesWhenAsked(t *testing.T) {
 func TestClearRemovesTheConnection(t *testing.T) {
 	setupEnv(t)
 	dir := t.TempDir()
-	if _, err := Setup(context.Background(), dir, SetupOptions{URL: "https://sync.example.com", Token: "s"}); err != nil {
+	if _, err := provision(context.Background(), dir, provisionOptions{URL: "https://sync.example.com", Token: "s"}); err != nil {
 		t.Fatalf("setup: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte("{}"), 0o600); err != nil {
 		t.Fatalf("write settings: %v", err)
 	}
 	for attempt := 0; attempt < 2; attempt++ {
-		result, err := Setup(context.Background(), dir, SetupOptions{Clear: true})
+		result, err := provision(context.Background(), dir, provisionOptions{Clear: true})
 		if err != nil {
 			t.Fatalf("clear %d: %v", attempt, err)
 		}
-		if !result.Changed {
-			t.Fatalf("clear %d reported no change", attempt)
+		wantChanged := attempt == 0
+		if result.Changed != wantChanged {
+			t.Fatalf("clear %d changed = %v, want %v", attempt, result.Changed, wantChanged)
 		}
 		if _, err := os.Stat(filepath.Join(dir, connectionFile)); !os.IsNotExist(err) {
 			t.Fatal("clear left the connection file")
@@ -294,7 +295,7 @@ func TestClearRemovesTheConnection(t *testing.T) {
 func TestConnectionSourcesAreOrdered(t *testing.T) {
 	setupEnv(t)
 	dir := t.TempDir()
-	if _, err := Setup(context.Background(), dir, SetupOptions{URL: "https://saved.example.com", Token: "saved-secret"}); err != nil {
+	if _, err := provision(context.Background(), dir, provisionOptions{URL: "https://saved.example.com", Token: "saved-secret"}); err != nil {
 		t.Fatalf("setup: %v", err)
 	}
 
@@ -333,7 +334,7 @@ func TestConnectionSourcesAreOrdered(t *testing.T) {
 func TestMissingSecretFileFailsLoudly(t *testing.T) {
 	setupEnv(t)
 	dir := t.TempDir()
-	if _, err := Setup(context.Background(), dir, SetupOptions{URL: "https://saved.example.com", Token: "saved-secret"}); err != nil {
+	if _, err := provision(context.Background(), dir, provisionOptions{URL: "https://saved.example.com", Token: "saved-secret"}); err != nil {
 		t.Fatalf("setup: %v", err)
 	}
 	t.Setenv(EnvTokenFile, filepath.Join(t.TempDir(), "absent"))
@@ -342,19 +343,22 @@ func TestMissingSecretFileFailsLoudly(t *testing.T) {
 	}
 }
 
-// TestShowConnectionNeverPrintsTheSecret pins the redaction: a `status`-style
+// TestRunShowNeverPrintsTheSecret pins the redaction: a `status`-style
 // command is safe to run in a log.
-func TestShowConnectionNeverPrintsTheSecret(t *testing.T) {
+func TestRunShowNeverPrintsTheSecret(t *testing.T) {
 	setupEnv(t)
 	dir := t.TempDir()
-	if _, err := Setup(context.Background(), dir, SetupOptions{URL: "https://sync.example.com", Token: "top-secret"}); err != nil {
+	if _, err := provision(context.Background(), dir, provisionOptions{URL: "https://sync.example.com", Token: "top-secret"}); err != nil {
 		t.Fatalf("setup: %v", err)
 	}
-	shown, err := ShowConnection(dir)
-	if err != nil {
-		t.Fatalf("ShowConnection: %v", err)
+	var out strings.Builder
+	if code := runShow(dir, &out, &strings.Builder{}); code != 0 {
+		t.Fatalf("runShow code = %d, output %q", code, out.String())
 	}
-	if shown.URL != "https://sync.example.com" || shown.Secret != "" {
-		t.Fatalf("shown = %+v", shown)
+	if strings.Contains(out.String(), "top-secret") {
+		t.Fatalf("show printed the secret: %q", out.String())
+	}
+	if !strings.Contains(out.String(), "sync.example.com") {
+		t.Fatalf("show did not print the saved URL: %q", out.String())
 	}
 }
