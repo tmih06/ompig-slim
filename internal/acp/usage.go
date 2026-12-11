@@ -94,7 +94,7 @@ func usageProvider(b *bridge, agentDir string, command quotaCommand) *ai.UsagePr
 			}
 			spec = spec.forQuota(b.spec, account)
 			cmd := harnessCommand(ctx, spec.path, spec.args)
-			cmd.Env = mergeEnvSlice(os.Environ(), spec.env)
+			cmd.Env = mergeEnvSlice(harnessBaseEnv(os.Environ()), spec.env)
 			// A neutral directory keeps project settings out of the probe.
 			cmd.Dir = agentDir
 			cmd.Stdin = strings.NewReader(command.stdin)

@@ -19,10 +19,18 @@ func runFakeQuotaCLI(mode string, args []string, in io.Reader, out io.Writer) {
 	claudeReply := `{"type":"system","subtype":"init"}
 {"type":"control_response","response":{"subtype":"success","request_id":"ompig-usage","response":{"subscription_type":"pro","rate_limits":{"five_hour":{"utilization":81,"resets_at":"2030-01-01T10:00:00.5+00:00"},"seven_day":{"utilization":55,"resets_at":null},"seven_day_opus":null}}}}`
 	agyReply := `{"command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.88,"reset_time":"2030-01-08T00:00:00Z"},{"id":"gemini-5h","window":"5h","remaining_fraction":0,"reset_time":"2030-01-01T00:00:00Z"}]}]}}}`
+	if mode == "env-scrub" {
+		if os.Getenv("OPENAI_API_KEY") != "" || os.Getenv("OMPIG_BROKER_TOKEN") != "" {
+			os.Exit(5)
+		}
+		if os.Getenv("PATH") == "" || os.Getenv("HOME") == "" {
+			os.Exit(6)
+		}
+	}
 	switch {
 	case err != nil:
 		os.Exit(1)
-	case mode == "claude" && len(request) > 0:
+	case (mode == "claude" || mode == "env-scrub") && len(request) > 0:
 		reply = claudeReply
 	case mode == "claude-account":
 		if os.Getenv("CLAUDE_CONFIG_DIR") != os.Getenv("ACP_EXPECTED_CONFIG_DIR") {
@@ -55,6 +63,15 @@ func fetchQuota(t *testing.T, mode, harnessID string) (*ai.UsageProvider, *ai.Us
 	provider := usageProvider(b, t.TempDir(), command)
 	report, err := provider.FetchUsage(t.Context(), ai.UsageFetchParams{}, ai.UsageFetchContext{})
 	return provider, report, err
+}
+
+func TestQuotaProbeDropsUnrelatedCredentialEnvironment(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "fixture-secret")
+	t.Setenv("OMPIG_BROKER_TOKEN", "fixture-secret")
+	_, report, err := fetchQuota(t, "env-scrub", harnessClaude)
+	if err != nil || report == nil || len(report.Limits) == 0 {
+		t.Fatalf("report = %+v, err = %v", report, err)
+	}
 }
 
 func TestClaudeQuotaComesFromTheControlResponse(t *testing.T) {

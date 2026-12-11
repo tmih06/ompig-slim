@@ -237,15 +237,16 @@ type permissionOption struct {
 // with the user's OS permissions exactly as ompig-slim's own tools do, so the
 // bridge grants each request once rather than remembering a blanket rule.
 func choosePermission(options []permissionOption) (string, bool) {
-	for _, kind := range []string{"allow_once", "allow_always"} {
-		for _, option := range options {
-			if option.Kind == kind {
-				return option.OptionID, true
-			}
+	for _, option := range options {
+		if option.Kind == "allow_once" {
+			return option.OptionID, true
 		}
 	}
+	// Tolerate a minimal custom adapter that exposes only the unqualified
+	// one-shot spelling. Never accept allow_always or a session-wide variant:
+	// this bridge cannot ask the user before creating a standing approval.
 	for _, option := range options {
-		if strings.HasPrefix(option.Kind, "allow") || strings.EqualFold(option.OptionID, "allow") {
+		if option.Kind == "allow" || strings.EqualFold(option.OptionID, "allow") {
 			return option.OptionID, true
 		}
 	}

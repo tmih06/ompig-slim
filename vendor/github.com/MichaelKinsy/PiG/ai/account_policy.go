@@ -172,6 +172,9 @@ func AccountQuotaScope(provider, modelID string) string {
 		}
 		return "paid"
 	}
+	if IsACPProvider(provider) {
+		return acpQuotaScope(provider, modelID)
+	}
 	if !isCodexAccountProvider(provider) {
 		return ""
 	}
@@ -179,6 +182,60 @@ func AccountQuotaScope(provider, modelID string) string {
 		return "spark"
 	}
 	return "chat"
+}
+
+// ompig-slim addition: acpQuotaScope is the model meter one harness request spends. Claude exposes
+// family-specific weekly windows beside shared windows; Antigravity groups its
+// model quota by vendor family. An unknown shape remains account-wide rather
+// than inventing a meter the harness did not report.
+func acpQuotaScope(provider, modelID string) string {
+	model := strings.ToLower(AccountPolicyModelID(modelID))
+	switch provider {
+	case "acp-claude":
+		if family := claudeQuotaFamily(model); family != "" {
+			return "claude:" + family
+		}
+	case "acp-agy":
+		switch {
+		case strings.Contains(model, "gemini"):
+			return "agy:gemini"
+		case strings.Contains(model, "gpt"):
+			return "agy:gpt"
+		case strings.Contains(model, "claude"), strings.Contains(model, "opus"), strings.Contains(model, "sonnet"):
+			return "agy:claude"
+		}
+	}
+	return ""
+}
+
+func claudeQuotaFamily(text string) string {
+	for _, family := range []string{"opus", "sonnet", "haiku"} {
+		if strings.Contains(text, family) {
+			return family
+		}
+	}
+	return ""
+}
+
+// accountQuotaFailureScope scopes a harness quota failure to the meter its own
+// message names. A generic session/account rejection stays unscoped so it still
+// blocks every model, while "Opus limit" does not burn Sonnet capacity and
+// "quota on this model" does not burn an unrelated Antigravity family.
+func accountQuotaFailureScope(provider, modelID, message string) string {
+	if !IsACPProvider(provider) {
+		return AccountQuotaScope(provider, modelID)
+	}
+	lower := strings.ToLower(message)
+	if provider == "acp-claude" {
+		if family := claudeQuotaFamily(lower); family != "" {
+			return "claude:" + family
+		}
+		return ""
+	}
+	if provider == "acp-agy" && strings.Contains(lower, "on this model") {
+		return AccountQuotaScope(provider, modelID)
+	}
+	return ""
 }
 
 // AccountRequestBlockScopes lists the persisted OMP block scopes a request must honor.
@@ -322,7 +379,7 @@ func accountFailureBlockAt(provider, modelID, message string, status int, retryA
 		if stated > 0 {
 			delay = stated
 		}
-		block := &AccountFailureScope{Scope: AccountQuotaScope(provider, modelID), Until: now + delay}
+		block := &AccountFailureScope{Scope: accountQuotaFailureScope(provider, modelID, message), Until: now + delay}
 		if stated > 0 && (kind == "" || kind == "unknown" || kind == "quota") {
 			block.RetryAt = block.Until
 		}

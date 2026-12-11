@@ -3,6 +3,7 @@ package broker
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"testing"
 
 	"github.com/MichaelKinsy/PiG/ai"
@@ -119,5 +120,65 @@ func TestRemoteSnapshotReconcilesArtifactsDeletedOnAnotherClient(t *testing.T) {
 	}
 	if len(readerCalls) != 2 || readerCalls[0].count != 1 || readerCalls[1].count != 0 {
 		t.Fatalf("reader reconciliations = %+v (all %+v)", readerCalls, reconciled)
+	}
+}
+
+// TestRemoteSnapshotPreservesArtifactsOwnedByLocalRecoveryRows pins the
+// ownership boundary of an explicit migration: the broker is authoritative for
+// authentication, while untouched local recovery rows still own machine-local
+// profiles and must not lose them to broker snapshot reconciliation.
+func TestRemoteSnapshotPreservesArtifactsOwnedByLocalRecoveryRows(t *testing.T) {
+	_, reader, _ := testClients(t)
+	ctx := context.Background()
+	provider := ai.ACPProviderPrefix + "claude"
+	var counts []int
+	ai.RegisterCredentialArtifactReconciler(provider, func(ctx context.Context, agentDir string, credentials []ai.Credential) error {
+		if agentDir == reader.dir {
+			counts = append(counts, len(credentials))
+		}
+		return nil
+	})
+	local, err := ai.OpenLocalCredentialStore(reader.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := "local-recovery-account"
+	credential := ai.Credential{Type: ai.CredentialOAuth, AccountID: key}
+	credential.ClearExpires()
+	if _, err := local.SaveAccount(ctx, provider, &key, credential); err != nil {
+		t.Fatal(err)
+	}
+	if err := local.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reader.invalidateSnapshot()
+	if _, err := reader.snapshot(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(counts) == 0 || counts[len(counts)-1] != 1 {
+		t.Fatalf("local recovery row was absent from artifact ownership view: counts %v", counts)
+	}
+}
+
+func TestUnreadableLocalRecoveryRowsSkipArtifactReconciliation(t *testing.T) {
+	_, reader, _ := testClients(t)
+	ctx := context.Background()
+	provider := "artifact-incomplete-local-view-fixture"
+	called := false
+	ai.RegisterCredentialArtifactReconciler(provider, func(ctx context.Context, agentDir string, credentials []ai.Credential) error {
+		if agentDir == reader.dir {
+			called = true
+		}
+		return nil
+	})
+	if err := os.WriteFile(ai.SQLiteAuthPath(reader.dir), []byte("not a sqlite credential vault"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reader.invalidateSnapshot()
+	if _, err := reader.snapshot(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if called {
+		t.Fatal("artifact reconciliation ran without a complete local ownership view")
 	}
 }

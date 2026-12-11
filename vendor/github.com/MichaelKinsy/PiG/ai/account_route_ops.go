@@ -191,7 +191,7 @@ func (r *AccountRouter) driveAttempt(ctx context.Context, outer *AssistantMessag
 				return accountStreamOutcome{retryRefresh: true}
 			}
 			block := r.failMessage(ctx, model, account, failure.Error, observed.get())
-			if block != nil {
+			if block != nil && !failure.Error.ReplayUnsafe {
 				return accountStreamOutcome{rotated: true, failure: &accountFailure{account: account, scope: block.Scope}, event: &failure}
 			}
 		}
@@ -246,15 +246,18 @@ func (r *AccountRouter) driveAttempt(ctx context.Context, outer *AssistantMessag
 		return accountStreamOutcome{delivered: true}
 	}
 	if message.StopReason == StopReasonError || message.StopReason == StopReasonAborted {
-		if emitted || message.StopReason == StopReasonAborted || context.Cause(ctx) != nil {
-			_ = outer.Push(ErrorEvent{Reason: message.StopReason, Error: message})
+		event := ErrorEvent{Reason: message.StopReason, Error: message}
+		// Classify every terminal account failure, even one that cannot be retried
+		// because content or hidden side effects already escaped. The block protects
+		// later requests; only rotation of this request is unsafe.
+		var block *AccountFailureScope
+		if account != nil && message.StopReason != StopReasonAborted && context.Cause(ctx) == nil {
+			block = r.failMessage(ctx, model, account, message, observed.get())
+		}
+		if emitted || message.ReplayUnsafe || message.StopReason == StopReasonAborted || context.Cause(ctx) != nil {
+			_ = outer.Push(event)
 			outer.End(message)
 			return accountStreamOutcome{delivered: true}
-		}
-		event := ErrorEvent{Reason: message.StopReason, Error: message}
-		var block *AccountFailureScope
-		if account != nil {
-			block = r.failMessage(ctx, model, account, message, observed.get())
 		}
 		if block != nil {
 			return accountStreamOutcome{rotated: true, failure: &accountFailure{account: account, scope: block.Scope}, event: &event}
@@ -298,8 +301,9 @@ func pushAccountAbort(stream *AssistantMessageEventStream, model AnyModel, reaso
 	stream.End(message)
 }
 
-// errorEventIsEmpty reports that a failed attempt carried no content, which is what makes a
-// sibling account worth trying.
+// errorEventIsEmpty reports that a failed attempt carried no visible content. ReplayUnsafe
+// is not part of this predicate: hidden work forbids rotation, but the failure still
+// classifies the account for later requests.
 func errorEventIsEmpty(event ErrorEvent) bool {
 	return event.Error == nil || len(event.Error.Content) == 0
 }

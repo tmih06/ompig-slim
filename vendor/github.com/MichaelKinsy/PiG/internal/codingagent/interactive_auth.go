@@ -482,11 +482,24 @@ func (m *InteractiveMode) runLoginRegisteredOAuth(loginCtx context.Context, prov
 				err = saveLoginCredential(loginCtx, auth, provider.ID(), credential)
 			}
 		}
+		if err == nil && haveCredential {
+			// The artifact copy and credential row are one logical login. Finish the
+			// artifact transaction only after the row is durable; the failure branch
+			// below uses the same marker to restore a replaced profile instead of
+			// deleting it.
+			if commitErr := ai.CommitCredentialArtifacts(context.WithoutCancel(loginCtx), m.opts.AgentDir, provider.ID(), credential); commitErr != nil {
+				failed.Store(true)
+				dlg.ShowProgress(fmt.Sprintf("Credentials stored, but finalizing the local credential files failed: %v", commitErr))
+				notify()
+				return
+			}
+		}
 		if err != nil {
 			if haveCredential {
 				// A login whose profile was copied but whose row was not committed
-				// must not leave an invisible live credential bundle behind.
-				if cleanupErr := ai.CleanupCredentialArtifacts(context.WithoutCancel(loginCtx), m.opts.AgentDir, provider.ID(), credential); cleanupErr != nil {
+				// must restore the artifact it replaced, not delete the still-live
+				// account's previous profile as ordinary deletion cleanup would.
+				if cleanupErr := ai.RollbackCredentialArtifacts(context.WithoutCancel(loginCtx), m.opts.AgentDir, provider.ID(), credential); cleanupErr != nil {
 					err = errors.Join(err, cleanupErr)
 				}
 			}

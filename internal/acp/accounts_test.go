@@ -27,6 +27,7 @@ func fixtureHome(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	return home
 }
 
@@ -198,12 +199,172 @@ func TestReimportRemovesStaleOptionalProfileFiles(t *testing.T) {
 	}
 }
 
+func TestFailedReimportRollbackRestoresTheExistingProfile(t *testing.T) {
+	home := fixtureHome(t)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CLAUDE_SECURESTORAGE_CONFIG_DIR", "")
+	agentDir := t.TempDir()
+	spec := harness{id: harnessClaude, name: "Claude Code"}
+	writeFixtureFile(t, filepath.Join(home, ".claude", ".credentials.json"), `{"claudeAiOauth":{"accessToken":"old-access","refreshToken":"old-refresh","accountUuid":"account-1"}}`)
+	first, err := importCurrentAccount(t.Context(), spec, profileRoot(agentDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile := profileForCredential(agentDir, first)
+	if err := commitAccountProfile(t.Context(), agentDir, first); err != nil {
+		t.Fatal(err)
+	}
+
+	writeFixtureFile(t, filepath.Join(home, ".claude", ".credentials.json"), `{"claudeAiOauth":{"accessToken":"new-access","refreshToken":"new-refresh","accountUuid":"account-1"}}`)
+	second, err := importCurrentAccount(t.Context(), spec, profileRoot(agentDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rollbackAccountProfile(t.Context(), agentDir, second, nil); err != nil {
+		t.Fatal(err)
+	}
+	copied, err := os.ReadFile(filepath.Join(profile.dir, ".credentials.json"))
+	if err != nil {
+		t.Fatalf("failed re-import erased the pre-existing profile: %v", err)
+	}
+	if !strings.Contains(string(copied), "old-refresh") || strings.Contains(string(copied), "new-refresh") {
+		t.Fatalf("rollback credential = %q, want the pre-import token restored", copied)
+	}
+	state, err := readAccountProfileState(profile.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Backup != "" || state.Replacing {
+		t.Fatalf("rollback state still open: %+v", state)
+	}
+}
+
+func TestFailedFreshImportRollbackRemovesItsProfile(t *testing.T) {
+	home := fixtureHome(t)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CLAUDE_SECURESTORAGE_CONFIG_DIR", "")
+	agentDir := t.TempDir()
+	writeFixtureFile(t, filepath.Join(home, ".claude", ".credentials.json"), `{"claudeAiOauth":{"accessToken":"new-access","refreshToken":"new-refresh","accountUuid":"account-1"}}`)
+	credential, err := importCurrentAccount(t.Context(), harness{id: harnessClaude, name: "Claude Code"}, profileRoot(agentDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile := profileForCredential(agentDir, credential)
+	if err := rollbackAccountProfile(t.Context(), agentDir, credential, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(profile.dir); !os.IsNotExist(err) {
+		t.Fatalf("failed fresh import left live credential files behind: %v", err)
+	}
+}
+
+func TestLogoutDuringAnOpenReimportRemovesTheWholeProfile(t *testing.T) {
+	home := fixtureHome(t)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CLAUDE_SECURESTORAGE_CONFIG_DIR", "")
+	agentDir := t.TempDir()
+	spec := harness{id: harnessClaude, name: "Claude Code"}
+	writeFixtureFile(t, filepath.Join(home, ".claude", ".credentials.json"), `{"claudeAiOauth":{"accessToken":"old-access","refreshToken":"old-refresh","accountUuid":"account-1"}}`)
+	first, err := importCurrentAccount(t.Context(), spec, profileRoot(agentDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := commitAccountProfile(t.Context(), agentDir, first); err != nil {
+		t.Fatal(err)
+	}
+	writeFixtureFile(t, filepath.Join(home, ".claude", ".credentials.json"), `{"claudeAiOauth":{"accessToken":"new-access","refreshToken":"new-refresh","accountUuid":"account-1"}}`)
+	second, err := importCurrentAccount(t.Context(), spec, profileRoot(agentDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile := profileForCredential(agentDir, second)
+	if err := cleanupAccountProfile(t.Context(), agentDir, second, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(profile.dir); !os.IsNotExist(err) {
+		t.Fatalf("explicit logout preserved an unresolved imported credential bundle: %v", err)
+	}
+}
+
+func TestCommittedImportDiscardsRollbackMaterial(t *testing.T) {
+	home := fixtureHome(t)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CLAUDE_SECURESTORAGE_CONFIG_DIR", "")
+	agentDir := t.TempDir()
+	writeFixtureFile(t, filepath.Join(home, ".claude", ".credentials.json"), `{"claudeAiOauth":{"accessToken":"new-access","refreshToken":"new-refresh","accountUuid":"account-1"}}`)
+	credential, err := importCurrentAccount(t.Context(), harness{id: harnessClaude, name: "Claude Code"}, profileRoot(agentDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile := profileForCredential(agentDir, credential)
+	state, err := readAccountProfileState(profile.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Backup == "" {
+		t.Fatal("import did not open its rollback transaction")
+	}
+	backup := filepath.Join(agentDir, filepath.FromSlash(state.Backup))
+	if err := commitAccountProfile(t.Context(), agentDir, credential); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(backup); !os.IsNotExist(err) {
+		t.Fatalf("rollback credential copy survived commit: %v", err)
+	}
+	state, err = readAccountProfileState(profile.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Backup != "" || state.Replacing {
+		t.Fatalf("committed state still carries rollback metadata: %+v", state)
+	}
+}
+
+func TestReconciliationCommitsAnAlreadyCommittedImportWithoutWaiting(t *testing.T) {
+	home := fixtureHome(t)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CLAUDE_SECURESTORAGE_CONFIG_DIR", "")
+	agentDir := t.TempDir()
+	writeFixtureFile(t, filepath.Join(home, ".claude", ".credentials.json"), `{"claudeAiOauth":{"accessToken":"new-access","refreshToken":"new-refresh","accountUuid":"account-1"}}`)
+	credential, err := importCurrentAccount(t.Context(), harness{id: harnessClaude, name: "Claude Code"}, profileRoot(agentDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile := profileForCredential(agentDir, credential)
+	state, err := readAccountProfileState(profile.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backup := filepath.Join(agentDir, filepath.FromSlash(state.Backup))
+	if state.Backup == "" {
+		t.Fatal("import did not open its rollback transaction")
+	}
+	if err := reconcileAccountProfiles(t.Context(), agentDir, harnessClaude, []ai.Credential{credential}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(backup); !os.IsNotExist(err) {
+		t.Fatalf("committed rollback copy survived reconciliation: %v", err)
+	}
+	state, err = readAccountProfileState(profile.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Backup != "" || state.Replacing {
+		t.Fatalf("reconciled state still carries rollback metadata: %+v", state)
+	}
+}
+
 func TestFailedProfileCopyKeepsExistingCredentialFile(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), accountRootName, harnessClaude, "digest")
 	writeFixtureFile(t, filepath.Join(dir, ".credentials.json"), `{"fixture":"existing-token"}`)
-	err := copyAccountProfile(dir, []profileCopy{{src: filepath.Join(t.TempDir(), "missing"), rel: ".credentials.json", required: true}}, []byte(`{}`+"\n"))
+	transactionState := []byte(`{"backup":"acp-accounts/claude/.rollback-copy","replacing":true}` + "\n")
+	err := copyAccountProfile(dir, []profileCopy{{src: filepath.Join(t.TempDir(), "missing"), rel: ".credentials.json", required: true}}, transactionState)
 	if err == nil {
 		t.Fatal("missing required source did not fail")
+	}
+	state, stateErr := os.ReadFile(filepath.Join(dir, "state.json"))
+	if stateErr != nil || !strings.Contains(string(state), ".rollback-copy") {
+		t.Fatalf("crash recovery marker was not opened before copying: %q, %v", state, stateErr)
 	}
 	data, readErr := os.ReadFile(filepath.Join(dir, ".credentials.json"))
 	if readErr != nil || !strings.Contains(string(data), "existing-token") {
@@ -283,8 +444,9 @@ func TestAgyLaunchUsesGeminiDirAndFileAuth(t *testing.T) {
 		t.Fatalf("account = %+v", account)
 	}
 	args := strings.Join(resolved.args, " ")
-	if !strings.Contains(args, "acp --gemini-dir /profile/a/.gemini --app-data-dir antigravity-cli") {
-		t.Fatalf("args = %q", args)
+	wantArgs := "acp --gemini-dir " + filepath.Join(string(os.PathSeparator), "profile", "a", ".gemini") + " --app-data-dir antigravity-cli"
+	if !strings.Contains(args, wantArgs) {
+		t.Fatalf("args = %q, want %q", args, wantArgs)
 	}
 	joined := strings.Join(resolved.env, "\n")
 	for _, want := range []string{"AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1", "AGY_ACP_FORCE_FILE_STORAGE=1", "SSH_TTY=omp-agy-file-auth", "SSH_CONNECTION=127.0.0.1 0 127.0.0.1 0", "AGY_CLI_DISABLE_AUTO_UPDATE=1"} {

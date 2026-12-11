@@ -2,10 +2,13 @@ package acp
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +18,16 @@ import (
 // TestMain lets the test binary act as a scripted ACP agent, so the bridge is
 // exercised over real stdio pipes and a real child process.
 func TestMain(m *testing.M) {
+	if os.Getenv("ACP_FAKE_GRANDCHILD") == "1" {
+		if marker := os.Getenv("ACP_FAKE_ORPHAN_MARKER"); marker != "" {
+			for {
+				_ = os.WriteFile(marker, []byte(time.Now().Format(time.RFC3339Nano)), 0o600)
+				time.Sleep(50 * time.Millisecond)
+			}
+		}
+		time.Sleep(time.Hour)
+		os.Exit(0)
+	}
 	if os.Getenv("ACP_FAKE_AGENT") == "1" {
 		runFakeAgent(os.Stdin, os.Stdout)
 		os.Exit(0)
@@ -38,6 +51,7 @@ type fakeAgent struct {
 	thought        map[string]string
 	cancel         map[string]chan struct{}
 	replies        map[string]chan json.RawMessage
+	cwds           map[string]string
 	sessions       int
 	prompts        sync.WaitGroup
 	wedged         bool
@@ -56,7 +70,7 @@ func (a *fakeAgent) wedgeOnce() bool {
 }
 
 func runFakeAgent(in io.Reader, out io.Writer) {
-	agent := &fakeAgent{out: json.NewEncoder(out), model: map[string]string{}, thought: map[string]string{}, cancel: map[string]chan struct{}{}, replies: map[string]chan json.RawMessage{}}
+	agent := &fakeAgent{out: json.NewEncoder(out), model: map[string]string{}, thought: map[string]string{}, cancel: map[string]chan struct{}{}, replies: map[string]chan json.RawMessage{}, cwds: map[string]string{}}
 	scanner := bufio.NewScanner(in)
 	scanner.Buffer(make([]byte, 1<<20), 1<<24)
 	for scanner.Scan() {
@@ -133,6 +147,7 @@ func (a *fakeAgent) handle(msg rpcMessage) {
 		a.sessions++
 		id := fmt.Sprintf("s%d", a.sessions)
 		a.model[id], a.thought[id], a.cancel[id] = "m1", "low", make(chan struct{})
+		a.cwds[id], _ = params["cwd"].(string)
 		a.mu.Unlock()
 		a.reply(msg.ID, map[string]any{"sessionId": id, "configOptions": a.options(id)})
 		a.update(id, map[string]any{"sessionUpdate": "usage_update", "used": 0, "size": 1000})
@@ -183,6 +198,26 @@ func (a *fakeAgent) prompt(id json.RawMessage, session string, params map[string
 	}
 	text := strings.Join(texts, "\n")
 	switch {
+	case strings.Contains(text, "STALLCALL") && a.wedgeOnce():
+		// A tool-bearing turn that never answers cancellation. The first stream can
+		// finish at the tool call while the harness turn itself remains wedged.
+		a.update(session, map[string]any{"sessionUpdate": "tool_call", "toolCallId": "call-stall", "title": "stall", "kind": "execute", "status": "pending", "rawInput": map[string]any{"command": "stall"}})
+		timer := time.NewTimer(time.Hour)
+		defer timer.Stop()
+		<-timer.C
+	case strings.Contains(text, "TOOLFAIL"):
+		a.update(session, map[string]any{"sessionUpdate": "tool_call", "toolCallId": "call-1", "title": "echo hi", "kind": "execute", "status": "pending", "rawInput": map[string]any{"command": "echo hi"}})
+		a.mu.Lock()
+		a.next++
+		permissionID := fmt.Sprintf("perm-%d", a.next)
+		reply := make(chan json.RawMessage, 1)
+		a.replies[permissionID] = reply
+		a.mu.Unlock()
+		a.send(map[string]any{"jsonrpc": "2.0", "id": permissionID, "method": "session/request_permission", "params": map[string]any{"sessionId": session, "toolCall": map[string]any{"toolCallId": "call-1"}, "options": []map[string]any{{"optionId": "yes", "name": "Allow", "kind": "allow_once"}}}})
+		<-reply
+		a.update(session, map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "call-1", "status": "completed", "content": []map[string]any{{"type": "content", "content": map[string]any{"type": "text", "text": "hi"}}}})
+		failure := map[string]any{"id": "turn-1:error", "revision": 1, "category": "limit", "severity": "error", "title": "Plan capacity is exhausted", "actions": []string{}}
+		a.reply(id, map[string]any{"stopReason": "end_turn", "_meta": map[string]any{"jetbrains": map[string]any{"air": map[string]any{"version": 1, "sessionFailure": failure}}}})
 	case strings.Contains(text, "TOOL"):
 		a.update(session, map[string]any{"sessionUpdate": "tool_call", "toolCallId": "call-1", "title": "echo hi", "kind": "execute", "status": "pending", "rawInput": map[string]any{"command": "echo hi"}})
 		a.mu.Lock()
@@ -224,6 +259,20 @@ func (a *fakeAgent) prompt(id json.RawMessage, session string, params map[string
 		}
 		a.update(session, map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "call-slow", "status": "failed"})
 		a.reply(id, map[string]any{"stopReason": "cancelled"})
+	case strings.Contains(text, "ORPHAN"):
+		// A harness subprocess that inherits the protocol pipe, as a crashed or
+		// wedged adapter's child can. It must not make process shutdown wait forever.
+		child := exec.CommandContext(context.Background(), os.Args[0])
+		child.Env = append(os.Environ(), "ACP_FAKE_GRANDCHILD=1")
+		child.Stdout = os.Stdout
+		if err := child.Start(); err == nil {
+			if pidFile := os.Getenv("ACP_FAKE_ORPHAN_PID_FILE"); pidFile != "" {
+				_ = os.WriteFile(pidFile, []byte(strconv.Itoa(child.Process.Pid)), 0o600)
+			}
+		}
+		timer := time.NewTimer(time.Hour)
+		defer timer.Stop()
+		<-timer.C
 	case strings.Contains(text, "WEDGE") && a.wedgeOnce():
 		// A turn that ignores session/cancel forever, like a harness stuck in a
 		// subprocess it cannot interrupt. It never ends, so the process exits
@@ -235,7 +284,7 @@ func (a *fakeAgent) prompt(id json.RawMessage, session string, params map[string
 		<-timer.C
 	default:
 		a.mu.Lock()
-		label := fmt.Sprintf("[%s model=%s thought=%s]", session, a.model[session], a.thought[session])
+		label := fmt.Sprintf("[%s model=%s thought=%s cwd=%s]", session, a.model[session], a.thought[session], a.cwds[session])
 		a.mu.Unlock()
 		profile := ""
 		if value := os.Getenv("CLAUDE_CONFIG_DIR"); value != "" {

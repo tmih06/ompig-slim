@@ -601,7 +601,7 @@ func (r *AccountRouter) BlockedUntil(ctx context.Context, model AnyModel, accoun
 		}
 	}
 	r.mu.Unlock()
-	stored, err := r.credentials.GetAccountBlockedUntil(ctx, model.ProviderID(), account.AccountKey, scopes)
+	stored, err := r.credentials.GetAccountBlockedUntil(ctx, model.ProviderID(), account.AccountKey, append([]string{""}, scopes...))
 	if err != nil {
 		return nil, err
 	}

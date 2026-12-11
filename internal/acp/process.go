@@ -31,6 +31,7 @@ type process struct {
 	conn    *conn
 	cmd     *exec.Cmd
 	stdin   io.Closer
+	stdout  io.Closer
 	caps    agentCapabilities
 	stderr  *tailBuffer
 	exited  chan struct{}
@@ -49,7 +50,7 @@ type process struct {
 func startProcess(ctx context.Context, spec launch, cwd string) (*process, error) {
 	cmd := harnessCommand(ctx, spec.path, spec.args)
 	cmd.Dir = cwd
-	cmd.Env = mergeEnvSlice(os.Environ(), spec.env)
+	cmd.Env = mergeEnvSlice(harnessBaseEnv(os.Environ()), spec.env)
 	cmd.WaitDelay = 3 * time.Second
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -59,16 +60,33 @@ func startProcess(ctx context.Context, spec launch, cwd string) (*process, error
 	if err != nil {
 		return nil, fmt.Errorf("acp: stdout pipe: %w", err)
 	}
-	p := &process{cmd: cmd, stdin: stdin, stderr: &tailBuffer{limit: 4096}, exited: make(chan struct{}), sessions: map[string]*session{}, orphans: map[string][]sessionUpdate{}}
+	p := &process{cmd: cmd, stdin: stdin, stdout: stdout, stderr: &tailBuffer{limit: 4096}, exited: make(chan struct{}), sessions: map[string]*session{}, orphans: map[string][]sessionUpdate{}}
 	cmd.Stderr = p.stderr
 	p.conn = newConn(stdin, p)
+	prepareHarnessProcessTree(cmd)
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("acp: start %s: %w", spec, err)
 	}
-	p.tasks.Add(1)
+	if err := attachHarnessProcessTree(cmd); err != nil {
+		killErr := cmd.Process.Kill()
+		waitErr := cmd.Wait()
+		if errors.Is(killErr, os.ErrProcessDone) {
+			killErr = nil
+		}
+		// Once Kill succeeds, Wait's nonzero exit status is the expected result of
+		// that kill rather than another launch failure.
+		if killErr != nil {
+			err = errors.Join(err, killErr, waitErr)
+		}
+		return nil, fmt.Errorf("acp: prepare %s process tree: %w", spec, err)
+	}
+	p.tasks.Add(2)
 	go func() {
 		defer p.tasks.Done()
 		p.conn.serve(ctx, stdout)
+	}()
+	go func() {
+		defer p.tasks.Done()
 		p.exitErr = cmd.Wait()
 		close(p.exited)
 	}()
@@ -93,6 +111,38 @@ func startProcess(ctx context.Context, spec launch, cwd string) (*process, error
 	}
 	p.caps = init.AgentCapabilities
 	return p, nil
+}
+
+// harnessBaseEnv gives a harness the ordinary process environment without
+// ompig-slim's provider and broker secrets. Account-scoped values are then
+// overlaid explicitly through spec.env. This follows the credential boundary of
+// a multi-account runtime: one harness process must not inherit every unrelated
+// credential merely because discovery or a request launched it from ompig-slim.
+func harnessBaseEnv(base []string) []string {
+	out := make([]string, 0, len(base))
+	for _, entry := range base {
+		key, _, ok := strings.Cut(entry, "=")
+		if !ok || sensitiveHarnessEnvKey(key) {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
+func sensitiveHarnessEnvKey(key string) bool {
+	upper := strings.ToUpper(key)
+	for _, marker := range []string{"API_KEY", "AUTH_TOKEN", "ACCESS_TOKEN", "REFRESH_TOKEN", "OAUTH_TOKEN", "BEARER_TOKEN", "SESSION_TOKEN", "SECRET", "PASSWORD", "PASSCODE", "PRIVATE_KEY", "CREDENTIAL"} {
+		if strings.Contains(upper, marker) {
+			return true
+		}
+	}
+	for _, part := range strings.Split(upper, "_") {
+		if part == "TOKEN" || part == "TOKENS" {
+			return true
+		}
+	}
+	return false
 }
 
 // harnessCommand prepares the harness executable that detection resolved on
@@ -136,9 +186,15 @@ func (p *process) Close() error {
 	select {
 	case <-p.exited:
 	case <-timer.C:
-		if p.cmd.Process != nil {
-			closeErr = errors.Join(closeErr, p.cmd.Process.Kill())
-		}
+	}
+	if p.cmd.Process != nil {
+		// A harness can die while a subprocess it started keeps running in its
+		// process group. Cleanup owns the whole tree, not just the adapter process.
+		closeErr = errors.Join(closeErr, killHarnessProcessTree(p.cmd.Process))
+		// A grandchild can inherit the harness's stdout and keep the pipe
+		// open after the harness dies. Closing our read end is what lets the
+		// connection loop finish; process reaping remains killHarnessProcessTree's job.
+		closeErr = errors.Join(closeErr, p.stdout.Close())
 	}
 	p.tasks.Wait()
 	if errors.Is(closeErr, os.ErrClosed) || errors.Is(closeErr, os.ErrProcessDone) {

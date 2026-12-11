@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/MichaelKinsy/PiG/ai"
@@ -37,6 +38,10 @@ func registerArtifactHandlers(m *Manager) {
 		})
 		ai.RegisterCredentialArtifactReconciler(providerID, func(ctx context.Context, agentDir string, credentials []ai.Credential) error {
 			return reconcileAccountProfiles(ctx, agentDir, harnessID, credentials, processRetirer(m, agentDir, harnessID))
+		})
+		ai.RegisterCredentialArtifactCommitter(providerID, commitAccountProfile)
+		ai.RegisterCredentialArtifactRollbacker(providerID, func(ctx context.Context, agentDir string, credential ai.Credential) error {
+			return rollbackAccountProfile(ctx, agentDir, credential, processRetirer(m, agentDir, harnessID))
 		})
 	}
 }
@@ -126,6 +131,90 @@ func cleanupAccountProfile(ctx context.Context, agentDir string, credential ai.C
 	return nil
 }
 
+func readAccountProfileState(dir string) (accountProfileState, error) {
+	data, err := readProfileFile(filepath.Join(dir, "state.json"))
+	if err != nil {
+		return accountProfileState{}, err
+	}
+	var state accountProfileState
+	if err := json.Unmarshal(data, &state); err != nil {
+		return accountProfileState{}, fmt.Errorf("acp: parse account profile state: %w", err)
+	}
+	return state, nil
+}
+
+// rollbackAccountProfile abandons an import whose credential row was never
+// committed. A re-import restores the artifact it replaced; a first import
+// removes the incomplete copy so no invisible live credential bundle remains.
+func rollbackAccountProfile(ctx context.Context, agentDir string, credential ai.Credential, retire accountProcessRetirer) error {
+	if err := context.Cause(ctx); err != nil {
+		return fmt.Errorf("acp artifact rollback: %w", err)
+	}
+	profile := profileForCredential(agentDir, credential)
+	if profile.dir == "" {
+		return nil
+	}
+	var retireErr error
+	if retire != nil {
+		retireErr = retire(profile.key)
+	}
+	state, err := readAccountProfileState(profile.dir)
+	if errors.Is(err, fs.ErrNotExist) || (err == nil && state.Backup == "") {
+		return retireErr
+	}
+	if err != nil {
+		return errors.Join(retireErr, err)
+	}
+	rollbackErr := rollbackProfileImport(profile, state.Backup)
+	if state.Replacing {
+		return errors.Join(retireErr, rollbackErr)
+	}
+	removeErr := removeProfileArtifact(agentDir, profile.rel)
+	return errors.Join(retireErr, rollbackErr, removeErr)
+}
+
+// commitAccountProfile completes the artifact half of login after the
+// credential row is durable: the rollback copy is removed and the ownership
+// marker becomes the clean state future reconciliation reads.
+func commitAccountProfile(ctx context.Context, agentDir string, credential ai.Credential) error {
+	if err := context.Cause(ctx); err != nil {
+		return fmt.Errorf("acp artifact commit: %w", err)
+	}
+	profile := profileForCredential(agentDir, credential)
+	if profile.dir == "" {
+		return nil
+	}
+	state, err := readAccountProfileState(profile.dir)
+	if err != nil {
+		return err
+	}
+	harnessID := credentialStringClaim(credential, credentialHarnessKey)
+	if harnessID == "" || state.Harness != harnessID || state.AccountKey != profile.key {
+		return errors.New("acp: account profile transaction owner mismatch")
+	}
+	return commitProfileTransaction(agentDir, profile, harnessID, state)
+}
+
+func commitProfileTransaction(agentDir string, profile accountProfile, harnessID string, state accountProfileState) error {
+	if state.Backup == "" {
+		return nil
+	}
+	if _, ok := rollbackLocation(agentDir, harnessID, state.Backup); !ok {
+		return fmt.Errorf("acp: invalid rollback location %q", state.Backup)
+	}
+	removeErr := removeProfileArtifact(agentDir, state.Backup)
+	state.Backup, state.Replacing = "", false
+	data, err := json.Marshal(state)
+	if err != nil {
+		return errors.Join(removeErr, err)
+	}
+	writeErr := writePrivateFile(filepath.Join(profile.dir, "state.json"), append(data, '\n'))
+	if err := errors.Join(removeErr, writeErr); err != nil {
+		return fmt.Errorf("acp: commit account profile: %w", err)
+	}
+	return nil
+}
+
 // reconcileAccountProfiles removes complete imported profiles whose account
 // row is gone from the authoritative credential view. Profiles without a
 // complete state marker are left alone through one commit window: one may be
@@ -153,7 +242,7 @@ func reconcileAccountProfiles(ctx context.Context, agentDir, harnessID string, c
 		if err := context.Cause(ctx); err != nil {
 			return errors.Join(result, fmt.Errorf("acp artifact reconciliation: %w", err))
 		}
-		if !entry.IsDir() {
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".rollback-") {
 			continue
 		}
 		if err := reconcileProfileDir(agentDir, filepath.Join(base, entry.Name()), filepath.Join(accountRootName, harnessID, entry.Name()), entry, harnessID, valid, retire); err != nil {
@@ -182,9 +271,24 @@ func reconcileProfileDir(agentDir, dir, rel string, entry fs.DirEntry, harnessID
 	if !validTime {
 		return nil
 	}
-	// A complete profile is written before its credential row is committed.
-	// Never let a concurrent broker snapshot treat that commit window as an
-	// orphan; ordinary logout still removes artifacts immediately and directly.
+	profile := accountProfile{key: state.AccountKey, rel: rel, dir: dir}
+	if state.Backup != "" {
+		if valid[state.AccountKey] {
+			// The row committed but the process died before discarding rollback state.
+			return commitProfileTransaction(agentDir, profile, harnessID, state)
+		}
+		// A complete profile is written before its credential row is committed.
+		// Never let a concurrent broker snapshot treat that commit window as an orphan.
+		if time.Since(importedAt) < 2*time.Minute {
+			return nil
+		}
+		rollbackErr := rollbackProfileImport(profile, state.Backup)
+		if state.Replacing {
+			return rollbackErr
+		}
+		removeErr := removeProfileArtifact(agentDir, rel)
+		return errors.Join(rollbackErr, removeErr)
+	}
 	if time.Since(importedAt) < 2*time.Minute || valid[state.AccountKey] {
 		return nil
 	}

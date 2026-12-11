@@ -49,10 +49,13 @@ harness with that directory as its profile; the harness reads and refreshes
 its own token files there.
 
 Re-importing an account refreshes its copied files in place: harness session
-state inside the profile is preserved, a failed copy never destroys the
-working profile, and any running harness process for that account is retired
-first so it cannot write its older in-memory token back over the import. The
-next request starts a fresh harness process on the new copy.
+state inside the profile is preserved, and any running harness process for
+that account is retired first so it cannot write its older in-memory token
+back over the import. The copy is a two-phase transaction: ompig-slim opens a
+private rollback marker before changing credential files, discards that marker
+only after the credential row exists, and restores the previous files when the
+row is not committed. The next request starts a fresh harness process on the
+new copy.
 
 Harness-specific import requirements:
 
@@ -84,10 +87,15 @@ a fresh ACP session seeded from the pi transcript, so the new account is not
 expected to share the old account's harness-side conversation state.
 
 A failure after content was already emitted is not replayed on another account;
-replaying it would duplicate partial work. Quota reports are account-scoped,
-so an exhausted account can often be skipped before the request starts. When
-all eligible accounts are exhausted or blocked, the error reports the earliest
-known quota reset rather than substituting the ambient sign-in.
+replaying it would duplicate partial work. A continuation failure after the
+harness accepted tool work is likewise terminal even when this stream emitted
+no visible content, because a sibling account cannot know whether that work
+ran. Quota reports are account-scoped, so an exhausted account can often be
+skipped before the request starts. Model-scoped exhaustion blocks only that
+Claude family or Antigravity model group; shared account/session exhaustion
+still blocks the whole account. When all eligible accounts are exhausted or
+blocked, the error reports the earliest known quota reset rather than
+substituting the ambient sign-in.
 
 Model rosters are discovered from the harness's current ambient session and
 are shared by the provider. Routing uses quota and machine-local profile
@@ -116,9 +124,12 @@ Code and OpenCode report cost, Devin and Antigravity report tokens only.
 ## How a turn works
 
 Each pi session (and each subagent) gets its own ACP session in the harness
-process for the routed account. The harness runs its own tools with its own
-permission model. The bridge grants each permission request once, matching
-the trust ompig-slim's own tools have: they run with your OS permissions.
+process for the routed account. The ACP `cwd` is that owning session or
+subagent workspace, so worktree-isolated subagents do not accidentally edit
+the parent checkout. The harness runs its own tools with its own permission
+model. The bridge grants each permission request once, matching the trust
+ompig-slim's own tools have: they run with your OS permissions. It never
+chooses `allow_always` or another standing approval silently.
 
 Harness tool calls appear as ordinary tool cards named after their ACP kind:
 `Bash`, `Read`, `Edit`, `Delete`, `Move`, `Search`, `Fetch`, `Think`, or
@@ -191,7 +202,13 @@ Each harness manages its own context window. Idle compaction is disabled for
 harness models; regular compaction still applies to the pi transcript.
 ompig-slim's own tools, system prompt, todo list, and subagent tools are not
 available to a harness: it uses its own. A harness model can still be a
-subagent role, and it runs that task with its own tools.
+subagent role, and it runs that task with its own tools. Harness processes and
+quota probes receive the ordinary process environment minus credential-like
+variables (`*_API_KEY`, tokens, secrets, passwords and similar); account
+isolation variables are then applied explicitly. This keeps one routed harness
+from inheriting unrelated provider or broker credentials. Shutdown owns the
+whole harness process tree, so a wedged adapter cannot leave a child holding
+the ACP process open.
 
 ## Platform support
 
@@ -207,8 +224,8 @@ platform adaptations used throughout ompig-slim.
 
 - Imported multi-account pools are implemented for Claude Code and
   Antigravity only. Codex, Devin, and OpenCode use their ambient CLI sign-in.
-- Rotation cannot replay a failure after answer content or tool progress was
-  already emitted.
+- Rotation cannot replay a failure after answer content or accepted harness
+  tool work, even when that work had no visible stream content.
 - Model rosters are not yet probed separately for every imported account.
 - Claude imports require file-backed credentials; OS keychain/secure-storage
   credentials cannot be copied portably.

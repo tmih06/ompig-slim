@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -54,6 +55,23 @@ func TestRosterFallsBackToSessionModels(t *testing.T) {
 	learned, changed := found.withContextWindow("y", 512)
 	if !changed || learned.models("acp-y")[1].Capabilities.ContextWindow != 512 || found.Models[1].ContextWindow != 0 {
 		t.Fatal("a learned context window must update a copy of the roster")
+	}
+}
+
+func TestRosterRediscoveryPreservesLearnedContextWindows(t *testing.T) {
+	b := newBridge(harness{id: "fake", name: "Fake"}, launch{}, &rosterCache{})
+	b.setRoster(roster{Models: []rosterModel{{ID: "m1"}, {ID: "m2"}}})
+	b.learnContextWindow("m2", 128000)
+	rediscovered := b.setRoster(roster{Models: []rosterModel{{ID: "m2"}, {ID: "m3"}}})
+	if len(rediscovered.Models) != 2 || rediscovered.Models[0].ContextWindow != 128000 {
+		t.Fatalf("rediscovered roster = %+v, want the learned measurement in the form persisted to the cache", rediscovered.Models)
+	}
+	models := b.models()
+	if len(models) != 2 || models[0].ID != "m2" || models[0].Capabilities.ContextWindow != 128000 {
+		t.Fatalf("models = %+v, want m2 to keep its learned context window", models)
+	}
+	if models[1].Capabilities.ContextWindow == 128000 {
+		t.Fatalf("m3 inherited an unrelated measurement: %+v", models[1])
 	}
 }
 
@@ -162,5 +180,33 @@ func TestPermissionChoice(t *testing.T) {
 	}
 	if _, ok := choosePermission([]permissionOption{{OptionID: "deny", Kind: "reject_once"}}); ok {
 		t.Fatal("a request without an allow option must be cancelled")
+	}
+	if _, ok := choosePermission([]permissionOption{{OptionID: "always", Kind: "allow_always"}}); ok {
+		t.Fatal("permission fallback created a standing approval")
+	}
+}
+
+func TestHarnessBaseEnvDropsCredentialMaterial(t *testing.T) {
+	base := []string{
+		"PATH=/bin",
+		"HOME=/home/test",
+		"HTTPS_PROXY=http://proxy.local",
+		"OPENAI_API_KEY=secret",
+		"GITHUB_TOKEN=secret",
+		"AWS_SECRET_ACCESS_KEY=secret",
+		"OMPIG_BROKER_TOKEN=secret",
+		"ANTHROPIC_AUTH_TOKEN=secret",
+	}
+	env := harnessBaseEnv(base)
+	joined := strings.Join(env, "\n")
+	for _, want := range []string{"PATH=/bin", "HOME=/home/test", "HTTPS_PROXY=http://proxy.local"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("ordinary environment %q missing from %v", want, env)
+		}
+	}
+	for _, dropped := range []string{"OPENAI_API_KEY", "GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "OMPIG_BROKER_TOKEN", "ANTHROPIC_AUTH_TOKEN"} {
+		if strings.Contains(joined, dropped+"=") {
+			t.Fatalf("credential material %s reached harness environment %v", dropped, env)
+		}
 	}
 }

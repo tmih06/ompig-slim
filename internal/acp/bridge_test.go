@@ -1,10 +1,12 @@
 package acp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -114,7 +116,7 @@ func TestRequestSelectsModelAndThinkingLevel(t *testing.T) {
 	c := newTestConversation(t)
 	c.model = roster{Models: []rosterModel{{ID: "m1"}, {ID: "m2"}}, Levels: map[string]string{"low": "low", "high": "high"}}.models("acp-fake")[1]
 	c.thinking = ai.ThinkingLevelHigh
-	if reply := textOf(c.send(t.Context(), user("hi", 1))); !strings.Contains(reply, "[s1 model=m2 thought=high]") {
+	if reply := textOf(c.send(t.Context(), user("hi", 1))); !strings.Contains(reply, "[s1 model=m2 thought=high cwd=") {
 		t.Fatalf("reply = %q, want model m2 at high thinking", reply)
 	}
 }
@@ -222,6 +224,92 @@ func TestOneShotRequestsUseAThrowawaySession(t *testing.T) {
 		t.Fatalf("one-shot reply = %q, want the instructions and the request", reply)
 	}
 }
+func TestHarnessSessionUsesTheOwningSessionWorkingDirectory(t *testing.T) {
+	c := newTestConversation(t)
+	work := filepath.Join(t.TempDir(), "isolated work")
+	if err := os.MkdirAll(work, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stream, err := c.bridge.stream(t.Context(), c.model, ai.NormalizeContext(ai.Context{Messages: []ai.Message{user("where", 1)}}), ai.StreamOptions{SessionID: c.session, WorkingDir: work})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply, err := stream.ResultContext(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(textOf(reply), "cwd="+filepath.Clean(work)) {
+		t.Fatalf("reply = %q, want ACP session cwd %q", textOf(reply), work)
+	}
+}
+
+func TestOneShotFlagOverridesRoutingSessionID(t *testing.T) {
+	c := newTestConversation(t)
+	send := func() string {
+		stream, err := c.bridge.stream(t.Context(), c.model, ai.NormalizeContext(ai.Context{Messages: []ai.Message{user("summary", 1)}}), ai.StreamOptions{SessionID: c.session, OneShot: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply, err := stream.ResultContext(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return textOf(reply)
+	}
+	first, second := send(), send()
+	if !strings.Contains(first, "[s1 ") || !strings.Contains(second, "[s2 ") {
+		t.Fatalf("one-shot replies %q then %q continued a harness session", first, second)
+	}
+}
+
+func TestOneShotFailureAfterHarnessToolIsReplayUnsafe(t *testing.T) {
+	c := newTestConversation(t)
+	stream, err := c.bridge.stream(t.Context(), c.model, ai.NormalizeContext(ai.Context{Messages: []ai.Message{user("please TOOLFAIL", 1)}}), ai.StreamOptions{SessionID: c.session, OneShot: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply, err := stream.ResultContext(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reply.StopReason != ai.StopReasonError || !reply.ReplayUnsafe {
+		t.Fatalf("one-shot failure = %+v, want replay-unsafe terminal error", reply)
+	}
+}
+
+func TestContinuationFailureAfterHarnessToolIsReplayUnsafe(t *testing.T) {
+	c := newTestConversation(t)
+	ask := user("please TOOLFAIL", 1)
+	first := c.send(t.Context(), ask)
+	call, ok := first.Content[len(first.Content)-1].(ai.ToolCall)
+	if !ok {
+		t.Fatalf("first response = %+v, want a tool call", first.Content)
+	}
+	result, err := ai.TakeExternalToolCall(call.ID)(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	toolResult := ai.ToolResultMessage{ToolCallID: call.ID, ToolName: call.Name, Content: result.Content, Timestamp: 3}
+	second := c.send(t.Context(), ask, *first, toolResult)
+	if second.StopReason != ai.StopReasonError || !second.ReplayUnsafe {
+		t.Fatalf("continuation failure = %+v, want replay-unsafe terminal error", second)
+	}
+}
+
+func TestSteeringAfterAWedgedToolTurnReplaysTheWholeTranscript(t *testing.T) {
+	c := newTestConversation(t)
+	c.bridge.interruptTimeout = 200 * time.Millisecond
+	ask := user("please STALLCALL", 1)
+	first := c.send(t.Context(), ask)
+	if first.StopReason != ai.StopReasonToolUse {
+		t.Fatalf("first response = %+v, want the stalled tool call", first)
+	}
+	reply := textOf(c.send(t.Context(), ask, *first, user("steer after the wedge", 3)))
+	if !strings.Contains(reply, "[s2 ") || !strings.Contains(reply, "STALLCALL") || !strings.Contains(reply, "steer after the wedge") {
+		t.Fatalf("reply = %q, want the replacement harness session seeded with the full transcript", reply)
+	}
+}
+
 func TestRoutedAccountsUseSeparateHarnessProcesses(t *testing.T) {
 	c := newTestConversation(t)
 	c.bridge.spec.id = harnessClaude
@@ -251,6 +339,79 @@ func TestRoutedAccountsUseSeparateHarnessProcesses(t *testing.T) {
 	c.bridge.mu.Unlock()
 	if processes != 2 {
 		t.Fatalf("harness processes = %d, want one per routed account", processes)
+	}
+}
+
+func TestCloseDoesNotWaitOnAGrandchildHoldingStdout(t *testing.T) {
+	b, pidFile, marker := startOrphanHarness(t)
+	done := make(chan error, 1)
+	go func() { done <- b.Close() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("close: %v", err)
+		}
+	case <-time.After(8 * time.Second):
+		t.Fatal("closing a harness waited on a grandchild holding its stdout pipe")
+	}
+	assertOrphanHeartbeatStopped(t, marker)
+	cleanupOrphan(pidFile)
+}
+
+func startOrphanHarness(t *testing.T) (*bridge, string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "grandchild.pid")
+	marker := filepath.Join(dir, "heartbeat")
+	spec := fakeLaunch()
+	spec.env = append(spec.env, "ACP_FAKE_ORPHAN_PID_FILE="+pidFile, "ACP_FAKE_ORPHAN_MARKER="+marker)
+	b := newBridge(harness{id: "fake", name: "Fake"}, spec, &rosterCache{})
+	model := roster{Models: []rosterModel{{ID: "m1"}}}.models("acp-fake")[0]
+	if _, err := b.stream(t.Context(), model, ai.NormalizeContext(ai.Context{Messages: []ai.Message{user("ORPHAN", 1)}}), ai.StreamOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	waitForFile(t, pidFile, "fake harness never started its pipe-holding grandchild")
+	waitForFile(t, marker, "pipe-holding grandchild never wrote a heartbeat")
+	return b, pidFile, marker
+}
+
+func waitForFile(t *testing.T, path, failure string) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if _, err := os.Stat(path); err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal(failure)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func assertOrphanHeartbeatStopped(t *testing.T, marker string) {
+	t.Helper()
+	before, err := os.ReadFile(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	after, err := os.ReadFile(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("harness grandchild kept running after the harness closed")
+	}
+}
+
+func cleanupOrphan(pidFile string) {
+	if data, err := os.ReadFile(pidFile); err == nil {
+		if pid, err := strconv.Atoi(string(data)); err == nil {
+			if process, err := os.FindProcess(pid); err == nil {
+				_ = process.Kill()
+			}
+		}
 	}
 }
 

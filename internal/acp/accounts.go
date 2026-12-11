@@ -358,6 +358,19 @@ type accountProfileState struct {
 	Harness    string `json:"harness"`
 	AccountKey string `json:"accountKey"`
 	ImportedAt string `json:"importedAt"`
+	// Backup and Replacing exist only while the credential-row commit is
+	// unresolved. They let a failed re-import restore the profile it replaced.
+	Backup    string `json:"backup,omitempty"`
+	Replacing bool   `json:"replacing,omitempty"`
+}
+
+type profileRollbackManifest struct {
+	Files []profileRollbackFile `json:"files"`
+}
+
+type profileRollbackFile struct {
+	Rel     string `json:"rel"`
+	Present bool   `json:"present"`
 }
 
 // installAccountImport writes the profile's known files atomically and its
@@ -370,15 +383,142 @@ func installAccountImport(harnessID string, profile accountProfile, copies []pro
 			return ai.Credential{}, fmt.Errorf("retire existing harness account processes: %w", err)
 		}
 	}
+	statePath := filepath.Join(profile.dir, "state.json")
+	_, statErr := os.Stat(statePath)
+	replacing := statErr == nil
+	if statErr != nil && !errors.Is(statErr, fs.ErrNotExist) {
+		return ai.Credential{}, fmt.Errorf("inspect existing account profile: %w", statErr)
+	}
+	backupRel, err := prepareProfileRollback(profile, copies)
+	if err != nil {
+		return ai.Credential{}, fmt.Errorf("prepare account profile rollback: %w", err)
+	}
 	importedAt := time.Now().UTC().Format(time.RFC3339)
-	state, err := json.Marshal(accountProfileState{Harness: harnessID, AccountKey: profile.key, ImportedAt: importedAt})
+	state, err := json.Marshal(accountProfileState{Harness: harnessID, AccountKey: profile.key, ImportedAt: importedAt, Backup: backupRel, Replacing: replacing})
 	if err != nil {
 		return ai.Credential{}, err
 	}
 	if err := copyAccountProfile(profile.dir, copies, append(state, '\n')); err != nil {
-		return ai.Credential{}, err
+		rollbackErr := rollbackProfileImport(profile, backupRel)
+		if !replacing {
+			rollbackErr = errors.Join(rollbackErr, removeProfileArtifact(profileAgentDir(profile), profile.rel))
+		}
+		return ai.Credential{}, errors.Join(err, rollbackErr)
 	}
 	return newAccountCredential(harnessID, profile, identity, importedAt), nil
+}
+
+func profileAgentDir(profile accountProfile) string {
+	return filepath.Dir(filepath.Dir(filepath.Dir(profile.dir)))
+}
+
+// prepareProfileRollback snapshots exactly the files an import is about to
+// replace. The backup stays inside the private account root and is removed by
+// the artifact commit hook once the credential row exists.
+func prepareProfileRollback(profile accountProfile, copies []profileCopy) (string, error) {
+	agentDir := profileAgentDir(profile)
+	harnessDir := filepath.Dir(profile.dir)
+	backupName := fmt.Sprintf(".rollback-%s-%d", filepath.Base(profile.dir), time.Now().UnixNano())
+	backupDir := filepath.Join(harnessDir, backupName)
+	backupRel, err := filepath.Rel(agentDir, backupDir)
+	if err != nil {
+		return "", err
+	}
+	entries := append([]profileCopy(nil), copies...)
+	entries = append(entries, profileCopy{rel: "state.json"})
+	manifest := profileRollbackManifest{Files: make([]profileRollbackFile, 0, len(entries))}
+	created := false
+	discard := func(cause error) (string, error) {
+		if created {
+			cause = errors.Join(cause, removeProfileArtifact(agentDir, backupRel))
+		}
+		return "", cause
+	}
+	for _, entry := range entries {
+		dest := filepath.Join(profile.dir, entry.rel)
+		data, readErr := readProfileFile(dest)
+		present := readErr == nil
+		if readErr != nil && !errors.Is(readErr, fs.ErrNotExist) {
+			return discard(readErr)
+		}
+		if present {
+			if err := writePrivateFile(filepath.Join(backupDir, entry.rel), data); err != nil {
+				return discard(err)
+			}
+			created = true
+		}
+		manifest.Files = append(manifest.Files, profileRollbackFile{Rel: filepath.ToSlash(entry.rel), Present: present})
+	}
+	data, err := json.Marshal(manifest)
+	if err != nil {
+		return discard(err)
+	}
+	if err := writePrivateFile(filepath.Join(backupDir, "manifest.json"), append(data, '\n')); err != nil {
+		return discard(err)
+	}
+	return filepath.ToSlash(backupRel), nil
+}
+
+func rollbackLocation(agentDir, harnessID, rel string) (string, bool) {
+	if rel == "" {
+		return "", false
+	}
+	clean := filepath.Clean(filepath.FromSlash(rel))
+	parts := strings.Split(clean, string(os.PathSeparator))
+	if len(parts) != 3 || parts[0] != accountRootName || parts[1] != harnessID || !strings.HasPrefix(parts[2], ".rollback-") {
+		return "", false
+	}
+	dir := filepath.Join(agentDir, clean)
+	root := filepath.Clean(filepath.Join(profileRoot(agentDir), harnessID))
+	inside, err := filepath.Rel(root, dir)
+	if err != nil || inside == "." || inside == ".." || strings.HasPrefix(inside, ".."+string(os.PathSeparator)) || filepath.IsAbs(inside) {
+		return "", false
+	}
+	return dir, true
+}
+
+// rollbackProfileImport restores every replaced file from the transaction
+// backup, removes files the failed import added, then removes the backup. It
+// deliberately leaves unknown runtime files alone.
+func rollbackProfileImport(profile accountProfile, backupRel string) error {
+	agentDir := profileAgentDir(profile)
+	harnessID := filepath.Base(filepath.Dir(profile.dir))
+	backupDir, ok := rollbackLocation(agentDir, harnessID, backupRel)
+	if !ok {
+		return fmt.Errorf("invalid rollback location %q", backupRel)
+	}
+	data, err := readProfileFile(filepath.Join(backupDir, "manifest.json"))
+	if err != nil {
+		return fmt.Errorf("read rollback manifest: %w", err)
+	}
+	var manifest profileRollbackManifest
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return fmt.Errorf("parse rollback manifest: %w", err)
+	}
+	var result error
+	for _, entry := range manifest.Files {
+		rel := filepath.Clean(filepath.FromSlash(entry.Rel))
+		if rel == "." || filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) || strings.Contains(rel, string(os.PathSeparator)+".."+string(os.PathSeparator)) {
+			result = errors.Join(result, fmt.Errorf("invalid rollback file %q", entry.Rel))
+			continue
+		}
+		dest := filepath.Join(profile.dir, rel)
+		if !entry.Present {
+			if err := os.Remove(dest); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				result = errors.Join(result, err)
+			}
+			continue
+		}
+		data, err := readProfileFile(filepath.Join(backupDir, rel))
+		if err != nil {
+			result = errors.Join(result, err)
+			continue
+		}
+		if err := writePrivateFile(dest, data); err != nil {
+			result = errors.Join(result, err)
+		}
+	}
+	return errors.Join(result, removeProfileArtifact(agentDir, backupRel))
 }
 
 func newAccountCredential(harnessID string, profile accountProfile, identity accountIdentity, importedAt string) ai.Credential {
@@ -471,7 +611,8 @@ func readProfileFile(path string) ([]byte, error) {
 // Harness runtime state that unknown files represent is deliberately left in
 // place; a re-import refreshes credentials and selected settings, it does not
 // wipe the isolated profile's sessions. Individual writes are atomic, so a
-// failure can leave an older file but never a truncated one.
+// crash can leave a mixed copy but never a truncated file; the pre-copy
+// transaction marker is what makes that mixed copy recoverable.
 func copyAccountProfile(dir string, copies []profileCopy, state []byte) error {
 	// MkdirAll's mode applies only to directories it creates; an existing
 	// parent keeps its permissions. Restrict every account-root level so a
@@ -487,6 +628,11 @@ func copyAccountProfile(dir string, copies []profileCopy, state []byte) error {
 		}
 	}
 	if err := privatefs.EnsurePrivateDir(dir); err != nil {
+		return err
+	}
+	// Open the transaction before any credential file changes. A crash during
+	// the copy then still leaves the marker reconciliation needs to roll back.
+	if err := writePrivateFile(filepath.Join(dir, "state.json"), state); err != nil {
 		return err
 	}
 	for _, entry := range copies {
@@ -507,7 +653,7 @@ func copyAccountProfile(dir string, copies []profileCopy, state []byte) error {
 			return err
 		}
 	}
-	return writePrivateFile(filepath.Join(dir, "state.json"), state)
+	return nil
 }
 
 func writePrivateFile(path string, data []byte) error {

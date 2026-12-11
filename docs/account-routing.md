@@ -90,7 +90,10 @@ window observations do not prove that a new window is exhausted. Recognized
 quota, policy, and authentication rejections can trigger fallback before any
 response content escapes. The router persists the
 fallback assignment before starting its transport. It never replays a partial
-response on another account. An available free account still outranks a paid pin.
+response on another account, and a provider can mark an otherwise empty failure
+as replay-unsafe when hidden tool work may already have run; those failures are
+reported instead of retried on a sibling credential. An available free account
+still outranks a paid pin.
 
 When the pool is exhausted, a failure reports the earliest known reset among
 accounts that can become usable at that reset. Auth and policy blocks do not

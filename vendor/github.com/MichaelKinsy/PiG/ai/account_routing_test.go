@@ -100,7 +100,7 @@ func (store *fakeAccountStore) GetAccountBlockedUntil(ctx context.Context, provi
 	store.mu.Lock()
 	defer store.mu.Unlock()
 	until := int64(0)
-	for _, scope := range append([]string{""}, scopes...) {
+	for _, scope := range scopes {
 		if deadline := store.blocks[credentialID(providerID, accountKey)+"\x00"+scope]; deadline > until {
 			until = deadline
 		}
@@ -546,6 +546,32 @@ func TestStreamRoutesRotatesBeforeContent(t *testing.T) {
 	}
 }
 
+func TestStreamRoutesNeverReplaysAnUnsafeContinuationFailure(t *testing.T) {
+	store := newFakeAccountStore(
+		accountInfo("p", keyOf("a"), true),
+		accountInfo("p", keyOf("b"), false),
+	)
+	router := ai.NewAccountRouter(store)
+	model := okModel("p", "m")
+	var tried []string
+	stream := router.StreamRoutes(context.Background(), model, ai.AccountRouteRequest{}, func(ctx context.Context, selection ai.AccountSelection, observe ai.AccountObserve, force bool) (*ai.AssistantMessageEventStream, error) {
+		tried = append(tried, *selection.AccountKey)
+		attempt := ai.NewAssistantMessageEventStream()
+		_ = attempt.Push(ai.ErrorEvent{Reason: ai.StopReasonError, Error: &ai.AssistantMessage{Provider: "p", Model: "m", StopReason: ai.StopReasonError, ErrorMessage: "usage_limit_reached", ReplayUnsafe: true}})
+		return attempt, nil
+	})
+	_, message := collectStream(t, stream)
+	if len(tried) != 1 {
+		t.Fatalf("an unsafe continuation failure must not rotate, tried %v", tried)
+	}
+	if message == nil || message.StopReason != ai.StopReasonError || !strings.Contains(message.ErrorMessage, "usage_limit_reached") {
+		t.Fatalf("the original failure must be reported, got %+v", message)
+	}
+	if until, err := store.GetAccountBlockedUntil(context.Background(), "p", keyOf("a"), []string{""}); err != nil || until == nil {
+		t.Fatalf("the exhausted account must still be blocked for later requests: until=%v err=%v", until, err)
+	}
+}
+
 func TestStreamRoutesNeverReplaysAfterContent(t *testing.T) {
 	store := newFakeAccountStore(
 		accountInfo("p", keyOf("a"), true),
@@ -970,6 +996,42 @@ func TestAccountFailureBlockClassifiesHarnessExhaustion(t *testing.T) {
 	} {
 		if block := ai.AccountFailureBlock("acp-agy", "gemini-4-hydrogen", message, 0, nil); block != nil {
 			t.Fatalf("transient %q must not rotate, got %+v", message, block)
+		}
+	}
+}
+
+func TestHarnessAccountWideBlocksApplyToFamilyScopedModels(t *testing.T) {
+	key := keyOf("fixture-account")
+	store := newFakeAccountStore(accountInfo("acp-claude", key, true))
+	store.block("acp-claude", key, "", time.Now().Add(time.Hour).UnixMilli())
+	router := ai.NewAccountRouter(store)
+	until, err := router.BlockedUntil(context.Background(), okModel("acp-claude", "claude-sonnet-4-6"), &store.accounts[0])
+	if err != nil || until == nil {
+		t.Fatalf("account-wide persisted block was ignored by a family-scoped model: until=%v err=%v", until, err)
+	}
+}
+
+func TestHarnessQuotaBlocksStayWithinTheirModelMeter(t *testing.T) {
+	opuses := ai.AccountFailureBlock("acp-claude", "claude-opus-4-6", "You've hit your Opus limit", 0, nil)
+	if opuses == nil || opuses.Scope != "claude:opus" {
+		t.Fatalf("opus exhaustion scope = %+v, want claude:opus", opuses)
+	}
+	for _, scope := range ai.AccountRequestBlockScopes("acp-claude", "claude-sonnet-4-6") {
+		if scope == opuses.Scope {
+			t.Fatalf("sonnet request honors opus-only block scope %q", scope)
+		}
+	}
+	shared := ai.AccountFailureBlock("acp-claude", "claude-opus-4-6", "You've hit your session limit", 0, nil)
+	if shared == nil || shared.Scope != "" {
+		t.Fatalf("shared session exhaustion scope = %+v, want account-wide", shared)
+	}
+	gemini := ai.AccountFailureBlock("acp-agy", "gemini-4-hydrogen", "You have exhausted your quota on this model.", 0, nil)
+	if gemini == nil || gemini.Scope != "agy:gemini" {
+		t.Fatalf("gemini model exhaustion scope = %+v, want agy:gemini", gemini)
+	}
+	for _, scope := range ai.AccountRequestBlockScopes("acp-agy", "gpt-5.2") {
+		if scope == gemini.Scope {
+			t.Fatalf("gpt request honors gemini-only block scope %q", scope)
 		}
 	}
 }

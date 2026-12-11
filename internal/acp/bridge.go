@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -79,10 +80,34 @@ func newBridge(spec harness, command launch, cache *rosterCache) *bridge {
 
 func (b *bridge) providerID() string { return ai.ACPProviderPrefix + b.spec.id }
 
-func (b *bridge) setRoster(found roster) {
+func (b *bridge) setRoster(found roster) roster {
 	b.rosterMu.Lock()
 	defer b.rosterMu.Unlock()
+	found = mergeLearnedContextWindows(b.roster, found)
 	b.roster, b.rosterModel, b.rosterDirty = found, found.models(b.providerID()), false
+	return found
+}
+
+// mergeLearnedContextWindows carries per-model measurements across a
+// rediscovery. Discovery reports the roster fallback, not a measurement for
+// every model, so replacing the roster wholesale would forget what live
+// sessions already taught the bridge.
+func mergeLearnedContextWindows(previous, found roster) roster {
+	if len(previous.Models) == 0 || len(found.Models) == 0 {
+		return found
+	}
+	learned := make(map[string]int, len(previous.Models))
+	for _, model := range previous.Models {
+		if model.ContextWindow > 0 {
+			learned[model.ID] = model.ContextWindow
+		}
+	}
+	for i, model := range found.Models {
+		if model.ContextWindow == 0 && learned[model.ID] > 0 {
+			found.Models[i].ContextWindow = learned[model.ID]
+		}
+	}
+	return found
 }
 
 func (b *bridge) models() []*ai.Model {
@@ -114,7 +139,7 @@ func (b *bridge) discoverInBackground(ctx context.Context) <-chan struct{} {
 		defer cancel()
 		found, err := discover(ctx, b.spec, b.launch)
 		if err == nil {
-			b.setRoster(found)
+			found = b.setRoster(found)
 			err = b.cache.store(b.spec.id, found)
 		}
 		b.rosterMu.Lock()
@@ -304,7 +329,7 @@ func (b *bridge) stream(ctx context.Context, model *ai.Model, transcript ai.Tran
 	b.tasks.Add(1)
 	go func() {
 		defer b.tasks.Done()
-		if opts.SessionID == "" {
+		if opts.OneShot || opts.SessionID == "" {
 			b.oneShot(ctx, model, messages, opts, w)
 			return
 		}
@@ -342,22 +367,28 @@ func (b *bridge) respond(ctx context.Context, model *ai.Model, messages []ai.Mes
 		// New input while the harness is mid-turn (a steering message): stop the
 		// turn and continue with the new input, as an interrupt in its own UI does.
 		w.diagnose("acp_cancel", b.interrupt(ctx, conv))
+		// A wedged interrupt resets the conversation, so the pending calculation
+		// from before the interrupt is stale: every earlier transcript message must
+		// be replayed into the replacement session.
+		history, users = conv.pending(messages)
 	}
+	startedTurn := false
 	if !conv.inTurn {
-		if err := b.startTurn(ctx, proc, conv, account, model, opts.Thinking, history, users); err != nil {
+		if err := b.startTurn(ctx, proc, conv, account, model, opts, history, users); err != nil {
 			w.fail(ai.StopReasonError, err)
 			return
 		}
+		startedTurn = true
 	}
-	b.consume(ctx, conv, model, w)
+	b.consume(ctx, conv, model, w, !startedTurn)
 	conv.known[messageFingerprint(w.msg)] = true
 }
 
 // startTurn opens the conversation's session if needed, selects the model and
 // thinking level, and sends the unseen history and new user input.
-func (b *bridge) startTurn(ctx context.Context, proc *process, conv *conversation, account accountProfile, model *ai.Model, thinking ai.ThinkingLevel, history, users []ai.Message) error {
+func (b *bridge) startTurn(ctx context.Context, proc *process, conv *conversation, account accountProfile, model *ai.Model, opts ai.StreamOptions, history, users []ai.Message) error {
 	if conv.sess == nil {
-		cwd, err := os.Getwd()
+		cwd, err := requestWorkingDir(opts)
 		if err != nil {
 			return fmt.Errorf("acp: working directory: %w", err)
 		}
@@ -371,7 +402,7 @@ func (b *bridge) startTurn(ctx context.Context, proc *process, conv *conversatio
 		// A new session after a reset belongs to the request's routed account.
 		bindAccount(conv, account)
 	}
-	if err := configure(ctx, conv.sess, model, thinking); err != nil {
+	if err := configure(ctx, conv.sess, model, opts.Thinking); err != nil {
 		return err
 	}
 	conv.markSent(history, users)
@@ -387,7 +418,11 @@ func bindAccount(conv *conversation, account accountProfile) {
 
 // consume streams the running turn into w until the harness calls a tool or
 // ends the turn.
-func (b *bridge) consume(ctx context.Context, conv *conversation, model *ai.Model, w *messageWriter) {
+func (b *bridge) consume(ctx context.Context, conv *conversation, model *ai.Model, w *messageWriter, continuation bool) {
+	// A continuation is already inside harness work even when this stream has
+	// not emitted a block yet: the previous stream ended at a tool call. Marking
+	// its failures replay-unsafe keeps account rotation from repeating that work.
+	w.replayUnsafe = continuation
 	sess := conv.sess
 	for {
 		event, err := sess.events.pop(ctx, sess.proc.exited)
@@ -545,7 +580,7 @@ func (b *bridge) oneShot(ctx context.Context, model *ai.Model, messages []ai.Mes
 		w.fail(ai.StopReasonError, err)
 		return
 	}
-	cwd, err := os.Getwd()
+	cwd, err := requestWorkingDir(opts)
 	if err != nil {
 		w.fail(ai.StopReasonError, fmt.Errorf("acp: working directory: %w", err))
 		return
@@ -600,10 +635,24 @@ func (b *bridge) runOneShot(ctx context.Context, sess *session, model *ai.Model,
 		case eventThought:
 			w.delta(contentThinking, event.text)
 		case eventTool:
+			// The harness may already have performed its own tool work even though
+			// a stateless completion does not surface that call. Never let account
+			// rotation repeat it after a later failure.
+			w.replayUnsafe = true
 		case eventDone:
 			return event, nil
 		}
 	}
+}
+
+// requestWorkingDir is the workspace of the owning pi session. ACP requires
+// an absolute session cwd; requests without one (tests and detached simple
+// calls) use the process cwd as before.
+func requestWorkingDir(opts ai.StreamOptions) (string, error) {
+	if opts.WorkingDir != "" {
+		return filepath.Abs(opts.WorkingDir)
+	}
+	return os.Getwd()
 }
 
 func systemPrompt(message ai.Message) string {

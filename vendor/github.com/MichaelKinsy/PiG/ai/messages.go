@@ -148,6 +148,10 @@ type AssistantMessage struct {
 	// that lists the keys in that order decodes. JavaScript keeps the order its source wrote, so the order is part of the
 	// message; both encoders write it.
 	ErrorBeforeTimestamp bool `json:"-"`
+	// ompig-slim addition: ReplayUnsafe marks a failure after work that is invisible in this message
+	// may already have run. Account rotation must not silently retry it on a
+	// sibling credential because that retry can repeat the side effect.
+	ReplayUnsafe bool `json:"-"`
 	// DurationMs is the milliseconds from the start of the request to the final message, measured with a monotonic clock by the AssistantMessageEventStream. Nil for legacy messages and for deferred results fetched later.
 	// upstream: ai/src/types.ts:582 AssistantMessage.durationMs
 	DurationMs *int64 `json:"durationMs,omitempty"`

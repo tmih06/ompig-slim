@@ -379,12 +379,13 @@ func buildPrompt(history, users []ai.Message, preamble string, caps agentCapabil
 
 // messageWriter publishes one assistant message on a stream as it is built.
 type messageWriter struct {
-	stream  *ai.AssistantMessageEventStream
-	msg     ai.AssistantMessage
-	started bool
-	open    string // contentText or contentThinking while a block is open
-	buf     strings.Builder
-	broken  bool
+	stream       *ai.AssistantMessageEventStream
+	msg          ai.AssistantMessage
+	started      bool
+	open         string // contentText or contentThinking while a block is open
+	buf          strings.Builder
+	broken       bool
+	replayUnsafe bool
 }
 
 func newMessageWriter(stream *ai.AssistantMessageEventStream, model *ai.Model, responseID string) *messageWriter {
@@ -494,5 +495,6 @@ func (w *messageWriter) fail(reason ai.StopReason, err error) {
 	w.start()
 	w.msg.StopReason = reason
 	w.msg.ErrorMessage = err.Error()
+	w.msg.ReplayUnsafe = w.replayUnsafe
 	w.push(ai.ErrorEvent{Reason: reason, Error: &w.msg})
 }
