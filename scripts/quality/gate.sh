@@ -92,7 +92,10 @@ fi
 
 # --- 5. Diff-level checks (covers committed PR changes + working-tree edits)
 step "diff-check vs ${BASE:0:12}"
-if ! python3 scripts/quality/diff-check.py --base "$BASE"; then
+if ! python3 scripts/quality/test-diff-check.py >/dev/null 2>&1; then
+    python3 scripts/quality/test-diff-check.py >&2
+    FAILED=1; fail "diff-check self-test"
+elif ! python3 scripts/quality/diff-check.py --base "$BASE"; then
     FAILED=1; fail "diff-check"
 else
     note "ok"
