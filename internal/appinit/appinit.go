@@ -19,13 +19,14 @@ func BrokerStartupNeeded(args []string) bool {
 	return len(args) == 0 || args[0] != "diagnose"
 }
 
-// DurableRunsWork reports whether args (starting with "durable") name a
-// durable subcommand that executes work and therefore needs broker-backed
-// credentials. The nightshift worker gates its broker startup on exactly
-// this, without the fast-path flag scan [BrokerStartupNeeded] applies to
-// the main binary's full argument list.
+// DurableRunsWork reports whether full command arguments name a durable
+// subcommand that executes work and therefore needs broker-backed credentials.
+// The nightshift worker gates its broker startup on exactly this, without the
+// fast-path flag scan [BrokerStartupNeeded] applies to the main binary's full
+// argument list. The first-token check lives here because values such as
+// `--name run` must not be mistaken for the durable command.
 func DurableRunsWork(args []string) bool {
-	return len(args) > 1 && runsWork(args[1])
+	return len(args) > 1 && args[0] == "durable" && runsWork(args[1])
 }
 
 // runsWork reports whether a durable subcommand executes work (and therefore

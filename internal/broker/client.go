@@ -284,8 +284,22 @@ func (c *Client) request(ctx context.Context, method, path, revision string, bod
 	return nil
 }
 
-// hashData fingerprints absent and present content for CAS/local dirty checks.
-func hashData(data []byte) string { sum := sha256.Sum256(data); return hex.EncodeToString(sum[:]) }
+// hashData is the revision for a document. A tombstone keeps the legacy hash
+// of empty bytes, while a present empty file needs a distinct revision: sync
+// must be able to tell deletion apart from zero-byte content.
+func hashData(data []byte) string {
+	if data != nil && len(data) == 0 {
+		sum := sha256.Sum256(nil)
+		return "empty:" + hex.EncodeToString(sum[:])
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+// sameDocument treats absence as distinct from a present empty file.
+func sameDocument(a, b []byte) bool {
+	return (a == nil) == (b == nil) && bytes.Equal(a, b)
+}
 
 // locked serializes profile operations across goroutines and local processes.
 func (c *Client) locked(ctx context.Context, run func() error) error {
@@ -449,7 +463,7 @@ func (c *Client) syncFile(ctx context.Context, name string, changed *bool) error
 		return nil
 	}
 	if !known {
-		if remote.Data != nil && !bytes.Equal(local, remote.Data) {
+		if remote.Data != nil && !sameDocument(local, remote.Data) {
 			if local != nil {
 				if err = replaceFile(c.statePath(name+".backup"), local); err != nil {
 					return err
@@ -473,7 +487,7 @@ func (c *Client) syncFile(ctx context.Context, name string, changed *bool) error
 	} else {
 		localChanged := localHash != state.Local
 		remoteChanged := remote.Revision != state.Remote
-		if localChanged && remoteChanged && !bytes.Equal(local, remote.Data) {
+		if localChanged && remoteChanged && !sameDocument(local, remote.Data) {
 			if c.conflicts == nil {
 				return errors.New("sync conflict: local and hosted copies retained; reconcile them before retrying")
 			}
@@ -519,32 +533,29 @@ func (c *Client) syncFile(ctx context.Context, name string, changed *bool) error
 				return context.Cause(ctx)
 			}
 		}
-		if localChanged && !bytes.Equal(local, remote.Data) {
+		if localChanged && !sameDocument(local, remote.Data) {
 			if err = c.request(ctx, "PUT", "/v1/items/"+url.PathEscape(name), remote.Revision, item{Data: local}, nil); err != nil {
 				return err
 			}
 			remote.Data = local
 			remote.Revision = localHash
 		} else if remoteChanged {
-			converged := (remote.Data == nil && local == nil) || (remote.Data != nil && bytes.Equal(local, remote.Data))
-			if !converged {
-				if remote.Data == nil {
-					err = os.Remove(filepath.Join(c.dir, name))
-					if os.IsNotExist(err) {
-						err = nil
-					}
-				} else {
-					err = publishDocument(c.dir, name, remote.Data)
-					if privatefs.IsDirectorySyncError(err) {
-						*changed = true
-					}
+			if remote.Data == nil {
+				err = os.Remove(filepath.Join(c.dir, name))
+				if os.IsNotExist(err) {
+					err = nil
 				}
-				if err != nil {
-					return err
+			} else {
+				err = publishDocument(c.dir, name, remote.Data)
+				if privatefs.IsDirectorySyncError(err) {
+					*changed = true
 				}
-				*changed = true
-				local = remote.Data
 			}
+			if err != nil {
+				return err
+			}
+			*changed = true
+			local = remote.Data
 		}
 	}
 	return c.saveState(name, fileState{Remote: remote.Revision, Local: hashData(local)})

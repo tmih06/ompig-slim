@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -137,6 +138,65 @@ func TestPreferenceConflictDoesNotStopOtherFiles(t *testing.T) {
 	data, err := readLocal(filepath.Join(b.dir, "keybindings.json"))
 	if err != nil || string(data) != `{"app.interrupt":"ctrl+x"}` {
 		t.Fatalf("independent keybindings did not sync: %s, %v", data, err)
+	}
+}
+
+// TestEmptyHostedFileSurvivesReconciliation proves zero-byte content is not
+// collapsed into a deletion: hosted empty content can be restored by conflict
+// resolution, and a later local deletion remains a distinct syncable edit.
+func TestEmptyHostedFileSurvivesReconciliation(t *testing.T) {
+	a, b, _ := testClients(t)
+	ctx := context.Background()
+	name := "models.yml"
+	mustWrite(t, filepath.Join(a.dir, name), "model: base\n")
+	if err := a.syncFiles(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.syncFiles(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Join(a.dir, name), "")
+	if err := a.syncFiles(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(b.dir, name)); err != nil {
+		t.Fatal(err)
+	}
+
+	conflicts := make(chan any, 1)
+	b.conflicts = conflicts
+	done := make(chan error, 1)
+	go func() { done <- b.syncFiles(ctx) }()
+	conflictValue := <-conflicts
+	conflict, ok := conflictValue.(interface {
+		ResolveConflict(string) error
+	})
+	if !ok {
+		t.Fatalf("conflict payload type %T does not implement the consumer interface", conflictValue)
+	}
+	if err := conflict.ResolveConflict("hosted"); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(b.dir, name))
+	if err != nil || len(data) != 0 {
+		t.Fatalf("empty hosted file was not restored as an empty file: len=%d err=%v", len(data), err)
+	}
+
+	if err := os.Remove(filepath.Join(b.dir, name)); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.syncFiles(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var remote item
+	if err := b.request(ctx, "GET", "/v1/items/"+name, "", nil, &remote); err != nil {
+		t.Fatal(err)
+	}
+	if remote.Data != nil {
+		t.Fatalf("deleting the empty file did not propagate a tombstone: len=%d", len(remote.Data))
 	}
 }
 

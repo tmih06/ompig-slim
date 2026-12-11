@@ -38,4 +38,9 @@ func TestBrokerStartupSkipsNonInteractiveFastPaths(t *testing.T) {
 	if !appinit.DurableRunsWork([]string{"durable", "run"}) || appinit.DurableRunsWork([]string{"durable", "status"}) {
 		t.Fatal("DurableRunsWork misclassifies durable subcommands")
 	}
+	for _, args := range [][]string{{"--name", "run"}, {"run"}} {
+		if appinit.DurableRunsWork(args) {
+			t.Fatalf("non-durable invocation %v classified as durable work", args)
+		}
+	}
 }
