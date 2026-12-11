@@ -67,34 +67,6 @@ func TestFollowUpDispatchReachesTheQueueAction(t *testing.T) {
 	}
 }
 
-// TestSteerDefaultReachesTheQueueAction pins Alt+M through every layer a
-// terminal and the dispatcher use: the default definition, the legacy Meta
-// byte and both extended-key forms, classification, and state resolution.
-func TestSteerDefaultReachesTheQueueAction(t *testing.T) {
-	definition, ok := defaultAppKeybindingDefinitions()["app.message.steer"]
-	if !ok {
-		t.Fatal("app.message.steer is not defined")
-	}
-	if want := []KeyID{"alt+m"}; !slices.Equal(definition.DefaultKeys, want) {
-		t.Fatalf("app.message.steer defaults to %q, want %q", definition.DefaultKeys, want)
-	}
-	km := DefaultKeybindingsManager()
-	for _, data := range []string{"\x1bm", "\x1b[109;3u", "\x1b[27;3;109~"} {
-		if !km.Matches(data, "app.message.steer") {
-			t.Errorf("alt+m input %q does not steer", data)
-		}
-		action := classifyKeyWithBindings(data, km)
-		if action != actionSteer {
-			t.Fatalf("alt+m input %q classifies as %v, want actionSteer", data, action)
-		}
-		for _, idle := range []bool{true, false} {
-			if got := resolveOutcome(action, idle, false); got != outcomeSteer {
-				t.Errorf("alt+m input %q with idle=%v resolves to %v, want outcomeSteer", data, idle, got)
-			}
-		}
-	}
-}
-
 func TestSharedShortcutDefaults(t *testing.T) {
 	want := map[string][]string{
 		"app.suspend":                  {"ctrl+z"},

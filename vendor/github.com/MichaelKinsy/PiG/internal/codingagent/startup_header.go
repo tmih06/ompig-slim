@@ -164,7 +164,6 @@ func drawBuiltInHeader(in builtInHeaderKey, bindings *tui.TUIKeybindingsManager)
 			rawHint("/", "for commands"),
 			unless(bashStripped, rawHint("!", "to run bash")),
 			unless(bashStripped, rawHint("!!", "to run bash (no context)")),
-			hint("app.message.steer", "to steer the current run"),
 			hint("app.message.followUp", "to queue follow-up"),
 			hint("app.message.dequeue", "to edit all queued messages"),
 			hint("app.clipboard.pasteImage", "to paste files on macOS, images, or text"),
@@ -173,7 +172,6 @@ func drawBuiltInHeader(in builtInHeaderKey, bindings *tui.TUIKeybindingsManager)
 	} else {
 		instructions = join([]string{
 			rawHint(key("app.interrupt")+" twice", "interrupt"),
-			hint("app.message.steer", "steer"),
 			rawHint(key("app.clear")+"/"+key("app.exit"), "clear/exit"),
 			rawHint("/", "commands"),
 			unless(bashStripped, rawHint("!", "bash")),

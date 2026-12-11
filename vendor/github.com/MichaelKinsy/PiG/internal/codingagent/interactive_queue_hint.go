@@ -94,6 +94,9 @@ type queueHintLine struct{ m *InteractiveMode }
 
 func (h queueHintLine) Render(width int) []string {
 	text := "↳ " + h.m.dequeueHintKeyText() + " to edit all queued messages"
+	if steerKey := tui.ActionKeyDisplayText(string(AppMessageSteer)); steerKey != "" {
+		text += " · " + steerKey + " steers immediately"
+	}
 	return tui.NewTruncatedText(tui.ActiveTheme().Fg("dim", text), 1, 0).Render(width)
 }
 

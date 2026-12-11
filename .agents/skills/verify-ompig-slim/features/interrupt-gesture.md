@@ -10,7 +10,7 @@ While a run is active, Escape and Ctrl+C are deliberate interrupt gestures: the 
 - `interrupt-expiry` does not interrupt on a single or expired press, and ordinary editing input disarms the gesture.
 - `steer-active` sends an Alt+M draft to the active run's steering lane and delivers it before the next model request.
 - `steer-idle` submits an Alt+M draft as ordinary input while idle.
-- `steer-hint` shows the active steering key in collapsed startup help and next to the working spinner.
+- `steer-queue-hint` shows the active steering key beside the queued-message edit hint.
 
 ## How to get to it (user POV)
 
@@ -25,7 +25,7 @@ Preconditions:
 - Python 3 available; non-Windows PTY.
 - The harness uses isolated temp profiles (`omp-steer-key-`/`omp-interrupt-esc-`/`omp-interrupt-ctrlc-` TemporaryDirectories) and a deterministic loopback SSE model, driving raw Escape/Ctrl+C/Alt+M bytes through a PTY and reconstructing the terminal screen.
 
-- **Alt+M active steering.** Start a run with `Run: wait for release`, confirm the working status shows `alt+m to steer`, type `STEER_WHILE_WORKING`, and press Alt+M. Run `python3 scripts/smoke-test-interrupt-keys.py ./bin/ompig-slim`. Observable result: the draft clears, `Steering: STEER_WHILE_WORKING` appears, and the controlled tool remains active until the harness writes `.pig-faux-tool-release`; the deterministic `Steered` response then proves the text reached the next model request.
+- **Alt+M active steering.** Start a run with `Run: wait for release`, type `STEER_WHILE_WORKING` and press Alt+M. Run `python3 scripts/smoke-test-interrupt-keys.py ./bin/ompig-slim`. Observable result: the draft clears, `Steering: STEER_WHILE_WORKING` appears with the queue steering hint, and the controlled tool remains active until the harness writes `.pig-faux-tool-release`; the deterministic `Steered` response then proves the text reached the next model request.
 - **Escape guide, expired press.** Start a run, press Escape once, wait past the gesture window, and type ordinary editing input. Run the same command. Observable result: the guide shows in the working status, the run is not interrupted, and editing disarms the gesture.
 - **Escape interrupt.** Start a run, press Escape twice quickly. Observable result: the active tool aborts and the TUI remains alive for the next prompt.
 - **Ctrl+C clears draft first.** Start a run with a nonempty draft, press Ctrl+C once. Observable result: the draft clears and the run continues; a quick second Ctrl+C with the now-empty editor interrupts.

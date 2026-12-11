@@ -92,10 +92,7 @@ func (m *InteractiveMode) startWorkingLoader() {
 	if startedAt.IsZero() {
 		startedAt = time.Now()
 	}
-	indicator := &tui.StatusIndicator{
-		Kind: "working", StartedAt: startedAt, Hint: m.workingSteerHint(),
-		Loader: tui.NewLoader(m.tuiInst, tui.ThemeFg("accent"), tui.ThemeFg("muted"), message, nil),
-	}
+	indicator := &tui.StatusIndicator{Kind: "working", StartedAt: startedAt, Loader: tui.NewLoader(m.tuiInst, tui.ThemeFg("accent"), tui.ThemeFg("muted"), message, nil)}
 	m.applyWorkingIndicatorOptions(indicator)
 	m.showStatusIndicator(indicator)
 	m.refreshInterruptGuide(time.Now())

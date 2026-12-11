@@ -57,13 +57,12 @@ appended to the conversation rather than rewriting its cached prefix.
 | `Ctrl+C` while working | clear a non-empty prompt; press again quickly with an empty prompt to interrupt |
 | `Ctrl+C` while idle | clear a non-empty prompt; press again quickly to exit |
 
-Default shortcuts are the same on every OS. While work is running, the working
-status shows the current steering key next to the spinner. Your
-`~/.pi/agent/keybindings.json` overrides still apply; the steering action ID is
-`app.message.steer`. macOS calls
-the Alt key Option. Terminal key mappings can intercept shortcuts before the
-application receives them. Ctrl+Z requests process suspension; native Windows
-reports that suspension is unsupported.
+Default shortcuts are the same on every OS. When messages are queued, the queue
+hint shows the current steering key. `~/.pi/agent/keybindings.json` overrides
+still apply; the steering action ID is `app.message.steer`. macOS calls the Alt
+key Option. Terminal key mappings can intercept shortcuts before the application
+receives them. Ctrl+Z requests process suspension; native Windows reports that
+suspension is unsupported.
 
 Mistral browser sign-in supports multiple accounts and displays the account email when available.
 Repeat `/login` for each account; list them with `ompig-slim auth accounts --provider mistral` and

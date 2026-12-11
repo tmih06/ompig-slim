@@ -929,9 +929,6 @@ func (m *InteractiveMode) refreshInterruptGuide(now time.Time) bool {
 		m.interruptGesture.reset()
 	}
 	hint := ""
-	if indicator.Kind == "working" {
-		hint = m.workingSteerHint()
-	}
 	if live {
 		hint = "Press " + m.interruptGestureKeyText(m.interruptGesture.key) + " again to interrupt"
 	}
@@ -1199,11 +1196,39 @@ func (m *InteractiveMode) handleEditorAction(ctx context.Context, action keyActi
 	case outcomeNewline:
 		m.editor.HandleInput("\n")
 
-	case outcomeSteer:
-		m.deliverEditorMessage(ctx, false)
-
-	case outcomeFollowUp:
-		m.deliverEditorMessage(ctx, true)
+	case outcomeSteer, outcomeFollowUp:
+		followUp := outcome == outcomeFollowUp
+		text := widthx.JSTrim(m.editor.GetExpandedText())
+		if text == "" || m.rejectUnknownSlashCommand(text) {
+			break
+		}
+		compacting, streaming := m.isCompacting, m.runStreaming()
+		if !compacting && !streaming && m.editor.OnSubmit != nil {
+			m.editor.Clear()
+			m.editor.OnSubmit(text)
+			m.tuiInst.Render()
+			return nil
+		}
+		m.editor.AddToHistory(text)
+		m.editor.SetText("")
+		m.editor.ClearPastes()
+		queueMode := compactionQueueSteer
+		if followUp {
+			queueMode = compactionQueueFollowUp
+		}
+		switch {
+		case m.isExtensionCommand(text) && (compacting || streaming):
+			m.dispatchSlash(ctx, text)
+		case compacting:
+			m.compactionQueue = append(m.compactionQueue, compactionQueuedMessage{text: text, mode: queueMode})
+			m.showStatus("Queued message for after compaction")
+			m.updatePendingMessagesDisplay()
+		case streaming:
+			m.promptUserInput(ctx, text, nil, followUp, extension.InputSourceUser, true)
+		default:
+			m.handleSubmit(ctx, text)
+		}
+		m.tuiInst.Render()
 
 	case outcomeDequeue:
 		// Alt+Up: restore all queued messages to the editor. This must
@@ -1272,44 +1297,6 @@ func (m *InteractiveMode) handleEditorAction(ctx context.Context, action keyActi
 	}
 	m.tuiInst.RequestRender()
 	return nil
-}
-
-// deliverEditorMessage submits the editor draft through the explicit steering
-// or follow-up key. Both keys act as regular submit while idle; while a run is
-// active, steering is delivered after the current tool batch and a follow-up
-// after the run has no more tool calls or steering messages.
-func (m *InteractiveMode) deliverEditorMessage(ctx context.Context, followUp bool) {
-	text := widthx.JSTrim(m.editor.GetExpandedText())
-	if text == "" || m.rejectUnknownSlashCommand(text) {
-		return
-	}
-	if !m.isCompacting && !m.runStreaming() && m.editor.OnSubmit != nil {
-		m.editor.Clear()
-		m.editor.OnSubmit(text)
-		m.tuiInst.Render()
-		return
-	}
-	m.editor.AddToHistory(text)
-	m.editor.SetText("")
-	m.editor.ClearPastes()
-	trimmed := widthx.JSTrim(text)
-	queueMode := compactionQueueSteer
-	if followUp {
-		queueMode = compactionQueueFollowUp
-	}
-	switch {
-	case m.isExtensionCommand(trimmed) && (m.isCompacting || m.runStreaming()):
-		m.dispatchSlash(ctx, trimmed)
-	case m.isCompacting:
-		m.compactionQueue = append(m.compactionQueue, compactionQueuedMessage{text: trimmed, mode: queueMode})
-		m.showStatus("Queued message for after compaction")
-		m.updatePendingMessagesDisplay()
-	case m.runStreaming():
-		m.promptUserInput(ctx, trimmed, nil, followUp, extension.InputSourceUser, true)
-	default:
-		m.handleSubmit(ctx, trimmed)
-	}
-	m.tuiInst.Render()
 }
 
 // submit runs what Enter does with the editor's trimmed text once the editor

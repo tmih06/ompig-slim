@@ -11,20 +11,15 @@ import (
 	"github.com/MichaelKinsy/PiG/tui/widthx"
 )
 
-func testSteeringAgent(t *testing.T) *agent.Agent {
-	t.Helper()
+func TestSteerKeyQueuesDraftInSteeringLane(t *testing.T) {
+	mode := resetWiringTest(t, nil)
 	queuedAgent, err := agent.NewAgent(agent.AgentOptions{StreamFn: func(context.Context, *ai.Model, ai.TranscriptContext, ai.StreamOptions) (*ai.AssistantMessageEventStream, error) {
 		panic("queued input must not start a model stream")
 	}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return queuedAgent
-}
-
-func TestSteerKeyQueuesDraftInSteeringLane(t *testing.T) {
-	mode := resetWiringTest(t, nil)
-	mode.agent = testSteeringAgent(t)
+	mode.agent = queuedAgent
 	mode.turnActive.Store(true)
 	t.Cleanup(func() { mode.turnActive.Store(false) })
 	mode.editor.SetText("change direction now")
@@ -79,14 +74,14 @@ func TestSteerKeyDuringCompactionQueuesSteering(t *testing.T) {
 	}
 }
 
-func TestCollapsedStartupHelpShowsSteerHint(t *testing.T) {
-	bindings := tui.NewKeybindingsManager(keybindingDefinitions(), nil)
-	lines := drawBuiltInHeader(builtInHeaderKey{
-		width: 120, theme: tui.ActiveTheme(), bindings: bindings, showLogo: false,
-	}, bindings)
-	text := widthx.StripAnsi(strings.Join(lines, "\n"))
-	want := tui.FormatKeyText("alt+m", false) + " steer"
-	if !strings.Contains(text, want) {
-		t.Fatalf("collapsed startup help missing steering hint %q: %q", want, text)
+func TestQueueHintShowsSteerKey(t *testing.T) {
+	previous := tui.GetTUIKeybindings()
+	tui.SetKeybindings(tui.NewKeybindingsManager(keybindingDefinitions(), nil))
+	t.Cleanup(func() { tui.SetKeybindings(previous) })
+
+	line := strings.Join(queueHintLine{resetWiringTest(t, nil)}.Render(120), "\n")
+	want := tui.FormatKeyText("alt+m", true) + " steers immediately"
+	if !strings.Contains(widthx.StripAnsi(line), want) {
+		t.Fatalf("queue hint missing %q: %q", want, widthx.StripAnsi(line))
 	}
 }

@@ -187,10 +187,7 @@ def steer_case(binary, port):
         process, master, screen, captured = launch(binary, root, port)
         try:
             start_work(process, master, screen, captured, root, b"Run: wait for release")
-            steer_hint = "option+m to steer" if sys.platform == "darwin" else "alt+m to steer"
-            wait_screen(process, master, screen, captured,
-                        lambda text: steer_hint in text,
-                        "working status steering hint")
+            steer_hint = "Option+M steers immediately" if sys.platform == "darwin" else "Alt+M steers immediately"
             draft = b"STEER_WHILE_WORKING"
             os.write(master, draft)
             wait_screen(process, master, screen, captured,
@@ -198,8 +195,8 @@ def steer_case(binary, port):
                         "steering draft visible")
             os.write(master, b"\x1bm")  # Alt+M
             wait_screen(process, master, screen, captured,
-                        lambda text: "Steering: STEER_WHILE_WORKING" in text,
-                        "Alt+M queues steering")
+                        lambda text: "Steering: STEER_WHILE_WORKING" in text and steer_hint in text,
+                        "Alt+M queues steering with the queue steering hint")
             (root / ".pig-faux-tool-release").write_text("")
             wait_screen(process, master, screen, captured,
                         lambda text: "Steered" in text,
@@ -254,7 +251,7 @@ def main():
     finally:
         server.shutdown()
         server.server_close()
-    print("PASS interrupt-keys: working status shows the Alt+M steering hint; Alt+M steering reaches the model; double Escape and double Ctrl+C interrupt; single presses do not; prompt clear wins; TUI stays alive")
+    print("PASS interrupt-keys: the queued-message line shows the Alt+M steering hint; Alt+M steering reaches the model; double Escape and double Ctrl+C interrupt; single presses do not; prompt clear wins; TUI stays alive")
 
 
 if __name__ == "__main__":
