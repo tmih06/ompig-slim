@@ -96,8 +96,9 @@ func startProcess(ctx context.Context, spec launch, cwd string) (*process, error
 	}()
 	go func() {
 		defer p.tasks.Done()
+		waitErr := cmd.Wait()
 		p.exitMu.Lock()
-		p.exitErr = cmd.Wait()
+		p.exitErr = waitErr
 		p.exitMu.Unlock()
 		close(p.exited)
 		// A final response can still be unread in the pipe when the harness exits.
