@@ -22,14 +22,14 @@ func TestCostDefaultsAndCompactToolDescriptions(t *testing.T) {
 	if s := m.Settings(); s.AgentMentions != "direct" || s.ToolDescriptionMode != "compact" {
 		t.Fatalf("cost-saving defaults missing: mentions=%q descriptions=%q", s.AgentMentions, s.ToolDescriptionMode)
 	}
-	compact := m.toolDescription()
+	compact := m.toolDescriptionForRoles(m.agentRoles())
 	if len(compact) > 5000 || !strings.Contains(compact, "direct") {
 		t.Fatalf("tool description is oversized or omits direct-tool guidance: %d bytes", len(compact))
 	}
 	m.mu.Lock()
 	m.settings.ToolDescriptionMode = "full"
 	m.mu.Unlock()
-	full := m.toolDescription()
+	full := m.toolDescriptionForRoles(m.agentRoles())
 	if len(compact)*2 >= len(full) {
 		t.Fatalf("expected at least 50%% description reduction: compact=%d full=%d", len(compact), len(full))
 	}
@@ -143,7 +143,7 @@ func TestAgentDescriptionNamesEveryRolePurposeInAllModes(t *testing.T) {
 			m.mu.Lock()
 			m.settings.ToolDescriptionMode = mode
 			m.mu.Unlock()
-			description := m.toolDescription()
+			description := m.toolDescriptionForRoles(m.agentRoles())
 			if mode == "custom" && !strings.HasPrefix(description, "Custom agent description.") {
 				t.Fatalf("custom mode ignored the authored description: %s", description)
 			}

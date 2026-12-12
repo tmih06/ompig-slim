@@ -73,14 +73,7 @@ func agentRoleGuidance(roles []agentRole) string {
 	return strings.Join(lines, "\n")
 }
 
-func IsTool(name string) bool {
-	for _, n := range ToolNames {
-		if n == name {
-			return true
-		}
-	}
-	return false
-}
+func IsTool(name string) bool { return slices.Contains(ToolNames, name) }
 
 type Tool struct {
 	Manager                     *Manager

@@ -15,10 +15,6 @@ var fullAgentDescription string
 //go:embed agent-description-compact.txt
 var compactAgentDescription string
 
-func (m *Manager) toolDescription() string {
-	return m.toolDescriptionForRoles(m.agentRoles())
-}
-
 func (m *Manager) toolDescriptionForRoles(roles []agentRole) string {
 	s := m.Settings()
 	isolation, shortIsolation, schedule := "", "", ""
