@@ -64,8 +64,9 @@ one of those tags to hide it. A custom role becomes visible only when its tag
 has `subagent: true`.
 
 In `/model` → Roles, `Shift+S` toggles this bit for the highlighted role and
-persists it to the same settings layer scope used by role assignment. Visible
-roles carry a `subagent` marker in the Roles list. The next rebuilt
+persists it to the project layer when that layer owns either the role assignment
+or an existing visibility override; otherwise it writes the global layer.
+Visible roles carry a `subagent` marker in the Roles list. The next rebuilt
 `new_subagent` schema includes exactly the visible roles in its `role` enum.
 
 ## Prompt application
