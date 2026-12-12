@@ -3,6 +3,8 @@ package codingagent
 import (
 	"os"
 	"strings"
+
+	"github.com/MichaelKinsy/PiG/coding/extension"
 )
 
 // RoleSystemPrompt resolves a role's authored prompt binding from the settings
@@ -16,32 +18,58 @@ func RoleSystemPrompt(settings *SettingsManager, role, cwd string) (string, bool
 	if settings == nil {
 		return "", false
 	}
-	projectSettings := settings.GetProjectSettings()
-	globalSettings := settings.GetGlobalSettings()
-	merged := settings.Get().Config.ModelTags[role]
-	persisted := mergeSettings(globalSettings, projectSettings).Config.ModelTags[role]
-	if merged.SystemPrompt != persisted.SystemPrompt || merged.HasSystemPromptOverride() != persisted.HasSystemPromptOverride() {
+	settings.mu.RLock()
+	merged := settings.merged.Config.ModelTags[role]
+	project := settings.project.Config.ModelTags[role]
+	global := settings.global.Config.ModelTags[role]
+	projectBase := settings.cwd
+	globalBase := settings.agentDir
+	settings.mu.RUnlock()
+
+	// Mirror Config.Merge's systemPrompt overlay for only the one tag needed
+	// here. Reading the layers under one lock avoids cloning whole settings
+	// snapshots on every prompt construction.
+	persistedPrompt := global.SystemPrompt
+	persistedSet := global.HasSystemPromptOverride()
+	if project.SystemPrompt != "" || project.HasSystemPromptOverride() {
+		persistedPrompt = project.SystemPrompt
+		persistedSet = project.HasSystemPromptOverride()
+	}
+	if merged.SystemPrompt != persistedPrompt || merged.HasSystemPromptOverride() != persistedSet {
 		// Transient overrides have no settings directory of their own. Resolve
 		// their relative paths at the session cwd, as the pre-layering fallback did.
 		return resolveRoleSystemPrompt(merged.SystemPrompt, cwd)
 	}
-	project := projectSettings.Config.ModelTags[role]
+	prompt := merged.SystemPrompt
+	base := cwd
 	if project.HasSystemPromptOverride() {
-		base := settings.CWD()
-		if base == "" {
-			base = cwd
-		}
-		return resolveRoleSystemPrompt(project.SystemPrompt, base)
+		prompt = project.SystemPrompt
+		base = projectBase
+	} else if global.HasSystemPromptOverride() {
+		prompt = global.SystemPrompt
+		base = globalBase
 	}
-	global := globalSettings.Config.ModelTags[role]
-	if global.HasSystemPromptOverride() {
-		base := settings.AgentDir()
-		if base == "" {
-			base = cwd
-		}
-		return resolveRoleSystemPrompt(global.SystemPrompt, base)
+	if base == "" {
+		base = cwd
 	}
-	return resolveRoleSystemPrompt(merged.SystemPrompt, cwd)
+	return resolveRoleSystemPrompt(prompt, base)
+}
+
+// WithRoleSystemPrompt returns prompt construction options with the active
+// role's custom prompt overlaid. The input is left unchanged because stored
+// base options are shared with reload and extension callers.
+func WithRoleSystemPrompt(options *extension.BuildSystemPromptOptions, settings *SettingsManager, role, cwd string) *extension.BuildSystemPromptOptions {
+	if options == nil || role == "" {
+		return options
+	}
+	custom, ok := RoleSystemPrompt(settings, role, cwd)
+	if !ok {
+		return options
+	}
+	overlaid := *options
+	overlaid.CustomPrompt = custom
+	overlaid.CustomPromptSet = true
+	return &overlaid
 }
 
 func resolveRoleSystemPrompt(input, base string) (string, bool) {

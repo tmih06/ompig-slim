@@ -1367,18 +1367,10 @@ func (m *InteractiveMode) currentSystemPromptOptions() *extension.BuildSystemPro
 	if opts == nil {
 		return nil
 	}
-	role := m.ActiveModelRole()
-	if role == "" || m.opts.SettingsManager == nil {
+	if m.opts.SettingsManager == nil {
 		return opts
 	}
-	custom, ok := RoleSystemPrompt(m.opts.SettingsManager, role, m.opts.CWD)
-	if !ok {
-		return opts
-	}
-	roleOptions := *opts
-	roleOptions.CustomPrompt = custom
-	roleOptions.CustomPromptSet = true
-	return &roleOptions
+	return WithRoleSystemPrompt(opts, m.opts.SettingsManager, m.ActiveModelRole(), m.opts.CWD)
 }
 
 func (m *InteractiveMode) setTurnSystemPrompt(prompt string) {

@@ -16,6 +16,10 @@ var fullAgentDescription string
 var compactAgentDescription string
 
 func (m *Manager) toolDescription() string {
+	return m.toolDescriptionForRoles(m.agentRoles())
+}
+
+func (m *Manager) toolDescriptionForRoles(roles []agentRole) string {
 	s := m.Settings()
 	isolation, shortIsolation, schedule := "", "", ""
 	if s.WorktreeIsolation {
@@ -38,6 +42,6 @@ func (m *Manager) toolDescription() string {
 			}
 		}
 	}
-	description := strings.NewReplacer("{{agentDir}}", m.host.AgentDir, "{{isolationGuideline}}", isolation, "{{isolationCompactGuideline}}", shortIsolation, "{{scheduleGuideline}}", schedule).Replace(template)
-	return description + "\n\n" + m.agentRoleGuidance()
+	description := strings.NewReplacer("{{isolationGuideline}}", isolation, "{{isolationCompactGuideline}}", shortIsolation, "{{scheduleGuideline}}", schedule).Replace(template)
+	return description + "\n\n" + agentRoleGuidance(roles)
 }

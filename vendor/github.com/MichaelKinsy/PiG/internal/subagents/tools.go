@@ -31,12 +31,13 @@ func (m *Manager) roleConfig() modelroles.Config {
 }
 
 func (m *Manager) agentRoles() []agentRole {
+	config := m.roleConfig()
 	roles := []agentRole{}
-	for _, name := range m.roleConfig().SubagentRoles() {
+	for _, name := range config.SubagentRoles() {
 		purpose, builtin := defaultAgentRoles[name]
 		if !builtin {
 			purpose = "Custom role. Use it when its configured model and system prompt match the work."
-			if info := m.roleConfig().RoleInfo(name); info.Name != "" && info.Name != name {
+			if info := config.RoleInfo(name); info.Name != "" && info.Name != name {
 				purpose = "Custom " + info.Name + " role. Use it when its configured model and system prompt match the work."
 			}
 		}
@@ -45,8 +46,7 @@ func (m *Manager) agentRoles() []agentRole {
 	return roles
 }
 
-func (m *Manager) agentRoleNames() []string {
-	roles := m.agentRoles()
+func agentRoleNames(roles []agentRole) []string {
 	names := make([]string, 0, len(roles))
 	for _, role := range roles {
 		names = append(names, role.Name)
@@ -54,8 +54,7 @@ func (m *Manager) agentRoleNames() []string {
 	return names
 }
 
-func (m *Manager) defaultAgentRole() string {
-	names := m.agentRoleNames()
+func defaultAgentRole(names []string) string {
 	if slices.Contains(names, "@task") {
 		return "@task"
 	}
@@ -65,16 +64,7 @@ func (m *Manager) defaultAgentRole() string {
 	return "@task"
 }
 
-func (m *Manager) isAgentRole(name string) bool {
-	for _, role := range m.agentRoles() {
-		if role.Name == name {
-			return true
-		}
-	}
-	return false
-}
-func (m *Manager) agentRoleGuidance() string {
-	roles := m.agentRoles()
+func agentRoleGuidance(roles []agentRole) string {
 	lines := make([]string, 0, len(roles)+1)
 	lines = append(lines, "Choose the role whose purpose matches the work. Any other value is rejected:")
 	for _, role := range roles {
@@ -120,11 +110,13 @@ func (t *Tool) Schema() ai.ToolSchema {
 	s := t.Manager.Settings()
 	switch t.ToolName {
 	case "new_subagent":
-		description = t.Manager.toolDescription()
+		roles := t.Manager.agentRoles()
+		description = t.Manager.toolDescriptionForRoles(roles)
 		// The enum carries the role names; each role's purpose is in the tool description above,
 		// so restating it here would be a second copy to keep in sync.
-		defaultRole := t.Manager.defaultAgentRole()
-		role := map[string]any{"type": "string", "enum": t.Manager.agentRoleNames(), "description": fmt.Sprintf("Optional agent role. Defaults to %s; choose the one whose purpose matches the work.", defaultRole)}
+		roleNames := agentRoleNames(roles)
+		defaultRole := defaultAgentRole(roleNames)
+		role := map[string]any{"type": "string", "enum": roleNames, "description": fmt.Sprintf("Optional agent role. Defaults to %s; choose the one whose purpose matches the work.", defaultRole)}
 		backgroundDefault := s.BackgroundByDefault && t.Owner == ""
 		runInBackground := property("boolean", fmt.Sprintf("Run without blocking the caller. Default %t; set false inside codemode when a script must await the result.", backgroundDefault))
 		props = map[string]any{"prompt": property("string", "The task for the agent to perform."), "description": property("string", "Short (3-5 word) task description shown in UI."), "role": role, "tool": map[string]any{"type": "array", "items": map[string]any{"type": "string", "minLength": 1}, "description": "Optional list of tool names the agent may use; omit it for the session default."}, "name": property("string", "Optional memorable handle (letters, digits, underscores and hyphens)."), "resume": property("string", "Resume an agent ID or handle after its current run finishes, preserving conversation."), "isolated": property("boolean", "Only built-in tools; omit extension and MCP tools."), "inherit_context": property("boolean", "Fork parent conversation into the agent. Default false."), "run_in_background": runInBackground}
@@ -175,11 +167,12 @@ func (t *Tool) Execute(ctx context.Context, callID string, raw json.RawMessage, 
 		if err := json.Unmarshal(raw, &p); err != nil {
 			return agent.AgentToolResult{}, err
 		}
+		roleNames := agentRoleNames(t.Manager.agentRoles())
 		if strings.TrimSpace(p.Role) == "" {
-			p.Role = t.Manager.defaultAgentRole()
+			p.Role = defaultAgentRole(roleNames)
 		}
-		if !t.Manager.isAgentRole(p.Role) {
-			return agent.AgentToolResult{}, fmt.Errorf("role must be one of %s", strings.Join(t.Manager.agentRoleNames(), ", "))
+		if !slices.Contains(roleNames, p.Role) {
+			return agent.AgentToolResult{}, fmt.Errorf("role must be one of %s", strings.Join(roleNames, ", "))
 		}
 		for _, name := range p.Tools {
 			if strings.TrimSpace(name) == "" {

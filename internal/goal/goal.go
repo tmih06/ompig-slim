@@ -21,3 +21,5 @@ type (
 
 func New() *Tracker                     { return native.New() }
 func TrackerForCWD(cwd string) *Tracker { return native.TrackerForCWD(cwd) }
+func Render(state *State) string        { return native.Render(state) }
+func PausedNotice(state *State) string  { return native.PausedNotice(state) }

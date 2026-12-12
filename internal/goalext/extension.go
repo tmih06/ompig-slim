@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/MichaelKinsy/PiG/ai"
 	"github.com/MichaelKinsy/PiG/coding/extension"
 	"github.com/MichaelKinsy/PiG/tui"
 	"github.com/MichaelKinsy/PiG/tui/widthx"
@@ -66,7 +65,7 @@ func extensionWithTrackerResolver(api extension.API, resolveTracker func(context
 		state := tracker.Get()
 		updateGoalWidget(ctx, state)
 		if state != nil && state.Status == goal.StatusPaused && state.BlockerCount == goal.BlockerThreshold {
-			notify(ctx, pausedNotice(state), "warning")
+			notify(ctx, goal.PausedNotice(state), "warning")
 		}
 		return extension.ToolResultEventResult{}, nil
 	})
@@ -76,7 +75,7 @@ func extensionWithTrackerResolver(api extension.API, resolveTracker func(context
 		tracker := resolveTracker(ctx)
 		if state := tracker.Get(); event.Outcome == extension.AgentActivityError && state != nil && state.Status == goal.StatusActive {
 			_ = tracker.Pause()
-			updateGoalWidget(ctx, resolveTracker(ctx).Get())
+			updateGoalWidget(ctx, tracker.Get())
 			notify(ctx, "Goal paused after a model error. Resolve the error, then run /goal resume.", "error")
 			return extension.AgentBeforeSettleEventResult{}, nil
 		}
@@ -87,7 +86,7 @@ func extensionWithTrackerResolver(api extension.API, resolveTracker func(context
 		defer mu.Unlock()
 		tracker := resolveTracker(ctx)
 		pauseAbortedGoal(tracker, event.Aborted)
-		updateGoalWidget(ctx, resolveTracker(ctx).Get())
+		updateGoalWidget(ctx, tracker.Get())
 		if state := tracker.Get(); state == nil || state.Status != goal.StatusActive {
 			setWorkingMessage(ctx, "")
 		}
@@ -155,7 +154,7 @@ func handleGoalCommand(ctx context.Context, args string, resolveTracker func(con
 		notify(ctx, "Goal started.", "info")
 	case goalOpShow:
 		updateGoalWidget(ctx, tracker.Get())
-		presentGoal(ctx, render(tracker.Get()), "info")
+		presentGoal(ctx, goal.Render(tracker.Get()), "info")
 	case goalOpPause:
 		if err := tracker.Pause(); err != nil {
 			return err
@@ -408,22 +407,6 @@ func continueActiveGoal(ctx context.Context, tracker *goal.Tracker, send func(ex
 	return extension.AgentBeforeSettleEventResult{Continue: &continueTurn}
 }
 
-// pausedNotice is the one actionable message a threshold pause shows. It names
-// what the goal is missing and the exact command that resumes it.
-func pausedNotice(state *goal.State) string {
-	return fmt.Sprintf("Goal paused after %d reports of the same blocker: %s. Supply it, then run /goal resume.", state.BlockerCount, state.Blocker)
-}
-
-// toolResult formats a goal response. extra carries a one-time notice, so the
-// transition that paused the goal explains itself without repeating on a read.
-func toolResult(state *goal.State, extra string) extension.AgentToolResult {
-	text := render(state)
-	if extra != "" {
-		text += "\n\n" + extra
-	}
-	return extension.AgentToolResult{Content: []ai.ToolResultMessageContent{ai.TextContent{Text: text}}, Details: state}
-}
-
 // notify shows a human-facing notice. Every other mode binds a no-op UI, so the
 // goal lifecycle stays independent of presentation.
 func notify(ctx context.Context, message, kind string) {
@@ -432,21 +415,4 @@ func notify(ctx context.Context, message, kind string) {
 			ui.Notify(message, kind)
 		}
 	}
-}
-
-// render formats the compact model and command response shared by both surfaces.
-func render(state *goal.State) string {
-	if state == nil {
-		return "No active goal."
-	}
-	out := fmt.Sprintf("Goal: %s\nStatus: %s\nPokes: %d", state.Objective, state.Status, state.Pokes)
-	if state.Blocker != "" {
-		// The text outlives the streak: it is the explanation of why the goal
-		// paused, and a resumed goal still needs it in its status.
-		out += "\nBlocker: " + state.Blocker
-		if state.BlockerCount > 0 {
-			out += fmt.Sprintf(" (reported %d×)", state.BlockerCount)
-		}
-	}
-	return out
 }

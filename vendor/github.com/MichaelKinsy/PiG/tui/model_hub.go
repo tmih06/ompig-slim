@@ -1664,6 +1664,8 @@ func (h *ModelHub) roleBody(width, height int) []string {
 	h.roleScroll = max(0, min(max(0, len(h.rows)-visible), h.roleScroll))
 	end := min(len(h.rows), h.roleScroll+visible)
 	h.roleVisible = end - h.roleScroll
+	subagentRoles := h.config.SubagentRoles()
+	cycle := h.config.Order()
 	for i := h.roleScroll; i < end; i++ {
 		row := h.rows[i]
 		selected := i == h.cursor
@@ -1749,13 +1751,13 @@ func (h *ModelHub) roleBody(width, height int) []string {
 			}
 			line = " " + cursor + " " + dot + " " + tagStyled + "  " + value
 			right := effort
-			if slices.Contains(h.config.SubagentRoles(), row.key) {
+			if slices.Contains(subagentRoles, row.key) {
 				if right != "" {
 					right += "  "
 				}
 				right += fg(th.Success, "subagent")
 			}
-			if index := slices.Index(h.config.Order(), row.key); index >= 0 {
+			if index := slices.Index(cycle, row.key); index >= 0 {
 				if right != "" {
 					right += "  "
 				}
@@ -1783,7 +1785,6 @@ func (h *ModelHub) roleBody(width, height int) []string {
 	for len(lines) < height-1 {
 		lines = append(lines, "")
 	}
-	cycle := h.config.Order()
 	if len(cycle) == 0 {
 		lines = append(lines, fg(th.Dim, "  Ctrl+P cycle is empty — press c on a role to add it"))
 	} else {

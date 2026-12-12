@@ -59,7 +59,7 @@ func TestAgentSchemaAdvertisesRolesAndTools(t *testing.T) {
 			if got := props["role"].(map[string]any)["enum"]; !slices.Equal(got.([]string), []string{"@task", "@smol", "@slow"}) {
 				t.Fatalf("new_subagent must offer the three default roles: %v", got)
 			}
-			for _, name := range m.agentRoleNames() {
+			for _, name := range agentRoleNames(m.agentRoles()) {
 				if !strings.Contains(schema.Description, name) {
 					t.Fatalf("%s description omits role %s: %s", mode, name, schema.Description)
 				}

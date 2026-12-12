@@ -526,7 +526,7 @@ func (s *Session) ReloadExtensions(extensions []extension.Extension, runtime ...
 			previous.Invalidate("")
 		}
 	}
-	if err := s.syncSubagentTools(); err != nil {
+	if err := s.syncSubagentToolEntries(); err != nil {
 		return nil, err
 	}
 	return runner, s.RefreshToolsAfterReload()

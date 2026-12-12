@@ -124,26 +124,32 @@ func (s *Session) initSubagents(opts SessionOptions) error {
 func (s *Session) RefreshSubagentTools() error { return s.syncSubagentTools() }
 
 func (s *Session) syncSubagentTools() error {
+	if err := s.syncSubagentToolEntries(); err != nil {
+		return err
+	}
+	return s.RefreshTools()
+}
+
+func (s *Session) syncSubagentToolEntries() error {
 	if s.subagents == nil {
 		return nil
 	}
 	settings := s.subagents.Settings()
 	s.toolRegistryMu.Lock()
+	defer s.toolRegistryMu.Unlock()
 	s.toolRegistry.base = slices.DeleteFunc(s.toolRegistry.base, func(e sessionToolEntry) bool { _, builtin := e.tool.(*subagents.Tool); return builtin })
 	if settings.Enabled && s.subagentToolsAllowed {
 		for _, name := range subagents.ToolNames {
 			tool := &subagents.Tool{Manager: s.subagents, ToolName: name}
 			definition, err := toolDefinition(tool)
 			if err != nil {
-				s.toolRegistryMu.Unlock()
 				return err
 			}
 			definition = icodingagent.WithSubagentRenderers(definition)
 			s.toolRegistry.base = append(s.toolRegistry.base, sessionToolEntry{tool: tool, registration: extension.RegisteredTool{Definition: definition, SourceInfo: syntheticToolSource(name, "builtin")}})
 		}
 	}
-	s.toolRegistryMu.Unlock()
-	return s.RefreshTools()
+	return nil
 }
 
 func (s *Session) createSubagent(ctx context.Context, inv subagents.Invocation) (subagents.Child, error) {

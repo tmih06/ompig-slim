@@ -148,12 +148,14 @@ func (c Config) Order() []string {
 	return []string{"smol", "default", "slow"}
 }
 
+var defaultSubagentRoles = []string{"task", "smol", "slow"}
+
 // SubagentRoles returns the roles the root agent may offer to subagent spawning.
 // OMP's three worker roles remain available by default; an authored
 // subagent:false hides one of them, and subagent:true exposes a custom role.
 func (c Config) SubagentRoles() []string {
 	roles := []string{}
-	for _, role := range []string{"task", "smol", "slow"} {
+	for _, role := range defaultSubagentRoles {
 		tag, tagged := c.ModelTags[role]
 		if !tagged || !tag.subagentSet || tag.Subagent {
 			roles = append(roles, role)
@@ -161,7 +163,7 @@ func (c Config) SubagentRoles() []string {
 	}
 	custom := []string{}
 	for role, tag := range c.ModelTags {
-		if slices.Contains(roles, role) || role == "task" || role == "smol" || role == "slow" {
+		if slices.Contains(defaultSubagentRoles, role) {
 			continue
 		}
 		if tag.Subagent {

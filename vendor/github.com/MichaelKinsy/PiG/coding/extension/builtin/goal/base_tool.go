@@ -48,7 +48,7 @@ func definition(tracker *goal.Tracker) extension.ToolDefinition {
 				var state *goal.State
 				state, err = tracker.Blocked(input.Reason)
 				if err == nil && state.Status == goal.StatusPaused {
-					extra = pausedNotice(state)
+					extra = goal.PausedNotice(state)
 				}
 			case "progress":
 				err = tracker.Progress()
@@ -67,28 +67,10 @@ func definition(tracker *goal.Tracker) extension.ToolDefinition {
 	}
 }
 
-func pausedNotice(state *goal.State) string {
-	return fmt.Sprintf("Goal paused after %d reports of the same blocker: %s. Supply it, then run /goal resume.", state.BlockerCount, state.Blocker)
-}
-
 func toolResult(state *goal.State, extra string) extension.AgentToolResult {
-	text := render(state)
+	text := goal.Render(state)
 	if extra != "" {
 		text += "\n\n" + extra
 	}
 	return extension.AgentToolResult{Content: []ai.ToolResultMessageContent{ai.TextContent{Text: text}}, Details: state}
-}
-
-func render(state *goal.State) string {
-	if state == nil {
-		return "No active goal."
-	}
-	out := fmt.Sprintf("Goal: %s\nStatus: %s\nPokes: %d", state.Objective, state.Status, state.Pokes)
-	if state.Blocker != "" {
-		out += "\nBlocker: " + state.Blocker
-		if state.BlockerCount > 0 {
-			out += fmt.Sprintf(" (reported %d×)", state.BlockerCount)
-		}
-	}
-	return out
 }

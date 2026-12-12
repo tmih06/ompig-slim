@@ -231,6 +231,29 @@ func normalizeBlocker(reason string) string {
 // blockers would pause a goal that has moved on to a new problem.
 func blockerIdentity(reason string) string { return strings.ToLower(normalizeBlocker(reason)) }
 
+// Render formats the compact model and command response shared by goal surfaces.
+func Render(state *State) string {
+	if state == nil {
+		return "No active goal."
+	}
+	out := fmt.Sprintf("Goal: %s\nStatus: %s\nPokes: %d", state.Objective, state.Status, state.Pokes)
+	if state.Blocker != "" {
+		// The text outlives the streak: it is the explanation of why the goal
+		// paused, and a resumed goal still needs it in its status.
+		out += "\nBlocker: " + state.Blocker
+		if state.BlockerCount > 0 {
+			out += fmt.Sprintf(" (reported %d×)", state.BlockerCount)
+		}
+	}
+	return out
+}
+
+// PausedNotice is the one actionable message a threshold pause shows. It names
+// what the goal is missing and the exact command that resumes it.
+func PausedNotice(state *State) string {
+	return fmt.Sprintf("Goal paused after %d reports of the same blocker: %s. Supply it, then run /goal resume.", state.BlockerCount, state.Blocker)
+}
+
 // clone returns an immutable snapshot copy for callers outside the tracker lock.
 func clone(state *State) *State {
 	if state == nil {

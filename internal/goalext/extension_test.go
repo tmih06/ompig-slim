@@ -287,7 +287,7 @@ func TestPauseNoticeNamesTheBlockerAndTheResumeAction(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	notice := pausedNotice(tracker.Get())
+	notice := goal.PausedNotice(tracker.Get())
 	if !strings.Contains(notice, "needs the staging API token") {
 		t.Fatalf("notice = %q, want it to name the missing input", notice)
 	}
@@ -295,7 +295,7 @@ func TestPauseNoticeNamesTheBlockerAndTheResumeAction(t *testing.T) {
 		t.Fatalf("notice = %q, want the explicit resume action", notice)
 	}
 	// A status read reports the blocker and its count, never the instruction again.
-	if rendered := render(tracker.Get()); strings.Contains(rendered, "/goal resume") {
+	if rendered := goal.Render(tracker.Get()); strings.Contains(rendered, "/goal resume") {
 		t.Fatalf("status repeated the pause notice:\n%s", rendered)
 	} else if !strings.Contains(rendered, "reported 3×") {
 		t.Fatalf("status lost the blocker count:\n%s", rendered)
@@ -305,7 +305,7 @@ func TestPauseNoticeNamesTheBlockerAndTheResumeAction(t *testing.T) {
 	if _, err := tracker.Resume(); err != nil {
 		t.Fatal(err)
 	}
-	rendered := render(tracker.Get())
+	rendered := goal.Render(tracker.Get())
 	if !strings.Contains(rendered, "needs the staging API token") {
 		t.Fatalf("the resumed status lost the blocker it explains:\n%s", rendered)
 	}
