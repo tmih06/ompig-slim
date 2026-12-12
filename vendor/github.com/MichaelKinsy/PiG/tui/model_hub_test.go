@@ -558,6 +558,58 @@ func TestModelHubMatchCounts(t *testing.T) {
 	assertCount(h.Render(140), "Recently used", 1)
 }
 
+func TestModelHubSubagentToggleUsesProjectOverrideLayer(t *testing.T) {
+	h, c, _ := hubFixture()
+	global := c.Clone()
+	global.ModelRoles["research"] = "p/a"
+	projectTag := modelroles.Tag{}
+	projectTag.SetSubagent(true)
+	project := modelroles.Config{ModelTags: map[string]modelroles.Tag{"research": projectTag}}
+	merged := global.Merge(project)
+	h.cfg.ScopedConfig = func(scope string) modelroles.Config {
+		if scope == "project" {
+			return project.Clone()
+		}
+		return global.Clone()
+	}
+	h.cfg.Snapshot = func() (modelroles.Config, map[string][]string) {
+		return merged.Clone(), map[string][]string{}
+	}
+	var scopes []string
+	h.cfg.Subagent = func(role string, enabled bool, scope string) error {
+		scopes = append(scopes, scope)
+		layer := &global
+		if scope == "project" {
+			layer = &project
+		}
+		if layer.ModelTags == nil {
+			layer.ModelTags = map[string]modelroles.Tag{}
+		}
+		tag := layer.ModelTags[role]
+		tag.SetSubagent(enabled)
+		layer.ModelTags[role] = tag
+		merged = global.Merge(project)
+		return nil
+	}
+	h.reload()
+	openRoles(h)
+	index := slices.IndexFunc(h.rows, func(row hubRoleRow) bool { return row.key == "research" })
+	if index < 0 {
+		t.Fatalf("research row missing: %+v", h.rows)
+	}
+	h.cursor = index
+	h.HandleInput("S")
+	if len(scopes) != 1 || scopes[0] != "project" {
+		t.Fatalf("S wrote scopes %v, want project", scopes)
+	}
+	if project.ModelTags["research"].Subagent {
+		t.Fatal("project override still enables research")
+	}
+	if slices.Contains(merged.SubagentRoles(), "research") {
+		t.Fatalf("effective visibility did not change: %+v", merged.ModelTags["research"])
+	}
+}
+
 func TestModelHubTogglesSubagentRole(t *testing.T) {
 	h, c, _ := hubFixture()
 	c.ModelRoles["research"] = "p/a"

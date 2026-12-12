@@ -332,6 +332,20 @@ func (h *ModelHub) selectedScope(role string) string {
 	return "global"
 }
 
+// subagentScope picks the layer that can change the effective visibility bit:
+// a project assignment uses the project layer as other role edits do, and an
+// authored project subagent override must be overwritten there even when the
+// assignment itself is global.
+func (h *ModelHub) subagentScope(role string) string {
+	if h.cfg.ScopedConfig != nil {
+		project := h.cfg.ScopedConfig("project")
+		if project.ModelRoles[role] != "" || project.ModelTags[role].HasSubagentOverride() {
+			return "project"
+		}
+	}
+	return "global"
+}
+
 // find resolves exact literal IDs before routing suffixes and accepts case variants.
 func (h *ModelHub) find(selector string) (ModelSelectorItem, string, bool) {
 	base, level := modelroles.Split(selector)
@@ -1084,7 +1098,7 @@ func (h *ModelHub) roleAction(data string) {
 	case "S":
 		if row.kind == "role" && h.cfg.Subagent != nil {
 			enabled := !slices.Contains(h.config.SubagentRoles(), row.key)
-			h.result(h.cfg.Subagent(row.key, enabled, h.selectedScope(row.key)))
+			h.result(h.cfg.Subagent(row.key, enabled, h.subagentScope(row.key)))
 		}
 	case "D":
 		if row.kind == "role" {
