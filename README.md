@@ -22,9 +22,9 @@
 | | **ompig-slim** | [omp](https://github.com/can1357/oh-my-pi) | [pi](https://github.com/earendil-works/pi) |
 |---|:--|:--|:--|
 | Runtime | one Go binary | Bun + JS + native addon | Node + JS |
-| Startup, median | **49 ms** | 1,289 ms | 564 ms |
-| Turn, median | 39 ms | 25 ms | **21 ms** |
-| Peak RSS | **192 MiB** | 862 MiB | 459 MiB |
+| Startup, median | **50 ms** | 1,308 ms | 528 ms |
+| Turn, median | **13 ms** | 26 ms | 20 ms |
+| Peak RSS | **85 MiB** | 854 MiB | 458 MiB |
 | Installed | **84 MB** | 475 MB | 249 MB |
 | Config | `~/.pi/agent`, `.pi` | `~/.omp/agent`, `.omp` | `~/.pi/agent`, `.pi` |
 | Extensions | TS, Go, Rust, Python, Lisp | TypeScript | TypeScript |
