@@ -91,29 +91,29 @@ and host-specific, not universal performance guarantees.
 
 | CLI | Ready (ms) | Turn median (ms) | Turn p95 (ms) | Turns/s | Peak RSS (MiB) | CPU (user + system, s) |
 |---|---:|---:|---:|---:|---:|---:|
-| ompig-slim 0.3.1 | 48.8 | 38.7 | 57.3 | 28.05 | 191.9 | 2.43 |
-| OMP 19.5.0 | 1289.1 | 25.2 | 38.9 | 25.27 | 862.3 | 6.38 |
-| Pi 1.9.1 | 563.8 | 20.8 | 32.6 | 45.86 | 459.3 | 3.52 |
+| ompig-slim 0.3.1 | 50.2 | 13.4 | 24.5 | 68.87 | 85.2 | 0.84 |
+| OMP 19.5.0 | 1308.4 | 25.5 | 40.7 | 25.50 | 853.8 | 6.52 |
+| Pi 1.9.1 | 527.9 | 19.8 | 31.6 | 48.45 | 458.2 | 3.34 |
 
 ### Resumed session
 
 | CLI | Ready (ms) | Turn median (ms) | Turn p95 (ms) | Turns/s | Peak RSS (MiB) | CPU (user + system, s) |
 |---|---:|---:|---:|---:|---:|---:|
-| ompig-slim 0.3.1 | 78.2 | 42.5 | 71.4 | 19.84 | 110.5 | 0.45 |
-| OMP 19.5.0 | 2045.3 | 41.7 | 212.9 | 14.54 | 621.2 | 3.68 |
-| Pi 1.9.1 | 529.5 | 37.6 | 128.0 | 22.24 | 287.8 | 1.33 |
+| ompig-slim 0.3.1 | 79.2 | 21.9 | 32.5 | 43.63 | 84.3 | 0.21 |
+| OMP 19.5.0 | 1916.1 | 40.6 | 212.8 | 15.43 | 584.0 | 3.47 |
+| Pi 1.9.1 | 543.2 | 38.0 | 132.9 | 21.64 | 292.3 | 1.39 |
 
-These 2026-12-11 measurements use isolated local profiles, not the machine's
+These 2026-12-12 measurements use isolated local profiles, not the machine's
 configured remote broker. Fresh HOME/profile directories and an environment
 allowlist exclude saved broker configuration, broker URL/token and credentials;
 only the loopback model is contacted. All native features remain enabled.
 
-In this workload ompig-slim has the lowest ready time, CPU, and sampled peak RSS
-in both modes. Pi 1.9.1 has the lowest median turn latency: 20.8 ms in the long
-session and 37.6 ms after resume, compared with ompig-slim's 38.7/42.5 ms and
-OMP's 25.2/41.7 ms. ompig-slim starts about 11.6x faster than Pi and 26.4x
-faster than OMP in the long session, with about 2.4x lower peak RSS than Pi and
-4.5x lower than OMP. OMP's breakaway daemon is not a descendant of the measured
+In this workload ompig-slim has the lowest ready time, median turn latency,
+CPU, and sampled peak RSS in both modes: 13.4 ms in the long session and 21.9 ms
+after resume, compared with Pi's 19.8/38.0 ms and OMP's 25.5/40.6 ms.
+ompig-slim starts about 10.5x faster than Pi and 26.0x faster than OMP in the
+long session, with about 5.4x lower peak RSS than Pi and 10.0x lower than OMP.
+OMP's breakaway daemon is not a descendant of the measured
 CLI, so its RSS/CPU are not attributed in those columns; startup and turn timings
 still include daemon work that blocks the session.
 
@@ -135,7 +135,7 @@ are a single gzip level-6 stream over sorted files, not release archive sizes.
 
 | CLI | Entrypoint (MB) | Dependencies (MB) | Runtime (MB) | Total installed (MB) | Total gzip (MB) |
 |---|---:|---:|---:|---:|---:|
-| ompig-slim 0.3.1 | 83.8 | 0 | 0 | 83.8 | 36.2 |
+| ompig-slim 0.3.1 | 83.9 | 0 | 0 | 83.9 | 36.2 |
 | OMP 19.5.0 | 21.3 | 346.4 | 107.3 | 475.0 | 170.9 |
 | Pi 1.9.1 | 0.0002 | 125.6 | 123.7 | 249.3 | 70.2 |
 
@@ -149,7 +149,36 @@ runtime and dependency trees.
 
 The remaining evidence concerns internal paths, not additional OMP/Pi comparisons.
 The scanner table is a historical optimization retest; the allocation table
-compares the pre-optimization 0.1.5 build with the current optimized build.
+compares the pre-optimization 0.1.5 build with the earlier local-mode optimized
+build, before PR #203.
+
+### Transcript and hook reuse
+
+PR [#203](https://github.com/tmih06/ompig-slim/pull/203) reuses immutable
+transcript, hook-context, projection, and bundled-rule work across headless
+turns. The table compares merge parent `cf3744c` with squash-merged commit
+`2d42cc9` on the synthetic 120-turn/12-resume-turn workload, using medians of
+three measured runs after one warmup on Linux x86-64. Raw data is retained in
+[`transcript-rule-reuse.json`](evidence/transcript-rule-reuse.json).
+
+| Metric | Before | After | Change |
+|---|---:|---:|---:|
+| Long median turn | 37.5 ms | 14.3 ms | 2.62x faster |
+| Long p95 turn | 65.0 ms | 24.3 ms | 2.68x faster |
+| Long throughput | 27.6 turns/s | 66.9 turns/s | +142.4% |
+| Long CPU | 2.40 s | 0.88 s | -63.3% |
+| Long peak RSS | 124.5 MiB | 84.2 MiB | -32.3% |
+| Resume median turn | 61.3 ms | 20.4 ms | 3.01x faster |
+| Resume throughput | 15.7 turns/s | 44.6 turns/s | +183.6% |
+| Resume CPU | 0.52 s | 0.17 s | -66.1% |
+| Resume peak RSS | 117.6 MiB | 84.2 MiB | -28.4% |
+
+One instrumented long-session run per binary measured 933,842,680 →
+155,960,632 allocated bytes (5.99x less) and 7,329,613 → 1,017,171 allocated
+objects (7.21x fewer). Startup did not improve; three launches are too noisy
+for a regression claim, and no startup speedup is claimed. The measured
+entrypoint grew by 16,384 bytes (+0.020%); this optimization reduces per-turn
+work, not binary size.
 
 ### Canonical JSON scan
 
