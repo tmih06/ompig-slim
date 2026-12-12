@@ -24,13 +24,10 @@ func TestApplyUpdateCopyFollowsHookContract(t *testing.T) {
 }
 
 func TestLLMMemoReturnedTranscriptIsStable(t *testing.T) {
-	previousFloor := llmMemoMinMessages
-	llmMemoMinMessages = 2
-	defer func() { llmMemoMinMessages = previousFloor }()
 	user := func(text string) *UserMessage {
 		return &UserMessage{Role: RoleUser, Content: ai.UserText(text)}
 	}
-	memo := llmMemo{}
+	memo := llmMemo{minMessages: 2}
 	first := memo.convert([]AgentMessage{{User: user("one")}, {User: user("two")}})
 	memo.convert([]AgentMessage{{User: user("changed")}, {User: user("two")}})
 	content, ok := first[0].(ai.UserMessage).Content.(ai.UserText)
