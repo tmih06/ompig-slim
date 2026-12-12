@@ -1,9 +1,8 @@
-// Package goalext exposes the goal tracker through PiG's tool and slash-command seams.
+// Package goalext exposes the goal tracker through PiG's slash-command and lifecycle seams.
 package goalext
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -18,141 +17,60 @@ import (
 	"github.com/MichaelKinsy/PiG/tui/widthx"
 )
 
-// Extension returns a hidden inline extension. The goal tool lets the model
-// report state and outcomes; the slash command owns the lifecycle, so create,
-// resume, and drop are absent from the tool the model can see or call.
-func Extension(api extension.API) error { return extensionWithTracker(api, goal.New()) }
+// Extension returns a hidden inline extension for the goal lifecycle surfaces
+// that are not tool declarations: /goal, the status widget, and automatic
+// continuation. The model-facing tool itself is a native built-in.
+func Extension(api extension.API) error {
+	return extensionWithTrackerResolver(api, func(ctx context.Context) *goal.Tracker {
+		cwd := ""
+		if extCtx := extension.FromContext(ctx); extCtx != nil {
+			if value, err := extCtx.CWD(); err == nil {
+				cwd = value
+			}
+		}
+		return goal.TrackerForCWD(cwd)
+	})
+}
 
 // extensionWithTracker is Extension over a caller-supplied tracker, so a test
-// can observe the state the tool and slash command report.
+// can observe the state the command and lifecycle hooks report.
 func extensionWithTracker(api extension.API, tracker *goal.Tracker) error {
+	return extensionWithTrackerResolver(api, func(context.Context) *goal.Tracker { return tracker })
+}
+
+func extensionWithTrackerResolver(api extension.API, resolveTracker func(context.Context) *goal.Tracker) error {
 	var mu sync.Mutex
-	api.RegisterTool(extension.ToolDefinition{
-		Name: "goal", Label: "Goal", Description: "Report the state of the session's persistent autonomous objective. Use get, complete, pause, blocked, or progress. Report blocked when the objective needs input or access you do not have, and progress when a turn advanced it without finishing.",
-		PromptSnippet: "Report the state of the session's persistent autonomous objective",
-		PromptGuidelines: []string{
-			"Report a blocker with the goal tool instead of re-explaining it in prose: `blocked` names the missing input or access, and three reports of the same blocker pause the goal",
-			"Report `progress` after a turn that advanced the goal, including read-only research, tests, or verification that changed no file",
-		},
-		Parameters: json.RawMessage(`{"type":"object","required":["op"],"properties":{"op":{"type":"string","enum":["get","complete","pause","blocked","progress"]},"reason":{"type":"string","description":"What the goal is missing: the input, access, or decision only the user can supply"}}}`),
-		Execute: func(ctx context.Context, _ string, raw json.RawMessage, _ extension.AgentToolUpdateCallback) (extension.AgentToolResult, error) {
-			var input struct {
-				Op     string `json:"op"`
-				Reason string `json:"reason"`
-			}
-			if err := json.Unmarshal(raw, &input); err != nil {
-				return extension.AgentToolResult{}, err
-			}
-			mu.Lock()
-			defer mu.Unlock()
-			var err error
-			// extra is the one notice a transition shows a human. It is returned
-			// once, with the transition that caused it, never on a later read.
-			var extra string
-			switch input.Op {
-			case "get":
-			case "blocked":
-				var state *goal.State
-				state, err = tracker.Blocked(input.Reason)
-				if err == nil && state.Status == goal.StatusPaused {
-					extra = pausedNotice(state)
-					notify(ctx, extra, "warning")
-				}
-			case "progress":
-				err = tracker.Progress()
-			case "complete":
-				err = tracker.Complete()
-			case "pause":
-				err = tracker.Pause()
-			default:
-				err = fmt.Errorf("unknown goal operation %q", input.Op)
-			}
-			if err != nil {
-				return extension.AgentToolResult{Content: []ai.ToolResultMessageContent{ai.TextContent{Text: err.Error()}}, IsError: true}, nil
-			}
-			updateGoalWidget(ctx, tracker.Get())
-			return toolResult(tracker.Get(), extra), nil
-		},
-	})
 	api.RegisterCommand("goal", extension.CommandOptions{Description: "Set, inspect, pause, resume, complete, or drop the autonomous goal.", GetArgumentCompletions: goalCompletions, Handler: func(ctx context.Context, args string) error {
-		command, err := parseGoalCommand(args)
-		if err != nil {
-			notify(ctx, err.Error(), "error")
-			return err
+		mu.Lock()
+		defer mu.Unlock()
+		return handleGoalCommand(ctx, args, resolveTracker)
+	}})
+	api.OnSessionStart(func(ctx context.Context, _ extension.SessionStartEvent) error {
+		updateGoalWidget(ctx, resolveTracker(ctx).Get())
+		return nil
+	})
+	api.OnToolResult(func(ctx context.Context, event extension.ToolResultEvent) (extension.ToolResultEventResult, error) {
+		custom, ok := event.(extension.CustomToolResultEvent)
+		if !ok || custom.ToolName != "goal" {
+			return extension.ToolResultEventResult{}, nil
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		start := func(objective string) error {
-			if err := tracker.Create(objective); err != nil {
-				return err
-			}
-			commandContext := extension.CommandContextFromContext(ctx)
-			if commandContext == nil {
-				_ = tracker.Drop()
-				return errors.New("goal command context is unavailable")
-			}
-			if err := commandContext.SendUserMessage(objective, &extension.SendUserMessageOptions{ExpandPromptTemplates: new(true)}); err != nil {
-				_ = tracker.Drop()
-				return err
-			}
-			return nil
+		tracker := resolveTracker(ctx)
+		state := tracker.Get()
+		updateGoalWidget(ctx, state)
+		if state != nil && state.Status == goal.StatusPaused && state.BlockerCount == goal.BlockerThreshold {
+			notify(ctx, pausedNotice(state), "warning")
 		}
-		switch command.op {
-		case goalOpSet, goalOpPrompt:
-			if err := start(command.objective); err != nil {
-				return err
-			}
-			updateGoalWidget(ctx, tracker.Get())
-			notify(ctx, "Goal started.", "info")
-		case goalOpShow:
-			updateGoalWidget(ctx, tracker.Get())
-			presentGoal(ctx, render(tracker.Get()), "info")
-		case goalOpPause:
-			if err := tracker.Pause(); err != nil {
-				return err
-			}
-			updateGoalWidget(ctx, tracker.Get())
-			notify(ctx, "Goal paused.", "info")
-		case goalOpResume:
-			if err := resumeGoal(tracker, func(objective string) error {
-				commandContext := extension.CommandContextFromContext(ctx)
-				if commandContext == nil {
-					return errors.New("goal command context is unavailable")
-				}
-				return commandContext.SendUserMessage(objective, &extension.SendUserMessageOptions{ExpandPromptTemplates: new(true)})
-			}); err != nil {
-				return err
-			}
-			updateGoalWidget(ctx, tracker.Get())
-			notify(ctx, "Goal resumed.", "info")
-			setWorkingMessage(ctx, "")
-		case goalOpComplete:
-			if err := tracker.Complete(); err != nil {
-				return err
-			}
-			updateGoalWidget(ctx, tracker.Get())
-			notify(ctx, "Goal complete.", "info")
-		case goalOpDrop:
-			if err := tracker.Drop(); err != nil {
-				return err
-			}
-			updateGoalWidget(ctx, tracker.Get())
-			notify(ctx, "Goal dropped.", "info")
-		case goalOpHelp:
-			presentGoal(ctx, goalUsage, "info")
-		}
-		return nil
-	}})
-	api.OnSessionStart(func(ctx context.Context, _ extension.SessionStartEvent) error {
-		updateGoalWidget(ctx, tracker.Get())
-		return nil
+		return extension.ToolResultEventResult{}, nil
 	})
 	extension.OnAgentBeforeSettleSummary(api, func(ctx context.Context, event *extension.AgentBeforeSettleEvent) (extension.AgentBeforeSettleEventResult, error) {
 		mu.Lock()
 		defer mu.Unlock()
+		tracker := resolveTracker(ctx)
 		if state := tracker.Get(); event.Outcome == extension.AgentActivityError && state != nil && state.Status == goal.StatusActive {
 			_ = tracker.Pause()
-			updateGoalWidget(ctx, tracker.Get())
+			updateGoalWidget(ctx, resolveTracker(ctx).Get())
 			notify(ctx, "Goal paused after a model error. Resolve the error, then run /goal resume.", "error")
 			return extension.AgentBeforeSettleEventResult{}, nil
 		}
@@ -161,13 +79,88 @@ func extensionWithTracker(api extension.API, tracker *goal.Tracker) error {
 	api.OnAgentSettled(func(ctx context.Context, event extension.AgentSettledEvent) error {
 		mu.Lock()
 		defer mu.Unlock()
+		tracker := resolveTracker(ctx)
 		pauseAbortedGoal(tracker, event.Aborted)
-		updateGoalWidget(ctx, tracker.Get())
+		updateGoalWidget(ctx, resolveTracker(ctx).Get())
 		if state := tracker.Get(); state == nil || state.Status != goal.StatusActive {
 			setWorkingMessage(ctx, "")
 		}
 		return nil
 	})
+	return nil
+}
+
+func rollbackCreatedGoal(tracker *goal.Tracker, cause error) error {
+	if dropErr := tracker.Drop(); dropErr != nil {
+		return errors.Join(cause, fmt.Errorf("roll back the created goal: %w", dropErr))
+	}
+	return cause
+}
+
+func handleGoalCommand(ctx context.Context, args string, resolveTracker func(context.Context) *goal.Tracker) error {
+	command, err := parseGoalCommand(args)
+	if err != nil {
+		notify(ctx, err.Error(), "error")
+		return err
+	}
+	tracker := resolveTracker(ctx)
+	start := func(objective string) error {
+		if err := tracker.Create(objective); err != nil {
+			return err
+		}
+		commandContext := extension.CommandContextFromContext(ctx)
+		if commandContext == nil {
+			return rollbackCreatedGoal(tracker, errors.New("goal command context is unavailable"))
+		}
+		if err := commandContext.SendUserMessage(objective, &extension.SendUserMessageOptions{ExpandPromptTemplates: new(true)}); err != nil {
+			return rollbackCreatedGoal(tracker, err)
+		}
+		return nil
+	}
+	switch command.op {
+	case goalOpSet, goalOpPrompt:
+		if err := start(command.objective); err != nil {
+			return err
+		}
+		updateGoalWidget(ctx, tracker.Get())
+		notify(ctx, "Goal started.", "info")
+	case goalOpShow:
+		updateGoalWidget(ctx, tracker.Get())
+		presentGoal(ctx, render(tracker.Get()), "info")
+	case goalOpPause:
+		if err := tracker.Pause(); err != nil {
+			return err
+		}
+		updateGoalWidget(ctx, tracker.Get())
+		notify(ctx, "Goal paused.", "info")
+	case goalOpResume:
+		if err := resumeGoal(tracker, func(objective string) error {
+			commandContext := extension.CommandContextFromContext(ctx)
+			if commandContext == nil {
+				return errors.New("goal command context is unavailable")
+			}
+			return commandContext.SendUserMessage(objective, &extension.SendUserMessageOptions{ExpandPromptTemplates: new(true)})
+		}); err != nil {
+			return err
+		}
+		updateGoalWidget(ctx, tracker.Get())
+		notify(ctx, "Goal resumed.", "info")
+		setWorkingMessage(ctx, "")
+	case goalOpComplete:
+		if err := tracker.Complete(); err != nil {
+			return err
+		}
+		updateGoalWidget(ctx, tracker.Get())
+		notify(ctx, "Goal complete.", "info")
+	case goalOpDrop:
+		if err := tracker.Drop(); err != nil {
+			return err
+		}
+		updateGoalWidget(ctx, tracker.Get())
+		notify(ctx, "Goal dropped.", "info")
+	case goalOpHelp:
+		presentGoal(ctx, goalUsage, "info")
+	}
 	return nil
 }
 

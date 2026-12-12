@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/MichaelKinsy/PiG/ai"
+	"github.com/MichaelKinsy/PiG/internal/modelroles"
 )
 
 func TestCostDefaultsAndCompactToolDescriptions(t *testing.T) {
@@ -21,23 +22,18 @@ func TestCostDefaultsAndCompactToolDescriptions(t *testing.T) {
 	if s := m.Settings(); s.AgentMentions != "direct" || s.ToolDescriptionMode != "compact" {
 		t.Fatalf("cost-saving defaults missing: mentions=%q descriptions=%q", s.AgentMentions, s.ToolDescriptionMode)
 	}
-	for _, workflow := range []bool{false, true} {
-		compact := m.toolDescription(workflow)
-		if len(compact) > 5000 || !strings.Contains(compact, "direct") {
-			t.Fatalf("tool description is oversized or omits direct-tool guidance: %d bytes", len(compact))
-		}
-		m.mu.Lock()
-		m.settings.ToolDescriptionMode = "full"
-		m.mu.Unlock()
-		full := m.toolDescription(workflow)
-		if len(compact)*2 >= len(full) {
-			t.Fatalf("expected at least 50%% description reduction: compact=%d full=%d", len(compact), len(full))
-		}
-		t.Logf("workflow=%t description bytes: %d -> %d", workflow, len(full), len(compact))
-		m.mu.Lock()
-		m.settings.ToolDescriptionMode = "compact"
-		m.mu.Unlock()
+	compact := m.toolDescription()
+	if len(compact) > 5000 || !strings.Contains(compact, "direct") {
+		t.Fatalf("tool description is oversized or omits direct-tool guidance: %d bytes", len(compact))
 	}
+	m.mu.Lock()
+	m.settings.ToolDescriptionMode = "full"
+	m.mu.Unlock()
+	full := m.toolDescription()
+	if len(compact)*2 >= len(full) {
+		t.Fatalf("expected at least 50%% description reduction: compact=%d full=%d", len(compact), len(full))
+	}
+	t.Logf("description bytes: %d -> %d", len(full), len(compact))
 }
 
 func TestAgentSchemaAdvertisesRolesAndTools(t *testing.T) {
@@ -48,7 +44,7 @@ func TestAgentSchemaAdvertisesRolesAndTools(t *testing.T) {
 			m.mu.Lock()
 			m.settings.ToolDescriptionMode = mode
 			m.mu.Unlock()
-			schema := (&Tool{Manager: m, ToolName: "Agent"}).Schema()
+			schema := (&Tool{Manager: m, ToolName: "new_subagent"}).Schema()
 			for _, path := range []string{".pi/agents", m.host.AgentDir} {
 				if strings.Contains(schema.Description, path) {
 					t.Fatalf("tool description advertises filesystem discovery: %s", path)
@@ -61,9 +57,9 @@ func TestAgentSchemaAdvertisesRolesAndTools(t *testing.T) {
 				}
 			}
 			if got := props["role"].(map[string]any)["enum"]; !slices.Equal(got.([]string), []string{"@task", "@smol", "@slow"}) {
-				t.Fatalf("Agent must offer exactly the three agent roles: %v", got)
+				t.Fatalf("new_subagent must offer the three default roles: %v", got)
 			}
-			for _, name := range agentRoleNames() {
+			for _, name := range m.agentRoleNames() {
 				if !strings.Contains(schema.Description, name) {
 					t.Fatalf("%s description omits role %s: %s", mode, name, schema.Description)
 				}
@@ -74,18 +70,61 @@ func TestAgentSchemaAdvertisesRolesAndTools(t *testing.T) {
 				}
 			}
 			required := schema.Parameters["required"].([]string)
-			if !slices.Contains(required, "role") || !slices.Contains(required, "tool") {
-				t.Fatalf("role and tool must be required: %v", required)
+			if slices.Contains(required, "role") || slices.Contains(required, "tool") {
+				t.Fatalf("role and tool should be optional with task/session defaults: %v", required)
 			}
 			if _, ok := props["model"]; ok {
 				t.Fatal("legacy model parameter remains")
 			}
-			for _, name := range []string{"run_in_background", "max_turns"} {
-				if _, ok := props[name]; ok {
-					t.Fatalf("Agent must not expose %s", name)
-				}
+			if _, ok := props["run_in_background"]; !ok {
+				t.Fatal("new_subagent must expose run_in_background for codemode orchestration")
+			}
+			if _, ok := props["max_turns"]; ok {
+				t.Fatal("new_subagent must not expose max_turns")
 			}
 		})
+	}
+}
+
+func TestAgentSchemaUsesConfiguredSubagentRoles(t *testing.T) {
+	config := modelroles.Config{ModelTags: map[string]modelroles.Tag{}}
+	research := modelroles.Tag{Name: "Research"}
+	research.SetSubagent(true)
+	research.SetSystemPrompt("Research deeply.")
+	hiddenTask := modelroles.Tag{}
+	hiddenTask.SetSubagent(false)
+	config.ModelTags["research"] = research
+	config.ModelTags["task"] = hiddenTask
+	m := New(Host{CWD: t.TempDir(), AgentDir: t.TempDir(), RoleConfig: func() modelroles.Config { return config }})
+	defer m.Close()
+	schema := (&Tool{Manager: m, ToolName: "new_subagent"}).Schema()
+	props := schema.Parameters["properties"].(map[string]any)
+	got := props["role"].(map[string]any)["enum"].([]string)
+	if !slices.Equal(got, []string{"@smol", "@slow", "@research"}) {
+		t.Fatalf("configured subagent roles missing: %v", got)
+	}
+	if !strings.Contains(schema.Description, "@research") {
+		t.Fatalf("description omits custom role: %s", schema.Description)
+	}
+	created := make(chan string, 1)
+	m.mu.Lock()
+	m.settings.Enabled = true
+	m.mu.Unlock()
+	m.host.Create = func(_ context.Context, inv Invocation) (Child, error) {
+		created <- inv.Params.Model
+		return &fakeChild{send: func(context.Context, string) (string, error) { return "done", nil }}, nil
+	}
+	tool := &Tool{Manager: m, ToolName: "new_subagent"}
+	if _, err := tool.Execute(context.Background(), "call", json.RawMessage(`{"prompt":"inspect","description":"Inspect code"}`), nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-created:
+		if got != "@smol" {
+			t.Fatalf("hidden @task remained the default role: %q", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("child did not start")
 	}
 }
 
@@ -104,11 +143,11 @@ func TestAgentDescriptionNamesEveryRolePurposeInAllModes(t *testing.T) {
 			m.mu.Lock()
 			m.settings.ToolDescriptionMode = mode
 			m.mu.Unlock()
-			description := m.toolDescription(false)
+			description := m.toolDescription()
 			if mode == "custom" && !strings.HasPrefix(description, "Custom agent description.") {
 				t.Fatalf("custom mode ignored the authored description: %s", description)
 			}
-			for _, role := range agentRoles {
+			for _, role := range m.agentRoles() {
 				if !strings.Contains(description, role.Name+". "+role.Purpose) {
 					t.Fatalf("%s description omits the purpose of %s: %s", mode, role.Name, description)
 				}
@@ -125,13 +164,13 @@ func TestAgentAcceptsWorkerRoles(t *testing.T) {
 				created <- inv.Params.Model
 				return &fakeChild{send: func(context.Context, string) (string, error) { return "done", nil }}, nil
 			})
-			tool := &Tool{Manager: m, ToolName: "Agent"}
+			tool := &Tool{Manager: m, ToolName: "new_subagent"}
 			args := json.RawMessage(`{"prompt":"inspect","description":"Inspect code","role":"` + role + `","tool":["read"]}`)
 			parameters, err := json.Marshal(tool.Schema().Parameters)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := ai.ValidateToolArgumentsJSON("Agent", parameters, args); err != nil {
+			if _, err := ai.ValidateToolArgumentsJSON("new_subagent", parameters, args); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := tool.Execute(context.Background(), "call", args, nil); err != nil {
@@ -157,10 +196,10 @@ func TestAgentExecuteRejectsUnlistedRoleBeforeSpawn(t *testing.T) {
 				spawned.Store(true)
 				return &fakeChild{send: func(context.Context, string) (string, error) { return "done", nil }}, nil
 			})
-			tool := &Tool{Manager: m, ToolName: "Agent"}
+			tool := &Tool{Manager: m, ToolName: "new_subagent"}
 			_, err := tool.Execute(context.Background(), "call", json.RawMessage(`{"prompt":"inspect","description":"Inspect code","role":"`+role+`","tool":["read"]}`), nil)
 			if err == nil || !strings.Contains(err.Error(), "@task, @smol, @slow") {
-				t.Fatalf("Agent accepted role %s: %v", role, err)
+				t.Fatalf("new_subagent accepted role %s: %v", role, err)
 			}
 			if spawned.Load() {
 				t.Fatalf("role %s reached Spawn", role)
@@ -169,13 +208,13 @@ func TestAgentExecuteRejectsUnlistedRoleBeforeSpawn(t *testing.T) {
 	}
 }
 
-func TestAgentToolAlwaysDetachesAndUsesConfiguredTurnPolicy(t *testing.T) {
+func TestAgentToolHonorsForegroundAndUsesConfiguredTurnPolicy(t *testing.T) {
 	created := make(chan Invocation, 1)
 	m := testManager(t, func(_ context.Context, inv Invocation) (Child, error) {
 		created <- inv
 		return &fakeChild{send: func(context.Context, string) (string, error) { return "done", nil }}, nil
 	})
-	tool := &Tool{Manager: m, ToolName: "Agent"}
+	tool := &Tool{Manager: m, ToolName: "new_subagent"}
 	result, err := tool.Execute(context.Background(), "call", json.RawMessage(`{"prompt":"finish the task","description":"Finish task","role":"@task","tool":["read"],"run_in_background":false,"max_turns":1}`), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -185,7 +224,7 @@ func TestAgentToolAlwaysDetachesAndUsesConfiguredTurnPolicy(t *testing.T) {
 	}
 	select {
 	case got := <-created:
-		if got.Params.Background == nil || !*got.Params.Background || got.Params.MaxTurns != nil {
+		if got.Params.Background == nil || *got.Params.Background || got.Params.MaxTurns != nil {
 			t.Fatalf("tool policy was not enforced: %+v", got.Params)
 		}
 	case <-time.After(time.Second):
@@ -193,21 +232,47 @@ func TestAgentToolAlwaysDetachesAndUsesConfiguredTurnPolicy(t *testing.T) {
 	}
 }
 
-func TestAgentSchemaRejectsMissingRoleOrTools(t *testing.T) {
+func TestAgentToolDefaultFollowsBackgroundSetting(t *testing.T) {
+	created := make(chan Invocation, 1)
+	m := testManager(t, func(_ context.Context, inv Invocation) (Child, error) {
+		created <- inv
+		return &fakeChild{send: func(context.Context, string) (string, error) { return "done", nil }}, nil
+	})
+	m.mu.Lock()
+	m.settings.BackgroundByDefault = false
+	m.mu.Unlock()
+	tool := &Tool{Manager: m, ToolName: "new_subagent"}
+	if _, err := tool.Execute(context.Background(), "call", json.RawMessage(`{"prompt":"finish the task","description":"Finish task","role":"@task"}`), nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-created:
+		if got.Params.Background == nil || *got.Params.Background {
+			t.Fatalf("backgroundByDefault=false was ignored: %+v", got.Params)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("agent was not started")
+	}
+}
+
+func TestAgentSchemaRequiresPromptAndDescription(t *testing.T) {
 	m := New(Host{CWD: t.TempDir(), AgentDir: t.TempDir()})
 	defer m.Close()
-	schema := (&Tool{Manager: m, ToolName: "Agent"}).Schema()
+	schema := (&Tool{Manager: m, ToolName: "new_subagent"}).Schema()
 	parameters, err := json.Marshal(schema.Parameters)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, args := range []string{
-		`{"prompt":"inspect","description":"Inspect code","tool":["read"]}`,
-		`{"prompt":"inspect","description":"Inspect code","role":"@task","tool":[]}`,
+		`{"description":"Inspect code"}`,
+		`{"prompt":"inspect"}`,
 	} {
-		if _, err := ai.ValidateToolArgumentsJSON("Agent", parameters, json.RawMessage(args)); err == nil {
-			t.Fatalf("malformed Agent arguments were accepted: %s", args)
+		if _, err := ai.ValidateToolArgumentsJSON("new_subagent", parameters, json.RawMessage(args)); err == nil {
+			t.Fatalf("malformed new_subagent arguments were accepted: %s", args)
 		}
+	}
+	if _, err := ai.ValidateToolArgumentsJSON("new_subagent", parameters, json.RawMessage(`{"prompt":"inspect","description":"Inspect code"}`)); err != nil {
+		t.Fatalf("minimal new_subagent arguments were rejected: %v", err)
 	}
 }
 

@@ -2,6 +2,8 @@ package coding
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/MichaelKinsy/PiG/agent"
@@ -200,5 +202,52 @@ func TestRoleCycleSharedModel(t *testing.T) {
 		if err != nil || result == nil || s.ActiveModelRole() != want {
 			t.Fatalf("result=%v err=%v role=%s want=%s", result, err, s.ActiveModelRole(), want)
 		}
+	}
+}
+
+func TestRoleSystemPromptReplacesRootPrompt(t *testing.T) {
+	s := roleTestSession(t, nil)
+	if err := s.SettingsManager().UpdateGlobal(func(settings *Settings) {
+		if settings.ModelTags == nil {
+			settings.ModelTags = map[string]modelroles.Tag{}
+		}
+		tag := settings.ModelTags["review"]
+		tag.SetSystemPrompt("You are the review role.")
+		settings.ModelTags["review"] = tag
+	}); err != nil {
+		t.Fatal(err)
+	}
+	complete, err := s.BeginModelChange(context.Background(), s.Model(), "user", ModelMutationOptions{Role: "review"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if complete != nil {
+		complete()
+	}
+	options := s.baseSystemPromptOptions.Load()
+	if options == nil || options.CustomPrompt != "You are the review role." || !options.CustomPromptSet {
+		t.Fatalf("role prompt not applied after role switch: %+v", options)
+	}
+}
+
+func TestRoleSystemPromptReadsPromptFile(t *testing.T) {
+	s := roleTestSession(t, nil)
+	path := filepath.Join(s.CWD(), "research-system.md")
+	if err := os.WriteFile(path, []byte("You are the research role."), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SettingsManager().UpdateGlobal(func(settings *Settings) {
+		if settings.ModelTags == nil {
+			settings.ModelTags = map[string]modelroles.Tag{}
+		}
+		tag := settings.ModelTags["review"]
+		tag.SetSystemPrompt("research-system.md")
+		settings.ModelTags["review"] = tag
+	}); err != nil {
+		t.Fatal(err)
+	}
+	options := s.buildSystemPromptOptions(nil)
+	if options.CustomPrompt != "You are the research role." {
+		t.Fatalf("file prompt = %q", options.CustomPrompt)
 	}
 }

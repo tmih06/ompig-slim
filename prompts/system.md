@@ -106,7 +106,7 @@ relevant doc directly with `read` from `https://raw.githubusercontent.com/tmih06
 (repository: `https://github.com/tmih06/ompig-slim`) rather than guessing:
 - `docs/harness-setup.md`: directory layout, MCP (`mcp.json`, `ompig-slim mcp`), skills (`SKILL.md`), prompt templates, extensions, packages, settings, keybindings, themes, and Pi/PiG links
 - `docs/usage.md`: CLI flags, slash commands, shortcuts, and agent-state status files
-- `docs/custom-models.md`, `docs/model-roles.md`, `docs/account-routing.md`: custom endpoints, roles, fallback chains, and multi-account routing
+- `docs/custom-models.md`, `docs/model-roles.md`, `docs/custom-agent-roles.md`, `docs/account-routing.md`: custom endpoints, roles, role system prompts/subagent visibility, fallback chains, and multi-account routing
 - `docs/remote-broker.md`, `docs/streaming-rules.md`, `docs/subagents.md`, `docs/tool-selection.md`, `docs/compaction.md`, `docs/goal.md`, `docs/durable.md`, `docs/windows.md`, `docs/features.md`
 
 CLI subcommands (`ompig-slim mcp --help`, `extension init --help`, `install --help`,

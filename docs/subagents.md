@@ -1,6 +1,6 @@
 # Subagents
 
-Subagents are built in but off by default. The `Agent` tool (with
+Subagents are built in but off by default. The `new_subagent` tool (with
 `get_subagent_result` and `steer_subagent`), the Agent Hub, and the footer
 tree appear only when enabled.
 
@@ -36,9 +36,8 @@ subagents and keeps every other default. A project can still opt out with
 `"enabled": false` in its own `.pi/subagents.json`.
 
 `enabled` is the only gate. When it is true the session registers the
-`Agent`, `get_subagent_result`, and `steer_subagent` tools (plus `Workflow`
-when workflows are enabled); there is no CLI flag or environment variable
-that forces them off.
+`new_subagent`, `get_subagent_result`, and `steer_subagent` tools; there is no
+CLI flag or environment variable that forces them off.
 
 ## Settings reference
 
@@ -62,9 +61,8 @@ Ranges are clamped or reset to the default when out of range.
 | `widgetMode` | `background` | Which children the footer tree lists: `all`, `background`, `off` |
 | `outputTranscript` | `true` | Write child transcripts into the session directory |
 | `worktreeIsolation` | `true` | `isolated` children work in a git worktree |
-| `workflowsEnabled` | `true` | Built-in `Workflow` tool; auto-disabled when another extension provides one unless set explicitly |
 | `fallbackSubagent` | unset | Agent type used when a requested type is unknown; `"none"` disables the fallback |
-| `toolDescriptionMode` | `compact` | `Agent` tool description size: `full`, `compact`, `custom` |
+| `toolDescriptionMode` | `compact` | `new_subagent` tool description size: `full`, `compact`, `custom` |
 | `reportUsage` | `false` | Report child token usage events |
 | `showCost`, `showModel` | `false` | Extra columns in agent rows |
 
@@ -74,8 +72,10 @@ is ignored.
 
 ## Agent types
 
-The `Agent` tool's built-in roles are `@task`, `@smol`, and `@slow`
-([model roles](model-roles.md#subagent-roles-and-tools)); an anonymous
+The `new_subagent` tool exposes `@task`, `@smol`, and `@slow` by default, plus
+custom roles tagged `subagent: true`
+([model roles](model-roles.md#subagent-roles-and-tools)). `role` is optional
+and uses `@task` when visible, otherwise the first visible role; an anonymous
 invocation needs no agent file at all. Custom types are Markdown files with
 YAML frontmatter, discovered in this order — later files replace earlier
 ones with the same `name`, so project types win over global ones:
@@ -109,6 +109,19 @@ extends the inherited parent prompt inside `<agent_instructions>`; `replace`
 = body is the system prompt, with only environment scaffolding added),
 `enabled` (`false` hides the type). Unknown or disabled types fall back to
 `fallbackSubagent` when configured.
+
+## Codemode orchestration
+
+There is no model-facing `SubagentWorkflow` tool. Workflow-shaped fan-out,
+branching, retries, and fan-in belong in `codemode`: scripts call
+`tools.new_subagent(...)` directly, pass `run_in_background: false` when the
+script needs the exact result before continuing, use `Promise.all` for
+independent branches, and return one compact result. The tool description shown
+to the model contains the same contract and a JavaScript example.
+
+A direct foreground `new_subagent` call is still available when one child is
+enough. Root `get_subagent_result` intentionally does not wait for completion;
+use foreground children inside `codemode` for deterministic orchestration.
 
 ## Mentions
 
@@ -162,7 +175,7 @@ answer as an empty success.
 
 Cancelling the parent's own wait is the parent's cancellation. It does not
 change the child, does not report an outcome, and does not resubmit work. A
-foreground `Agent` call that is cancelled hands off to the background instead.
+foreground `new_subagent` call that is cancelled hands off to the background instead.
 
 ## Retrieval
 
@@ -204,7 +217,7 @@ The tool details carry the same facts for a caller that reads structure:
 `error` holds the failure message when it differs from the result text, which
 keeps the existing duplicate-error suppression.
 
-An incomplete child returns an error result, on both the `Agent` launch path and
+An incomplete child returns an error result, on both the `new_subagent` launch path and
 retrieval, so a `failed`, `canceled`, or `exhausted` child reads as a failure in
 the tool result itself and not only in its text.
 

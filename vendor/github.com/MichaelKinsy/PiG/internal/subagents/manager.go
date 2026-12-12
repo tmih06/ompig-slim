@@ -20,6 +20,7 @@ import (
 
 	"github.com/MichaelKinsy/PiG/agent"
 	"github.com/MichaelKinsy/PiG/ai"
+	"github.com/MichaelKinsy/PiG/internal/modelroles"
 )
 
 type Child interface {
@@ -52,6 +53,7 @@ type Host struct {
 	ParentRunning                        func() bool
 	Subscribe                            func(func(agent.AgentEvent)) func()
 	InstalledPackages                    func() []PackageRoot
+	RoleConfig                           func() modelroles.Config
 }
 
 // Mention starts an off-screen orchestration clone in model mode; direct mode
@@ -442,17 +444,6 @@ func (m *Manager) emit(name string, payload any) {
 	}
 	if m.host.Event != nil {
 		m.host.Event(name, payload)
-	}
-}
-
-// DisableConflictingWorkflows stands down when another orchestrator is installed.
-func (m *Manager) DisableConflictingWorkflows() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.settings.WorkflowsEnabled = false
-	warning := "Built-in workflows disabled: another extension provides Workflow or SubagentWorkflow. Set workflowsEnabled explicitly to override."
-	if !slices.Contains(m.warnings, warning) {
-		m.warnings = append(m.warnings, warning)
 	}
 }
 

@@ -279,7 +279,7 @@ class ModelServer(http.server.BaseHTTPRequestHandler):
                 args = {"prompt": "Think through the fixture.", "description": "Inspect live thought stream",
                         "role": "@slow", "tool": ["read"], "name": "named-ui-worker"}
                 self.chunk({"role": "assistant", "tool_calls": [{"index": 0, "id": "ui-agent",
-                    "type": "function", "function": {"name": "Agent", "arguments": json.dumps(args)}}]})
+                    "type": "function", "function": {"name": "new_subagent", "arguments": json.dumps(args)}}]})
                 self.chunk({}, "tool_calls")
             else:
                 self.chunk({"role": "assistant", "content": "PARENT_UI_READY. Should I continue?"})

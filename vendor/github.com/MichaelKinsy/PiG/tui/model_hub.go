@@ -28,6 +28,7 @@ type ModelHubConfig struct {
 	AssignAsync       func(role, selector, scope string, finish func(error))
 	Fallback          func(key string, chain []string, scope string) error
 	Cycle             func(order []string, scope string) error
+	Subagent          func(role string, enabled bool, scope string) error
 	Login             func(provider string)
 	ScopeChanged      func(provider string)
 	Refresh           func(provider string, force bool, finish func([]ModelSelectorItem, []ModelSelectorItem, error))
@@ -1020,6 +1021,9 @@ func (h *ModelHub) roleAction(data string) {
 	if MatchesKeyID(data, "shift+d") {
 		data = "D"
 	}
+	if MatchesKeyID(data, "shift+s") {
+		data = "S"
+	}
 	row := h.rows[h.cursor]
 	switch data {
 	case "n":
@@ -1076,6 +1080,11 @@ func (h *ModelHub) roleAction(data string) {
 				order[index], order[next] = order[next], order[index]
 				h.result(h.cfg.Cycle(order, "global"))
 			}
+		}
+	case "S":
+		if row.kind == "role" && h.cfg.Subagent != nil {
+			enabled := !slices.Contains(h.config.SubagentRoles(), row.key)
+			h.result(h.cfg.Subagent(row.key, enabled, h.selectedScope(row.key)))
 		}
 	case "D":
 		if row.kind == "role" {
@@ -1520,8 +1529,8 @@ func (h *ModelHub) footer(width int) string {
 			deletion = "D delete role"
 		}
 		return fg(th.Dim, hintLine(width,
-			[]string{"↑/↓ rows", "⏎ pick", "f fallback", "x clear", deletion, thinking, compaction, "@ role", "c cycle", "[/] reorder", "n new"},
-			deletion, thinking, compaction, "@ role"))
+			[]string{"↑/↓ rows", "⏎ pick", "f fallback", "x clear", deletion, thinking, compaction, "@ role", "c cycle", "S subagent", "[/] reorder", "n new"},
+			"[/] reorder", deletion, thinking, compaction, "@ role"))
 	}
 	entry := h.entries[h.side]
 	if entry.locked {
@@ -1726,6 +1735,12 @@ func (h *ModelHub) roleBody(width, height int) []string {
 			}
 			line = " " + cursor + " " + dot + " " + tagStyled + "  " + value
 			right := effort
+			if slices.Contains(h.config.SubagentRoles(), row.key) {
+				if right != "" {
+					right += "  "
+				}
+				right += fg(th.Success, "subagent")
+			}
 			if index := slices.Index(h.config.Order(), row.key); index >= 0 {
 				if right != "" {
 					right += "  "

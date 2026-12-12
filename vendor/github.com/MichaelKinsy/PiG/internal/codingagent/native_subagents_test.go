@@ -577,8 +577,8 @@ func TestObserverMouseAndComposerStayLocal(t *testing.T) {
 func TestAgentCardStaysMinimal(t *testing.T) {
 	m, _ := observerFixture(t)
 	args := json.RawMessage(`{"role":"@default","tool":["read"],"description":"Run sleep loop one"}`)
-	card := tui.NewToolExecutionComponent("Agent", "minimal", args, tui.ToolExecutionOptions{}, nil, nil, "")
-	m.bindToolCard(card, "minimal", "Agent", args)
+	card := tui.NewToolExecutionComponent("new_subagent", "minimal", args, tui.ToolExecutionOptions{}, nil, nil, "")
+	m.bindToolCard(card, "minimal", "new_subagent", args)
 	assertMinimal := func(background string) {
 		t.Helper()
 		var content []string
@@ -591,7 +591,7 @@ func TestAgentCardStaysMinimal(t *testing.T) {
 				content = append(content, clean)
 			}
 		}
-		if len(content) != 1 || content[0] != "Agent  Run sleep loop one" {
+		if len(content) != 1 || content[0] != "New Subagent  Run sleep loop one" {
 			t.Fatalf("expected one descriptive line, got %q", content)
 		}
 	}

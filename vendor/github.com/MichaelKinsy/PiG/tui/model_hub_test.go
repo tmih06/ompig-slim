@@ -557,3 +557,32 @@ func TestModelHubMatchCounts(t *testing.T) {
 	h.browser.SetQuery("alp")
 	assertCount(h.Render(140), "Recently used", 1)
 }
+
+func TestModelHubTogglesSubagentRole(t *testing.T) {
+	h, c, _ := hubFixture()
+	c.ModelRoles["research"] = "p/a"
+	h.cfg.Subagent = func(role string, enabled bool, scope string) error {
+		if c.ModelTags == nil {
+			c.ModelTags = map[string]modelroles.Tag{}
+		}
+		tag := c.ModelTags[role]
+		tag.SetSubagent(enabled)
+		c.ModelTags[role] = tag
+		return nil
+	}
+	h.reload()
+	openRoles(h)
+	index := slices.IndexFunc(h.rows, func(row hubRoleRow) bool { return row.key == "research" })
+	if index < 0 {
+		t.Fatalf("research row missing: %+v", h.rows)
+	}
+	h.cursor = index
+	h.HandleInput("S")
+	if !c.ModelTags["research"].Subagent {
+		t.Fatalf("S did not enable research: %+v", c.ModelTags["research"])
+	}
+	h.HandleInput("S")
+	if c.ModelTags["research"].Subagent {
+		t.Fatalf("second S did not disable research: %+v", c.ModelTags["research"])
+	}
+}

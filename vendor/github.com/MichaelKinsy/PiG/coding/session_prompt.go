@@ -153,6 +153,12 @@ func (s *Session) buildSystemPromptOptions(toolNames []string) *extension.BuildS
 			options.CustomPrompt = *baseline
 		}
 	}
+	if role := s.ActiveModelRole(); role != "" && !s.subagentChild {
+		if custom, ok := roleSystemPrompt(s.SettingsManager().Get().Config, role, s.CWD()); ok {
+			options.CustomPrompt = custom
+			options.CustomPromptSet = true
+		}
+	}
 	return new(extension.NormalizeBuildSystemPromptOptions(*options))
 }
 

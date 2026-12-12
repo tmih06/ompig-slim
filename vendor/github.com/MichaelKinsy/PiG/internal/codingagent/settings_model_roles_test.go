@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/MichaelKinsy/PiG/internal/modelroles"
@@ -219,5 +220,30 @@ func TestModelRolesCustomOrder(t *testing.T) {
 	}
 	if got := sm.ModelRoleCycle(); got == nil || len(got) != 0 {
 		t.Fatal("empty cycle must disable cycling", got)
+	}
+}
+
+func TestSetModelRoleSubagentRoundTripsFalse(t *testing.T) {
+	sm := NewInMemorySettingsManager(Settings{})
+	if err := sm.SetModelRoleSubagent("research", true, "project"); err != nil {
+		t.Fatal(err)
+	}
+	if err := sm.SetModelRoleSubagent("research", false, "project"); err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(sm.GetProjectSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var restored Settings
+	if err := json.Unmarshal(data, &restored); err != nil {
+		t.Fatal(err)
+	}
+	tag := restored.ModelTags["research"]
+	if tag.Subagent {
+		t.Fatalf("false subagent bit lost: %s", data)
+	}
+	if got := (modelroles.Config{ModelTags: map[string]modelroles.Tag{"research": tag}}).SubagentRoles(); slices.Contains(got, "research") {
+		t.Fatalf("research remains visible: %v", got)
 	}
 }

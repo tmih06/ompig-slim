@@ -13,7 +13,7 @@ Goal: lower total expected spend while preserving task quality, caching, and use
 | Identical result/error strings could be injected twice. | Omit duplicate error text in tool results and notifications; distinct errors remain visible. | `TestAgentResultDoesNotDuplicateIdenticalErrors` |
 | Agent/workflow manuals were included in model-facing tool descriptions on every request. | Compact descriptions by default, retaining API contracts, restrictions, local verification, and resume guidance. Full/custom descriptions remain explicit options. | `TestCostDefaultsAndCompactToolDescriptions` |
 
-For the built-in types, rendered Agent description size is **6,338 → 1,602 bytes**, and SubagentWorkflow is **20,846 → 3,243 bytes**. These are description bytes, not tokenizer counts, total request sizes, or measured dollar savings. Custom agent definitions change these sizes. Existing `toolDescriptionMode: "full"` settings remain respected.
+For the built-in types, rendered `new_subagent` description size is **4,532 → 1,598 bytes** (full → compact). The separate multi-thousand-byte workflow manual no longer ships because deterministic fan-out is documented as a compact `codemode` contract instead. These are description bytes, not tokenizer counts, total request sizes, or measured dollar savings. Custom agent definitions change these sizes. Existing `toolDescriptionMode: "full"` settings remain respected.
 
 ## Preserved because it can save money
 

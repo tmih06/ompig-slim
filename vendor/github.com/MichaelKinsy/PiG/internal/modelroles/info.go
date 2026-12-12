@@ -6,6 +6,8 @@ type Info struct {
 	Tag, Name, Color string
 	Kind             bool
 	Hidden           bool
+	Subagent         bool
+	SystemPrompt     string
 }
 
 // RoleInfo is the shared display metadata for built-in and user-defined roles.
@@ -55,6 +57,8 @@ func (c Config) RoleInfo(role string) Info {
 			info.Color = tag.Color
 		}
 		info.Hidden = tag.Hidden
+		info.Subagent = tag.Subagent
+		info.SystemPrompt = tag.SystemPrompt
 	}
 	return info
 }

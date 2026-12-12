@@ -1,10 +1,10 @@
-Launch an autonomous agent for complex, multi-step tasks. Prefer direct tools for known paths, searches, parsing, and tests; do not delegate mechanical work.
-
-Use one of the listed agent roles matching the work, and provide a nonempty list of tool names the child may use.
+Launch an autonomous subagent for complex, multi-step work. Prefer direct tools for known paths, searches, parsing, and tests; do not delegate mechanical work.
 
 Notes:
-- description: 3-5 words (shown in UI). Prompts must be self-contained — the agent has not seen this conversation.
-- Parallel work: one message, multiple Agent calls — they run concurrently.
-- Subagents run in the background by default; you'll be notified when one completes. Pass run_in_background: false only when your very next action depends on the result and nothing else could usefully happen while it runs. Never fabricate or predict a pending agent's results — if the user asks before the notification arrives, say it's still running.
-- Results are not shown to the user; summarize relevant findings. Verify claimed code changes with local diff/tests, not another agent.
-- resume continues a previous agent by ID; steer_subagent messages a running one.{{isolationCompactGuideline}}
+- description: 3-5 words (shown in UI). Prompts must be self-contained — the subagent has not seen this conversation.
+- role is optional; `@task` applies when visible, otherwise the first visible role. Choose a listed role matching the work. tool is optional; omit it for the normal coding tools.
+- Parallel direct work: one message, multiple `new_subagent` calls.
+- Workflow-like fan-out/fan-in belongs in `codemode`: call `tools.new_subagent` with `run_in_background:false`, use `Promise.all` for independent branches, and return the combined result.
+- When `run_in_background` is omitted, the configured default applies; background completion arrives automatically. Never fabricate or predict pending results.
+- Results are not shown to the user; summarize relevant findings. Verify claimed code changes with local diff/tests, not another subagent.
+- resume continues a previous subagent by ID; steer_subagent messages a running one.{{isolationCompactGuideline}}
