@@ -97,6 +97,26 @@ func rollbackCreatedGoal(tracker *goal.Tracker, cause error) error {
 	return cause
 }
 
+// ensureGoalToolActive puts the native control surface in the model's active
+// loadout for the duration of this session. A user can still remove it later;
+// starting or resuming an autonomous objective is itself an explicit request
+// for that control surface.
+func ensureGoalToolActive(ctx context.Context) error {
+	extCtx := extension.FromContext(ctx)
+	if extCtx == nil {
+		return errors.New("goal command context is unavailable")
+	}
+	active := extCtx.GetActiveTools()
+	if slices.Contains(active, "goal") {
+		return nil
+	}
+	extCtx.SetActiveTools(append(slices.Clone(active), "goal"))
+	if !slices.Contains(extCtx.GetActiveTools(), "goal") {
+		return errors.New("the goal tool is unavailable in this session")
+	}
+	return nil
+}
+
 func handleGoalCommand(ctx context.Context, args string, resolveTracker func(context.Context) *goal.Tracker) error {
 	command, err := parseGoalCommand(args)
 	if err != nil {
@@ -105,6 +125,9 @@ func handleGoalCommand(ctx context.Context, args string, resolveTracker func(con
 	}
 	tracker := resolveTracker(ctx)
 	start := func(objective string) error {
+		if err := ensureGoalToolActive(ctx); err != nil {
+			return err
+		}
 		if err := tracker.Create(objective); err != nil {
 			return err
 		}
@@ -134,6 +157,9 @@ func handleGoalCommand(ctx context.Context, args string, resolveTracker func(con
 		updateGoalWidget(ctx, tracker.Get())
 		notify(ctx, "Goal paused.", "info")
 	case goalOpResume:
+		if err := ensureGoalToolActive(ctx); err != nil {
+			return err
+		}
 		if err := resumeGoal(tracker, func(objective string) error {
 			commandContext := extension.CommandContextFromContext(ctx)
 			if commandContext == nil {

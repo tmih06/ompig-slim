@@ -2,12 +2,36 @@ package goalext
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"ompig-slim/internal/goal"
 )
+
+// TestGoalStartActivatesOmittedGoalTool covers a session whose defaultTools
+// list omits goal: the explicit /goal start still gives the model the control
+// surface needed to complete, pause, or block that goal.
+func TestGoalStartActivatesOmittedGoalTool(t *testing.T) {
+	g := newGoalSessionWithDefaultTools(t, []string{"read"})
+	if slices.Contains(g.session.ActiveToolNames(), "goal") {
+		t.Fatal("fixture precondition failed: goal started active")
+	}
+	turn := g.run("/goal set finish the fixture")
+	g.model.answer(5 * time.Second)
+	g.wait(t, turn)
+	if !slices.Contains(g.session.ActiveToolNames(), "goal") {
+		t.Fatalf("goal was not activated: %v", g.session.ActiveToolNames())
+	}
+	if requests := g.model.snapshot(); len(requests) == 0 || !strings.Contains(requests[0], `"name":"goal"`) {
+		t.Fatalf("first goal turn did not offer the goal tool: %v", requests)
+	}
+	if got := string(g.status(t)); got != "active" {
+		t.Fatalf("goal status = %q, want active", got)
+	}
+	g.session.RequestAbort()
+}
 
 // TestInterruptDuringContinuationStartsNoFurtherTurn covers the interruption box
 // of #76: a control that lands while a goal continuation turn is running leaves
