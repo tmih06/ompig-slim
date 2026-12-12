@@ -22,20 +22,21 @@
 | | **ompig-slim** | [omp](https://github.com/can1357/oh-my-pi) | [pi](https://github.com/earendil-works/pi) |
 |---|:--|:--|:--|
 | Runtime | one Go binary | Bun + JS + native addon | Node + JS |
-| Startup, median | **121 ms** | 2,056 ms | 1,135 ms |
-| Turn, median | **21 ms** | 41 ms | 36 ms |
-| Peak RSS | **178 MiB** | 502 MiB | 439 MiB |
-| Installed | **75 MB** | 422 MB | 238 MB |
+| Startup, median | **49 ms** | 1,289 ms | 564 ms |
+| Turn, median | 39 ms | 25 ms | **21 ms** |
+| Peak RSS | **192 MiB** | 862 MiB | 459 MiB |
+| Installed | **84 MB** | 475 MB | 249 MB |
 | Config | `~/.pi/agent`, `.pi` | `~/.omp/agent`, `.omp` | `~/.pi/agent`, `.pi` |
 | Extensions | TS, Go, Rust, Python, Lisp | TypeScript | TypeScript |
 | `todo`, `web_search` | built in | built in | — |
 | Subagents, Agent Hub | opt-in | built in | — |
 | LSP, debugger | — | built in | — |
 
-<sub>Five 120-turn sessions plus five 12-turn resumes, isolated local mode (no remote broker), Linux arm64, 4 vCPUs, synthetic loopback model.
+<sub>Five 120-turn sessions plus five 12-turn resumes, isolated local mode (no remote broker), Linux x86-64, 8 vCPUs, synthetic loopback model.
 Startup/turn/RSS are long-session medians; "installed" adds entrypoint, dependencies, and interpreter.
-Baselines: omp 18.18.0, pi 1.5.2. Measures harness overhead, not model quality; feature rows describe
-shipped code, not defaults. Details: [benchmarks/COMPARISON.md](benchmarks/COMPARISON.md).</sub>
+Baselines: omp 19.5.0, pi 1.9.1. Measures harness overhead, not model quality; feature rows describe
+shipped code, not defaults. In a separate five-repetition, 30-task live Muse Ember max comparison,
+each harness passed 149/150 trials. Details: [benchmarks/COMPARISON.md](benchmarks/COMPARISON.md).</sub>
 
 ## Install
 

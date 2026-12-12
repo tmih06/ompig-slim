@@ -7,6 +7,7 @@ import json
 import os
 import pathlib
 import queue
+import socket
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,7 @@ import unittest
 from unittest import mock
 
 import benchmark
+import omp_daemon
 
 
 class BenchmarkTests(unittest.TestCase):
@@ -35,8 +37,41 @@ class BenchmarkTests(unittest.TestCase):
             self.assertNotIn("OMPIG_BROKER_URL", env)
             self.assertNotIn("OMPIG_BROKER_TOKEN", env)
             self.assertEqual(env["PI_HOME"], str(root))
+            self.assertEqual(env["OMP_DAEMON_DIR"], str(root / "omp-daemon"))
             for key in ("PI_CODING_AGENT_DIR", "PIG_CODING_AGENT_DIR", "OMPIG_SLIM_CODING_AGENT_DIR"):
                 self.assertEqual(env[key], str(root / "agent"))
+
+    @unittest.skipUnless(os.name == "posix", "OMP daemon control uses a Unix socket")
+    def test_omp_daemon_shutdown_uses_isolated_socket_and_token(self):
+        """The benchmark must explicitly retire the breakaway OMP daemon it launched."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            daemon_dir = root / "omp-daemon"
+            daemon_dir.mkdir()
+            endpoint = daemon_dir / "daemon.sock"
+            (daemon_dir / "token").write_text("test-token\n")
+            server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            server.bind(str(endpoint))
+            server.listen(1)
+            received = []
+
+            def serve():
+                connection, _ = server.accept()
+                with connection:
+                    stream = connection.makefile("r", encoding="utf-8", newline="\n")
+                    hello = json.loads(stream.readline())
+                    connection.sendall((json.dumps({"v": 1, "daemon": {}}) + "\n").encode())
+                    request = json.loads(stream.readline())
+                    received.append((hello["token"], request))
+                    connection.sendall((json.dumps({"id": "shutdown", "ok": True}) + "\n").encode())
+                server.close()
+
+            thread = threading.Thread(target=serve, daemon=True)
+            thread.start()
+            omp_daemon.shutdown(root, timeout=0.1)
+            thread.join(timeout=2)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(received, [("test-token", {"id": "shutdown", "op": "shutdown"})])
 
     def test_profiling_rejects_mixed_implementations(self):
         """Instrumented native timings must never look like a fair CLI comparison."""

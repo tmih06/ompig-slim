@@ -33,7 +33,8 @@
           "type": "tool_use",
           "tools": [
             "bash",
-            "codemode"
+            "codemode",
+            "eval"
           ],
           "args_regex": "unittest|test_generator",
           "require_success": true,

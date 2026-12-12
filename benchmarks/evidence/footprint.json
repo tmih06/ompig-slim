@@ -1,62 +1,62 @@
 {
-  "measured": "2026-11-12",
-  "host": "Linux arm64, 4 CPUs; Node 24.18.0; Bun 1.4.4; Go 1.27.3",
-  "method": "python3 scripts/benchmark.py --slim bin/ompig-slim --runs 5 --warmups 1 --turns 120 --resume-turns 12",
-  "note": "Raw bytes are summed over regular files, skipping symlinks and deduplicating resolved paths. gzip is one stream at level 6 over sorted paths. Runtime is the interpreter executable (bun or node). Shared system libraries are excluded. ompig-slim entry is the 0.1.5 development build in this checkout, not a release archive.",
+  "compression_alternatives": {
+    "external_strip_recovered_bytes": 17111,
+    "note": "Historical pre-optimization compression experiment.",
+    "xz_9_bytes": 24690828,
+    "zstd_19_bytes": 27396204
+  },
   "footprint": {
+    "omp": {
+      "entry_bytes": 21339161,
+      "entry_gzip_bytes": 7548788,
+      "installed_gzip": 111595723,
+      "installed_raw": 346378090,
+      "runtime_bytes": 107308936,
+      "runtime_gzip_bytes": 51794221,
+      "total_bytes": 475026187,
+      "total_gzip_bytes": 170938732
+    },
     "ompig-slim": {
-      "entry_bytes": 74776839,
-      "entry_gzip_bytes": 32553561,
-      "installed_raw": 0,
+      "entry_bytes": 83767559,
+      "entry_gzip_bytes": 36189840,
       "installed_gzip": 0,
+      "installed_raw": 0,
       "runtime_bytes": 0,
       "runtime_gzip_bytes": 0,
-      "total_bytes": 74776839,
-      "total_gzip_bytes": 32553561
-    },
-    "omp": {
-      "entry_bytes": 18601469,
-      "entry_gzip_bytes": 6404768,
-      "installed_raw": 296266075,
-      "installed_gzip": 85467211,
-      "runtime_bytes": 107339768,
-      "runtime_gzip_bytes": 51644283,
-      "total_bytes": 422207312,
-      "total_gzip_bytes": 143516262
+      "total_bytes": 83767559,
+      "total_gzip_bytes": 36189840
     },
     "pi": {
       "entry_bytes": 169,
       "entry_gzip_bytes": 148,
-      "installed_raw": 115934602,
-      "installed_gzip": 24435944,
-      "runtime_bytes": 121723800,
-      "runtime_gzip_bytes": 43845646,
-      "total_bytes": 237658571,
-      "total_gzip_bytes": 68281738
+      "installed_gzip": 26078462,
+      "installed_raw": 125621590,
+      "runtime_bytes": 123655872,
+      "runtime_gzip_bytes": 44151111,
+      "total_bytes": 249277631,
+      "total_gzip_bytes": 70229721
     }
   },
+  "host": "Linux x86-64, 8 CPUs, 31.3 GiB RAM; Node 24.18.0; Bun 1.4.4; Go 1.27.5",
+  "measured": "2026-12-11",
+  "method": "python3 scripts/benchmark.py --slim bin/ompig-slim --runs 5 --warmups 1 --turns 120 --resume-turns 12",
   "native_release": {
     "archive": "ompig-slim-linux-x64.tar.gz",
     "archive_bytes": 35092196,
     "binary_bytes": 80150688,
-    "payload_bytes_with_licenses": 80490824,
-    "note": "Cross-compiled linux/amd64 archive produced locally by VERSION=0.1.5 bash scripts/build-binaries.sh --platform linux-x64; the arm64 development build above is 74645767 bytes. Historical pre-optimization artifact; not rebuilt for this local-mode optimization."
+    "note": "Historical pre-optimization cross-compiled linux/amd64 archive produced locally by VERSION=0.1.5 bash scripts/build-binaries.sh --platform linux-x64; not rebuilt for the current source or measured host.",
+    "payload_bytes_with_licenses": 80490824
   },
+  "note": "Raw bytes are summed over regular files, skipping symlinks and deduplicating resolved paths. gzip is one stream at level 6 over sorted paths. Runtime is the interpreter executable (bun or node). Shared system libraries are excluded. ompig-slim entry is the 0.3.1 development build in this checkout, not a release archive.",
   "stripped_binary_sections": {
-    "unstripped_bytes": 100969552,
+    "data": 1406210,
+    "go_type": 6055888,
+    "gopclntab": 21178557,
+    "noptrdata": 3027905,
+    "note": "Historical pre-optimization sections; distribution sizes above describe the optimized build.",
+    "rodata": 16041945,
     "stripped_bytes": 74645767,
     "text": 26860660,
-    "gopclntab": 21178557,
-    "rodata": 16041945,
-    "go_type": 6055888,
-    "noptrdata": 3027905,
-    "data": 1406210,
-    "note": "Historical pre-optimization sections; distribution sizes above describe the optimized build."
-  },
-  "compression_alternatives": {
-    "xz_9_bytes": 24690828,
-    "zstd_19_bytes": 27396204,
-    "external_strip_recovered_bytes": 17111,
-    "note": "Historical pre-optimization compression experiment."
+    "unstripped_bytes": 100969552
   }
 }

@@ -2,10 +2,6 @@
   "name": "ompig-benchmark-omp",
   "private": true,
   "dependencies": {
-    "@oh-my-pi/pi-coding-agent": "18.18.0"
-  },
-  "overrides": {
-    "puppeteer-core": "25.17.0",
-    "ws": "8.23.1"
+    "@oh-my-pi/pi-coding-agent": "19.5.0"
   }
 }

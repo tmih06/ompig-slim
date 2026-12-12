@@ -6,6 +6,7 @@ between implementations; the fixture server and sampler are outside the measured
 process tree. Failures invalidate a run rather than producing a fast result.
 """
 import argparse
+import contextlib
 import gzip
 import hashlib
 import http.server
@@ -24,6 +25,8 @@ import threading
 import time
 import tempfile
 import zlib
+
+import omp_daemon
 
 
 class Fixture(http.server.BaseHTTPRequestHandler):
@@ -142,6 +145,18 @@ def tree_sample(pid):
     return totals
 
 
+@contextlib.contextmanager
+def temporary_run_root(name):
+    """Create a run directory and do not delete it while an isolated daemon still serves it."""
+    with tempfile.TemporaryDirectory(prefix="cli-bench-") as directory:
+        root = pathlib.Path(directory)
+        try:
+            yield root
+        finally:
+            if name == "omp":
+                omp_daemon.shutdown(root)
+
+
 def isolated_env(root, agent):
     """Allowlist environment variables so credentials and real profiles cannot leak."""
     env = {k: os.environ[k] for k in ("PATH", "LANG", "LC_ALL", "TERM", "SystemRoot") if k in os.environ}
@@ -150,6 +165,7 @@ def isolated_env(root, agent):
                PI_CODING_AGENT_DIR=str(agent), PIG_CODING_AGENT_DIR=str(agent),
                OMPIG_SLIM_CODING_AGENT_DIR=str(agent), OMP_CODING_AGENT_DIR=str(agent),
                PI_HOME=str(root), PIG_HOME=str(root), PI_OFFLINE="1",
+               OMP_DAEMON_DIR=str(root / "omp-daemon"),
                PI_SKIP_VERSION_CHECK="1", PI_TELEMETRY="0", NO_COLOR="1")
     (root / "tmp").mkdir(exist_ok=True)
     return env
@@ -454,8 +470,7 @@ def main():
             command = commands[name]
             entry = pathlib.Path(command[-1])
             data = entry.read_bytes()
-            with tempfile.TemporaryDirectory(prefix="cli-version-") as directory:
-                root = pathlib.Path(directory)
+            with temporary_run_root(name) as root:
                 version_env = isolated_env(root, root / "agent")
                 if name == "ompig-slim":
                     version_env["PIG_VERSION_FORMAT"] = "harness"
@@ -482,8 +497,7 @@ def main():
             report["order"].append(dict(repetition=repetition, implementations=order))
             for name in order:
                 print(f"{name}: {'warmup' if repetition < 0 else 'run'} {repetition}", flush=True)
-                with tempfile.TemporaryDirectory(prefix="cli-bench-") as directory:
-                    root = pathlib.Path(directory)
+                with temporary_run_root(name) as root:
                     agent = prepare(root, server.server_port, args.answer_bytes)
                     env = isolated_env(root, agent)
                     server.project = root / "project"

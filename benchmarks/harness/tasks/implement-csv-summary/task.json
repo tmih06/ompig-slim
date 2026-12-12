@@ -60,11 +60,11 @@
           "type": "tool_use",
           "tools": [
             "bash",
-            "codemode"
+            "codemode",
+            "eval"
           ],
           "args_regex": "summary\\.py",
-          "require_success": true,
-          "output_regex": "\"exit_code\"\\s*:\\s*0"
+          "require_success": true
         }
       ]
     }
