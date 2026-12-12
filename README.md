@@ -108,7 +108,7 @@ load the worker tools.
 - **Extensions:** TS, Go, Rust, Python, and Lisp; the [Herdr](https://herdr.dev) adapter is installable
 - **Sessions:** [pre-compaction scrollback, idle countdowns, and checkpoint details](docs/compaction.md)
 - **State:** Pi layout (`~/.pi/agent`, `.pi`), so existing sessions carry over
-- **Themes:** `system`/`dark`/`light` built in, [100 optional palettes](themes/README.md)
+- **Themes:** `system`/`dark`/`light` built in, [101 optional palettes](themes/README.md), and opt-in [Nerd Font icons](themes/README.md#nerd-font-icons)
 
 Details: [features](docs/features.md). Codemode and other tools run with your user permissions and are not an
 OS sandbox. Credentials live unencrypted in local SQLite or the configured broker's vault.

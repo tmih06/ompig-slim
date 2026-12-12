@@ -29,6 +29,8 @@ type AutocompleteItem struct {
 	Value       string // text inserted at cursor on accept
 	Label       string // displayed primary text
 	Description string // optional secondary text (dim)
+	filePath    string
+	fileDir     bool
 }
 
 // AutocompleteSuggestions is the provider return shape. Prefix is the

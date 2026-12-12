@@ -41,22 +41,34 @@ func (c *fileMentionCard) Render(width int) []string {
 	pad := max(0, min(c.outputPad, max(0, width-1)))
 	indent := strings.Repeat(" ", pad)
 	theme := tui.ActiveTheme()
+	symbols := tui.SymbolsForWidth(width)
 	rows := make([]string, 0, len(c.mentions))
 	for i, mention := range c.mentions {
-		branch := "├─ "
+		branch := symbols.Symbol("tree.branch") + " "
 		if i == len(c.mentions)-1 {
-			branch = "└─ "
+			branch = symbols.Symbol("tree.last") + " "
 		}
 		detail := fileMentionDetail(mention)
 		// The path comes from the user's prompt, so it can carry ANSI escapes or
 		// newlines. SanitizeDisplayLine strips terminal sequences and control
 		// characters and collapses whitespace, keeping every mention one row: the
 		// tree rail and this card's row accounting both assume it.
+		icon := ""
+		if symbols.Preset() == tui.SymbolPresetNerdFont {
+			glyph := symbols.FileIcon(mention.Path)
+			if mention.IsDirectory {
+				glyph = symbols.Icon("folder")
+			}
+			if glyph != "" {
+				icon = glyph + " "
+			}
+		}
 		row := theme.Fg("dim", branch) +
 			theme.Fg("muted", "Read ") +
+			icon +
 			tui.ChalkBold(tui.SanitizeDisplayLine(filepath.ToSlash(mention.Path))) +
 			theme.Fg("dim", " ("+detail+")")
-		rows = append(rows, indent+widthx.TruncateToWidth(row, max(1, width-pad), "…", false))
+		rows = append(rows, indent+widthx.TruncateToWidth(row, max(1, width-pad), symbols.Ellipsis(), false))
 	}
 	return rows
 }

@@ -869,6 +869,7 @@ func (m *InteractiveMode) buildSlashContext(ctx context.Context) *SlashContext {
 			//     re-apply the terminal capability overrides.
 			if m.opts.SettingsManager != nil {
 				tui.SetCapabilityOverrides(m.opts.SettingsManager.GetTerminalCapabilityOverrides())
+				syncSymbolPresetOverride(m.opts.SettingsManager)
 			}
 			m.ensurePngTranscoder()
 			m.applyThemeFromSettings(ctx)
@@ -980,6 +981,10 @@ func (m *InteractiveMode) buildSlashContext(ctx context.Context) *SlashContext {
 				// is sufficient. Also update the footer indicator.
 				if m.statusLine != nil {
 					m.statusLine.SetAutoCompactEnabled(value == "true")
+				}
+			case "symbol-preset":
+				if m.tuiInst != nil {
+					m.tuiInst.Invalidate()
 				}
 			case "theme":
 				m.themeState.currentThemeSetting.Store(&value)

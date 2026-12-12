@@ -129,13 +129,13 @@ func (h *backgroundJobHub) refresh() {
 func backgroundJobTimeLine(job backgroundtasks.Snapshot) string {
 	started := "started " + job.StartedAt.Format("15:04:05")
 	if job.Status == backgroundtasks.StatusRunning {
-		return started + " · running " + backgroundJobElapsed(job)
+		return started + tui.ActiveSymbols().Symbol("sep.dot") + "running " + backgroundJobElapsed(job)
 	}
 	finished := backgroundJobFinishedAt(job)
 	if finished.IsZero() {
-		return started + " · " + string(job.Status)
+		return started + tui.ActiveSymbols().Symbol("sep.dot") + string(job.Status)
 	}
-	return started + " · finished " + finished.Format("15:04:05") + " · " + backgroundJobElapsed(job)
+	return started + tui.ActiveSymbols().Symbol("sep.dot") + "finished " + finished.Format("15:04:05") + tui.ActiveSymbols().Symbol("sep.dot") + backgroundJobElapsed(job)
 }
 
 func (h *backgroundJobHub) jobCardLines(job backgroundtasks.Snapshot, selected bool, width int) []string {
@@ -147,14 +147,14 @@ func (h *backgroundJobHub) jobCardLines(job backgroundtasks.Snapshot, selected b
 	}
 	cursor := " "
 	if selected {
-		cursor = theme.Fg("accent", "›")
+		cursor = theme.Fg("accent", tui.ActiveSymbols().Symbol("picker.cursor"))
 	}
-	title := cursor + " " + theme.Fg(color, icon) + " " + tui.ChalkBold(job.ID) + theme.Fg("dim", " · "+job.Tool)
+	title := cursor + " " + theme.Fg(color, icon) + " " + tui.ChalkBold(job.ID) + theme.Fg("dim", tui.ActiveSymbols().Symbol("sep.dot")+job.Tool)
 	status := hubStatus(string(job.Status), string(job.Status))
 	if widthx.VisibleWidth(title)+widthx.VisibleWidth(status)+2 <= width {
 		title += strings.Repeat(" ", width-widthx.VisibleWidth(title)-widthx.VisibleWidth(status)) + status
 	} else {
-		title += theme.Fg("dim", " · ") + status
+		title += theme.Fg("dim", tui.ActiveSymbols().Symbol("sep.dot")) + status
 	}
 	if selected {
 		title = hubHoverLine(title, width)
@@ -205,7 +205,7 @@ func wrapBackgroundJobText(text string, width, maxLines int) []string {
 	}
 	if len(lines) > maxLines {
 		lines = lines[:maxLines]
-		lines[maxLines-1] = strings.TrimSpace(lines[maxLines-1]) + " …"
+		lines[maxLines-1] = strings.TrimSpace(lines[maxLines-1]) + " " + tui.ActiveSymbols().Ellipsis()
 	}
 	return lines
 }
@@ -219,7 +219,7 @@ func (h *backgroundJobHub) selectedDetailLines(width, budget int) []string {
 	lines := []string{
 		"",
 		hubHeading("Selected job"),
-		hubStatus(string(job.Status), string(job.Status)) + theme.Fg("dim", " · "+job.ID+" · "+job.Tool+" · "+backgroundJobTimeLine(job)),
+		hubStatus(string(job.Status), string(job.Status)) + theme.Fg("dim", tui.ActiveSymbols().Symbol("sep.dot")+job.ID+tui.ActiveSymbols().Symbol("sep.dot")+job.Tool+tui.ActiveSymbols().Symbol("sep.dot")+backgroundJobTimeLine(job)),
 		theme.Fg("dim", "Command"),
 	}
 	remaining := budget - len(lines) - 1
@@ -260,9 +260,9 @@ func (h *backgroundJobHub) summaryLines(width int) []string {
 			parts = append(parts, hubStatus(string(status), fmt.Sprintf("%d %s", counts[status], status)))
 		}
 	}
-	header := tui.ChalkBold("Jobs") + tui.ActiveTheme().Fg("dim", fmt.Sprintf(" · %d total", len(h.jobs)))
+	header := tui.ChalkBold("Jobs") + tui.ActiveTheme().Fg("dim", fmt.Sprintf("%s%d total", tui.ActiveSymbols().Symbol("sep.dot"), len(h.jobs)))
 	if len(parts) > 0 {
-		header += " · " + strings.Join(parts, " · ")
+		header += tui.ActiveSymbols().Symbol("sep.dot") + strings.Join(parts, tui.ActiveSymbols().Symbol("sep.dot"))
 	}
 	return []string{clampAgentLine(header, width), ""}
 }
@@ -281,10 +281,13 @@ func (h *backgroundJobHub) Render(width int) []string {
 	theme := tui.ActiveTheme()
 	inner := width - 4
 	bodyRows := max(1, h.height-5)
+	symbols := tui.SymbolsForWidth(width)
+	box := symbols.Box()
+	separator := symbols.Symbol("sep.dot")
 	border := func(text string) string { return theme.Fg("border", text) }
 	lines := []string{
-		hubPad(border("╭─ ")+hubHeading("Background Jobs")+border(" "+strings.Repeat("─", max(0, width-22))+"╮"), width),
-		hubPad(border("│ ")+hubPad(theme.Fg("dim", "running first · then newest"), inner)+border(" │"), width),
+		hubPad(border(box.TopLeft+box.Horizontal+" ")+hubHeading("Background Jobs")+border(" "+strings.Repeat(box.Horizontal, max(0, width-22))+box.TopRight), width),
+		hubPad(border(box.Vertical+" ")+hubPad(theme.Fg("dim", "running first"+separator+"then newest"), inner)+border(" "+box.Vertical), width),
 	}
 	var body []string
 	body = append(body, h.summaryLines(inner)...)
@@ -295,7 +298,7 @@ func (h *backgroundJobHub) Render(width int) []string {
 		start := max(0, min(h.index-visible/2, len(h.jobs)-visible))
 		end := min(len(h.jobs), start+visible)
 		if start > 0 {
-			body = append(body, theme.Fg("dim", fmt.Sprintf("… %d newer above", start)))
+			body = append(body, theme.Fg("dim", fmt.Sprintf("%s %d newer above", tui.ActiveSymbols().Ellipsis(), start)))
 		}
 		for i := start; i < end; i++ {
 			card := h.jobCardLines(h.jobs[i], i == h.index, inner)
@@ -308,7 +311,7 @@ func (h *backgroundJobHub) Render(width int) []string {
 			}
 		}
 		if end < len(h.jobs) && len(body) < bodyRows {
-			body = append(body, theme.Fg("dim", fmt.Sprintf("… %d older below", len(h.jobs)-end)))
+			body = append(body, theme.Fg("dim", fmt.Sprintf("%s %d older below", tui.ActiveSymbols().Ellipsis(), len(h.jobs)-end)))
 		}
 		if len(body) < bodyRows {
 			body = append(body, h.selectedDetailLines(inner, bodyRows-len(body))...)
@@ -319,16 +322,16 @@ func (h *backgroundJobHub) Render(width int) []string {
 		if i < len(body) {
 			line = body[i]
 		}
-		lines = append(lines, hubPad(border("│ ")+hubPad(line, inner)+border(" │"), width))
+		lines = append(lines, hubPad(border(box.Vertical+" ")+hubPad(line, inner)+border(" "+box.Vertical), width))
 	}
-	footer := "j/k or ↑/↓ select · x cancel running · esc close"
+	footer := "j/k or " + tui.ActiveSymbols().Symbol("nav.arrowUp") + "/" + tui.ActiveSymbols().Symbol("nav.arrowDown") + " select" + tui.ActiveSymbols().Symbol("sep.dot") + "x cancel running" + tui.ActiveSymbols().Symbol("sep.dot") + "esc close"
 	if h.notice != "" {
-		footer = h.notice + " · " + footer
+		footer = h.notice + tui.ActiveSymbols().Symbol("sep.dot") + footer
 	}
 	lines = append(lines,
-		hubPad(border("├"+strings.Repeat("─", width-2)+"┤"), width),
-		hubPad(border("│ ")+hubPad(theme.Fg("dim", footer), inner)+border(" │"), width),
-		hubPad(border("╰"+strings.Repeat("─", width-2)+"╯"), width),
+		hubPad(border(box.TeeRight+strings.Repeat(box.Horizontal, width-2)+box.TeeLeft), width),
+		hubPad(border(box.Vertical+" ")+hubPad(theme.Fg("dim", footer), inner)+border(" "+box.Vertical), width),
+		hubPad(border(box.BottomLeft+strings.Repeat(box.Horizontal, width-2)+box.BottomRight), width),
 	)
 	for i := range lines {
 		lines[i] = clampAgentLine(lines[i], width)

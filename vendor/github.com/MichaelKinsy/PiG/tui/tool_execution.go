@@ -997,12 +997,13 @@ func (c *ToolExecutionComponent) renderRichInline(width int) []string {
 	// An inline card's first rendered row is its status line, so the body
 	// starts one row below it.
 	c.mouseTop = 1
-	status := widthx.TruncateToWidth(c.richStatusLine(inner, time.Now()), inner, "…", false)
+	symbols := SymbolsForWidth(inner)
+	status := widthx.TruncateToWidth(c.richStatusLine(inner, time.Now()), inner, symbols.Ellipsis(), false)
 	pad := strings.Repeat(" ", c.outputPad)
 	// A body row is the disclosed content at the card's padding, padded out so
 	// a caller's frame or tint sees the full width, as OMP's Text does.
 	fill := func(line string) string {
-		line = widthx.TruncateToWidth(line, inner, "…", true)
+		line = widthx.TruncateToWidth(line, inner, symbols.Ellipsis(), true)
 		return pad + line + strings.Repeat(" ", max(0, inner-widthx.VisibleWidth(line))) + pad
 	}
 	out := make([]string, 0, len(rows)+1)

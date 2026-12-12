@@ -627,6 +627,14 @@ func settingsConfig(sc *SlashContext) (SettingsConfig, error) {
 	} else if setting := sm.GetThemeSetting(); setting != nil && *setting != "" {
 		currentTheme = *setting
 	}
+	symbolPreset := sm.GetSymbolPreset()
+	if symbolPreset == "" {
+		if override, ok := tui.SymbolPresetOverride(); ok {
+			symbolPreset = override
+		} else {
+			symbolPreset = tui.ActiveSymbols().ThemePreset()
+		}
+	}
 	tuiMode := sm.GetTuiMode()
 	if sc.CurrentTuiMode != nil {
 		tuiMode = tui.TuiMode(sc.CurrentTuiMode())
@@ -650,6 +658,7 @@ func settingsConfig(sc *SlashContext) (SettingsConfig, error) {
 		AvailableThinkingLevels:    thinkingLevels,
 		ModelThinkingLevels:        maps.Clone(settings.ModelThinkingLevels),
 		CurrentTheme:               currentTheme,
+		SymbolPreset:               string(symbolPreset),
 		TerminalTheme:              tui.GetTerminalTheme(),
 		AvailableThemes:            tui.ActiveThemeRegistry().Names(),
 		HideThinkingBlock:          sm.GetHideThinkingBlock(),
@@ -699,6 +708,17 @@ func settingsHandler(sc *SlashContext) error {
 }
 
 // settingsHandlerTUI presents the selector for config; its callbacks save and apply each change.
+
+// applySymbolPresetSetting persists the settings choice, then applies the
+// merged effective value to the live glyph table only after the write succeeds.
+func applySymbolPresetSetting(sm *SettingsManager, preset tui.SymbolPreset) error {
+	if err := sm.SetSymbolPreset(preset); err != nil {
+		return err
+	}
+	syncSymbolPresetOverride(sm)
+	return nil
+}
+
 func settingsHandlerTUI(sc *SlashContext, config SettingsConfig) error {
 	sc.ShowSettingsSelector(func(done func()) *SettingsSelectorComponent {
 		var selector *SettingsSelectorComponent
@@ -771,6 +791,9 @@ func settingsHandlerTUI(sc *SlashContext, config SettingsConfig) error {
 			},
 			OnThemeChange: func(theme string) {
 				applied("theme", theme, sm.SetTheme(theme))
+			},
+			OnSymbolPresetChange: func(preset tui.SymbolPreset) {
+				applied("symbol-preset", string(preset), applySymbolPresetSetting(sm, preset))
 			},
 			OnThemePreview: func(theme string) {
 				if sc.PreviewTheme != nil {

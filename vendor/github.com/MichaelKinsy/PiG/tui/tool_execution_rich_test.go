@@ -19,7 +19,7 @@ func TestRichStatusLine(t *testing.T) {
 			// A pending card animates from its creation, so the real regression is
 			// a still glyph in place of a spinner frame.
 			pending := widthx.StripAnsi(c.richStatusLine(80, time.Now()))
-			if !strings.ContainsRune(pending, []rune(DefaultSpinnerFrames[0])[0]) {
+			if !strings.ContainsRune(pending, []rune(ActiveSymbols().ActivityFrames()[0])[0]) {
 				t.Fatalf("pending status is not a spinner frame: %q", pending)
 			}
 			c.MarkExecutionStarted()
@@ -314,9 +314,9 @@ func TestRichPendingCardAnimates(t *testing.T) {
 			}
 			created := time.Now()
 			var frames []string
-			for step := range len(DefaultSpinnerFrames) {
+			for step := range len(ActiveSymbols().ActivityFrames()) {
 				now := created.Add(time.Duration(step) * richSpinnerInterval)
-				glyph, role := c.richStatusIcon(now)
+				glyph, role := c.richStatusIcon(now, ActiveSymbols())
 				if role != "muted" {
 					t.Fatalf("pending frame %d uses the %q tone, want muted", step, role)
 				}
@@ -332,7 +332,7 @@ func TestRichPendingCardAnimates(t *testing.T) {
 				}
 				frames = append(frames, glyph)
 			}
-			if strings.Join(frames, "") != strings.Join(DefaultSpinnerFrames, "") {
+			if strings.Join(frames, "") != strings.Join(ActiveSymbols().ActivityFrames(), "") {
 				t.Fatalf("pending card does not cycle the spinner: %q", frames)
 			}
 			// The pending icon must advance with the clock; a still glyph is the
@@ -347,5 +347,24 @@ func TestRichPendingCardAnimates(t *testing.T) {
 				t.Fatal("a pending rich card must report dirty so its icon animates")
 			}
 		})
+	}
+}
+
+func TestRichToolLineUsesNerdFontToolIconOnlyWhenOptedIn(t *testing.T) {
+	defer SetSymbolPresetOverride("")
+	c := NewToolExecutionComponent("bash", "call", json.RawMessage(`{}`), ToolExecutionOptions{Rich: true}, nil, nil, "")
+	c.SetResult("ok", false, time.Second)
+	plain := widthx.StripAnsi(c.richStatusLine(80, time.Now()))
+	if strings.Contains(plain, ActiveSymbols().ToolIcon("bash")) && ActiveSymbols().ToolIcon("bash") != "" {
+		t.Fatalf("unicode mode added a tool icon: %q", plain)
+	}
+	SetSymbolPresetOverride("nerd-font")
+	line := widthx.StripAnsi(c.richStatusLine(80, time.Now()))
+	icon := ActiveSymbols().ToolIcon("bash")
+	if icon == "" || !strings.Contains(line, icon+" Bash") {
+		t.Fatalf("nerd-font tool icon missing in %q (icon %q)", line, icon)
+	}
+	if widthx.VisibleWidth(line) > 80 {
+		t.Fatalf("status line width = %d", widthx.VisibleWidth(line))
 	}
 }

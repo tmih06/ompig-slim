@@ -42,7 +42,7 @@ func SettingsListThemeFor(th *Theme) SettingsListTheme {
 			return th.Fg("muted", text)
 		},
 		Description: dim,
-		Cursor:      th.Fg("accent", "→ "),
+		Cursor:      th.Fg("accent", ActiveSymbols().Symbol("nav.arrowRight")+" "),
 		Hint:        dim,
 	}
 }

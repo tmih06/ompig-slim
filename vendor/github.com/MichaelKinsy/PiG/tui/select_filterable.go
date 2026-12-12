@@ -262,13 +262,17 @@ func (f *FilterableList) HandleMouse(event TuiMouseEvent) *TuiMouseDispatchResul
 func (f *FilterableList) renderItem(labelIdx int, selected bool, width, primaryColumnWidth int) string {
 	desc := f.description(labelIdx)
 
-	const selectedPrefix = "→ "
-	const noCursor = "  "
+	cursor := ActiveSymbols().Symbol("nav.arrowRight")
+	if cursor == "" {
+		cursor = "→"
+	}
+	selectedPrefix := cursor + " "
+	noCursor := strings.Repeat(" ", widthx.VisibleWidth(selectedPrefix))
 	prefix := noCursor
 	if selected {
 		prefix = selectedPrefix
 	}
-	prefixWidth := 2 // both prefixes are 2 cells wide
+	prefixWidth := widthx.VisibleWidth(selectedPrefix)
 
 	const primaryGap = 2
 	const minDescWidth = 10

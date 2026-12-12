@@ -99,7 +99,7 @@ func GetSettingsListTheme() SettingsListTheme {
 			return ActiveTheme().Fg("muted", text)
 		},
 		Description: func(text string) string { return ActiveTheme().Fg("dim", text) },
-		Cursor:      ActiveTheme().Fg("accent", "→ "),
+		Cursor:      ActiveTheme().Fg("accent", ActiveSymbols().Symbol("nav.arrowRight")+" "),
 		Hint:        func(text string) string { return ActiveTheme().Fg("dim", text) },
 	}
 }
@@ -280,8 +280,12 @@ func (s *SettingsList) renderMainList(width int) []string {
 	// Visible window.
 	start, end := s.visibleRange(display)
 
-	const noCursor = "  "
 	theme := s.theme()
+	selectedCursor := theme.Cursor
+	if s.customTheme == nil {
+		selectedCursor = ActiveTheme().Fg("accent", ActiveSymbols().Symbol("nav.arrowRight")+" ")
+	}
+	noCursor := strings.Repeat(" ", widthx.VisibleWidth(selectedCursor))
 
 	for i := start; i < end; i++ {
 		item := s.items[display[i]]
@@ -289,7 +293,7 @@ func (s *SettingsList) renderMainList(width int) []string {
 
 		var prefix string
 		if selected {
-			prefix = theme.Cursor
+			prefix = selectedCursor
 		} else {
 			prefix = noCursor
 		}

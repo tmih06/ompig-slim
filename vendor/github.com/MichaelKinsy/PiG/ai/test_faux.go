@@ -312,7 +312,17 @@ func classifyTestFauxRequest(msgs []Message) (kind, text string, toolCalls []tes
 	currentUserText := ""
 	for _, message := range slices.Backward(msgs) {
 		if _, ok := message.(UserMessage); ok {
-			currentUserText = messageText(message)
+			text := messageText(message)
+			if strings.Contains(text, "Run:") {
+				currentUserText = text
+				break
+			}
+			if currentUserText == "" {
+				currentUserText = text
+			}
+			continue
+		}
+		if currentUserText != "" {
 			break
 		}
 	}
@@ -383,8 +393,15 @@ func classifyTestFauxRequest(msgs []Message) (kind, text string, toolCalls []tes
 		return "text", "skill-command-ok", nil
 	}
 
+	// Extensions may append hidden custom context after the user's
+	// message. Trigger text still belongs to the latest real user turn.
+	promptText := lastText
+	if _, followsTool := last.(ToolResultMessage); !followsTool && currentUserText != "" {
+		promptText = currentUserText
+	}
+
 	// Tool execution parity.
-	if strings.Contains(lastText, "Run: expr 20 + 22") {
+	if strings.Contains(promptText, "Run: expr 20 + 22") {
 		return "tool", "", []testFauxToolCall{{Name: "bash", ArgsJSON: `{"command":"expr 20 + 22"}`}}
 	}
 
@@ -394,37 +411,37 @@ func classifyTestFauxRequest(msgs []Message) (kind, text string, toolCalls []tes
 	// marker with a redirection, not a child like touch: a test that kills the
 	// call's process group at the marker would otherwise find a child that
 	// had already exited, unreaped by the killed shell, among what it adopts.
-	if strings.Contains(lastText, "Run: sleep for a while") {
+	if strings.Contains(promptText, "Run: sleep for a while") {
 		return "tool", "", []testFauxToolCall{{
 			Name: "bash",
 			Args: map[string]any{"command": ": > " + TestFauxToolStartedMarker + "; sleep 45"},
 		}}
 	}
 
-	if strings.Contains(lastText, "Run: extension argument coercion") {
+	if strings.Contains(promptText, "Run: extension argument coercion") {
 		return "tool", "", []testFauxToolCall{{Name: "coercion_probe", Args: map[string]any{
 			"native": map[string]any{"integer": "2.9", "flag": "TRUE", "array": "3", "optional": nil},
 			"plain":  map[string]any{"integer": "2", "flag": "true", "optional": nil},
 		}}}
 	}
-	if strings.Contains(lastText, "Run: noncanonical read") {
+	if strings.Contains(promptText, "Run: noncanonical read") {
 		return "tool", "", []testFauxToolCall{{Name: "read", ArgsJSON: `{"extra":true,"limit":null,"offset":"2","path":"parity-read-target.txt"}`}}
 	}
 
 	// Read tool parity.
-	if strings.Contains(lastText, "Run: read parity-read-target.txt") {
+	if strings.Contains(promptText, "Run: read parity-read-target.txt") {
 		return "tool", "", []testFauxToolCall{{Name: "read", ArgsJSON: `{"path":"parity-read-target.txt"}`}}
 	}
 
 	// Write tool parity.
-	if strings.Contains(lastText, "Run: write parity-write-output.txt") {
+	if strings.Contains(promptText, "Run: write parity-write-output.txt") {
 		return "tool", "", []testFauxToolCall{{Name: "write", ArgsJSON: `{"content":"hello from faux\nline two\n","path":"parity-write-output.txt"}`}}
 	}
 
 	// Same-file write+edit batch parity. Upstream runs both calls in the
 	// default parallel tool batch, so file-mutation-queue.ts must preserve
 	// order for the edit to observe the freshly-written content.
-	if strings.Contains(lastText, "Run: write then edit parity-batched-target.txt") {
+	if strings.Contains(promptText, "Run: write then edit parity-batched-target.txt") {
 		return "tool", "", []testFauxToolCall{
 			{Name: "write", ArgsJSON: `{"content":"REPLACE_ME\n","path":"parity-batched-target.txt"}`},
 			{
@@ -441,7 +458,7 @@ func classifyTestFauxRequest(msgs []Message) (kind, text string, toolCalls []tes
 	}
 
 	// Extension tool and built-in write and edit on one file in one parallel batch: file-mutation-queue.ts is shared by the built-in tools and every extension.
-	if strings.Contains(lastText, "Run: parallel extension file mutation") {
+	if strings.Contains(promptText, "Run: parallel extension file mutation") {
 		return "tool", "", []testFauxToolCall{
 			{Name: "write", ArgsJSON: `{"content":"base\n","path":"parity-parallel-mutation-target.txt"}`},
 			{Name: "patch_file", ArgsJSON: `{"line":"patched-A","path":"parity-parallel-mutation-target.txt"}`},
@@ -453,11 +470,11 @@ func classifyTestFauxRequest(msgs []Message) (kind, text string, toolCalls []tes
 	}
 
 	// MCP tool card parity.
-	if strings.Contains(lastText, "Run: mcp search cards") {
+	if strings.Contains(promptText, "Run: mcp search cards") {
 		return "tool", "", []testFauxToolCall{{Name: "mcp__docs__search", ArgsJSON: `{"query":"cards"}`}}
 	}
 	// Generic extension tool call: "Run: ext tool <name> [<json arguments>]" on one line calls that tool with those arguments, so a scenario can drive any extension tool without a dedicated script.
-	if _, rest, ok := strings.Cut(lastText, "Run: ext tool "); ok {
+	if _, rest, ok := strings.Cut(promptText, "Run: ext tool "); ok {
 		rest, _, _ = strings.Cut(rest, "\n")
 		name, args, _ := strings.Cut(strings.TrimSpace(rest), " ")
 		args = strings.TrimSpace(args)
@@ -467,23 +484,23 @@ func classifyTestFauxRequest(msgs []Message) (kind, text string, toolCalls []tes
 		return "tool", "", []testFauxToolCall{{Name: name, ArgsJSON: args}}
 	}
 	// Extension tool bridge parity.
-	if strings.Contains(lastText, "Run: extension echo hello") {
+	if strings.Contains(promptText, "Run: extension echo hello") {
 		return "tool", "", []testFauxToolCall{{Name: "echo_bridge", ArgsJSON: `{"text":"hello"}`}}
 	}
-	if strings.Contains(lastText, "Run: extension details") {
+	if strings.Contains(promptText, "Run: extension details") {
 		return "tool", "", []testFauxToolCall{{Name: "echo_bridge", ArgsJSON: `{"text":"DETAILS_ALPHA_BRAVO_CHARLIE_DELTA_ECHO_FOXTROT_GOLF_HOTEL_INDIA_JULIET_KILO_LIMA_TAIL"}`}}
 	}
-	if strings.Contains(lastText, "Run: extension UI dialogs") {
+	if strings.Contains(promptText, "Run: extension UI dialogs") {
 		return "tool", "", []testFauxToolCall{{Name: "ui_dialog_probe", ArgsJSON: `{}`}}
 	}
 	// One assistant message with two calls of a tool that waits on a UI dialog.
-	if strings.Contains(lastText, "Run: two dialog tools") {
+	if strings.Contains(promptText, "Run: two dialog tools") {
 		return "tool", "", []testFauxToolCall{
 			{Name: "dialog_pick", ArgsJSON: `{"title":"First?"}`},
 			{Name: "dialog_pick", ArgsJSON: `{"title":"Second?"}`},
 		}
 	}
-	if strings.Contains(lastText, "Run: extension render cards") {
+	if strings.Contains(promptText, "Run: extension render cards") {
 		return "tool", "", []testFauxToolCall{
 			{Name: "render_card", ArgsJSON: `{"topic":"alpha"}`},
 			{Name: "render_self", ArgsJSON: `{"topic":"beta"}`},
@@ -493,22 +510,22 @@ func classifyTestFauxRequest(msgs []Message) (kind, text string, toolCalls []tes
 	}
 
 	// Failing bash parity: a non-zero exit is a RETURNED error result, which keeps `isError` inside tool_execution_end.result (bash.ts:403-409).
-	if strings.Contains(lastText, "Run: bash failing exit") {
+	if strings.Contains(promptText, "Run: bash failing exit") {
 		return "tool", "", []testFauxToolCall{{Name: "bash", ArgsJSON: `{"command":"echo out; exit 3"}`}}
 	}
 
 	// Extension tool_call blocker parity.
-	if strings.Contains(lastText, "Run: bash BLOCK_ME") {
+	if strings.Contains(promptText, "Run: bash BLOCK_ME") {
 		return "tool", "", []testFauxToolCall{{Name: "bash", ArgsJSON: `{"command":"echo BLOCK_ME"}`}}
 	}
 
 	// Extension tool_result modifier parity.
-	if strings.Contains(lastText, "Run: bash modified") {
+	if strings.Contains(promptText, "Run: bash modified") {
 		return "tool", "", []testFauxToolCall{{Name: "bash", ArgsJSON: `{"command":"echo parity-base"}`}}
 	}
 
 	// Extension tool_call input member order parity: the arguments are not in sorted order.
-	if strings.Contains(lastText, "Run: tool key order") {
+	if strings.Contains(promptText, "Run: tool key order") {
 		return "tool", "", []testFauxToolCall{{
 			Name:     "key_order_probe",
 			ArgsJSON: `{"zeta":1,"drop":true,"alpha":2}`,
@@ -517,7 +534,7 @@ func classifyTestFauxRequest(msgs []Message) (kind, text string, toolCalls []tes
 
 	// Slow parallel tools keep both live cards visible long enough for the
 	// no-input rendering probe to observe independent streamed output.
-	if strings.Contains(lastText, "Run: tui live parallel tools") {
+	if strings.Contains(promptText, "Run: tui live parallel tools") {
 		return "tool", "", []testFauxToolCall{
 			{Name: "read", ArgsJSON: `{"path":".pig-live-parallel-a"}`},
 			{Name: "read", ArgsJSON: `{"path":".pig-live-parallel-b"}`},
@@ -526,7 +543,7 @@ func classifyTestFauxRequest(msgs []Message) (kind, text string, toolCalls []tes
 
 	// Compact read labels: a skill file, a context file with a line range,
 	// and an ordinary file.
-	if strings.Contains(lastText, "Run: compact reads") {
+	if strings.Contains(promptText, "Run: compact reads") {
 		return "tool", "", []testFauxToolCall{
 			{Name: "read", ArgsJSON: `{"path":"skills/demo-skill/SKILL.md"}`},
 			{Name: "read", ArgsJSON: `{"limit":1,"offset":2,"path":"AGENTS.md"}`},
@@ -535,7 +552,7 @@ func classifyTestFauxRequest(msgs []Message) (kind, text string, toolCalls []tes
 	}
 
 	// Parallel tool call parity: two tools dispatched simultaneously.
-	if strings.Contains(lastText, "Run: parallel reads") {
+	if strings.Contains(promptText, "Run: parallel reads") {
 		return "tool", "", []testFauxToolCall{
 			{Name: "read", ArgsJSON: `{"path":"parity-read-target.txt"}`},
 			{Name: "bash", ArgsJSON: `{"command":"echo parallel-ok","timeout":10}`},
@@ -543,16 +560,16 @@ func classifyTestFauxRequest(msgs []Message) (kind, text string, toolCalls []tes
 	}
 
 	// Grep tool parity.
-	if strings.Contains(lastText, "Run: grep hello") {
+	if strings.Contains(promptText, "Run: grep hello") {
 		return "tool", "", []testFauxToolCall{{Name: "grep", ArgsJSON: `{"path":"parity-read-target.txt","pattern":"hello"}`}}
 	}
 
 	// Find results are echoed, not replaced with a success token: a failed search must fail the scenario.
-	if strings.Contains(lastText, "Run: find txt files") || strings.Contains(lastText, "Run: find path glob") || strings.Contains(lastText, "Run: find scoped ignores") {
+	if strings.Contains(promptText, "Run: find txt files") || strings.Contains(promptText, "Run: find path glob") || strings.Contains(promptText, "Run: find scoped ignores") {
 		pattern := "*.txt"
-		if strings.Contains(lastText, "Run: find path glob") {
+		if strings.Contains(promptText, "Run: find path glob") {
 			pattern = "src/**/*.spec.ts"
-		} else if strings.Contains(lastText, "Run: find scoped ignores") {
+		} else if strings.Contains(promptText, "Run: find scoped ignores") {
 			pattern = "**/*.txt"
 		}
 		return "tool", "", []testFauxToolCall{{
@@ -562,24 +579,24 @@ func classifyTestFauxRequest(msgs []Message) (kind, text string, toolCalls []tes
 	}
 
 	// Ls tool parity.
-	if strings.Contains(lastText, "Run: ls here") {
+	if strings.Contains(promptText, "Run: ls here") {
 		return "tool", "", []testFauxToolCall{{Name: "ls", ArgsJSON: `{"path":"."}`}}
 	}
 
 	// Edit tool parity.
-	if strings.Contains(lastText, "Run: edit parity-edit-target.txt") {
+	if strings.Contains(promptText, "Run: edit parity-edit-target.txt") {
 		return "tool", "", []testFauxToolCall{{Name: "edit", ArgsJSON: `{"newText":"REPLACED","oldText":"REPLACE_ME","path":"parity-edit-target.txt"}`}}
 	}
 
 	// Long-output bash tool parity (exercises visual-truncate.ts via bash.ts collapse hint).
-	if strings.Contains(lastText, "Run: bash long output") {
+	if strings.Contains(promptText, "Run: bash long output") {
 		return "tool", "", []testFauxToolCall{{Name: "bash", ArgsJSON: `{"command":"seq 1 30"}`}}
 	}
 
 	// Slow-output tool used by the live main-screen parity probe.
-	if strings.Contains(lastText, "Run: tui live tool") {
+	if strings.Contains(promptText, "Run: tui live tool") {
 		command := `for i in $(seq 1 24); do printf 'LIVE-TOOL-%02d\n' "$i"; sleep 0.04; done`
-		if strings.Contains(lastText, "Run: tui live tool pause") {
+		if strings.Contains(promptText, "Run: tui live tool pause") {
 			command = `for i in $(seq 1 24); do printf 'LIVE-TOOL-%02d\n' "$i"; if [ "$i" -eq 8 ]; then sleep 5; elif [ "$i" -eq 24 ]; then sleep 5; else sleep 0.04; fi; done`
 		}
 		return "tool", "", []testFauxToolCall{{

@@ -36,7 +36,7 @@ func optionalPalette(t *testing.T, name string) *Theme {
 // TestOptionalPalettesLoad ensures every optional palette resolves every UI token.
 func TestOptionalPalettesLoad(t *testing.T) {
 	paths, err := filepath.Glob(filepath.Join(filepath.Dir(optionalThemePath(t, "titanium")), "*.json"))
-	if err != nil || len(paths) != 100 {
+	if err != nil || len(paths) != 101 {
 		t.Fatalf("palettes=%d, err=%v", len(paths), err)
 	}
 	for _, path := range paths {
@@ -51,6 +51,16 @@ func TestOptionalPalettesLoad(t *testing.T) {
 				theme.Fg(token.Name, "x")
 			}
 		}
+	}
+}
+
+func TestNerdFontPaletteSelectsSymbols(t *testing.T) {
+	theme := optionalPalette(t, "dark-terminal-nerd")
+	if theme.Symbols == nil || theme.Symbols.ThemePreset() != SymbolPresetNerdFont {
+		t.Fatalf("symbols preset = %#v", theme.Symbols)
+	}
+	if !UsesPrivateUse(theme.Symbols.Icon("model")) {
+		t.Fatalf("model icon is not a Nerd Font private-use glyph: %q", theme.Symbols.Icon("model"))
 	}
 }
 
@@ -267,7 +277,7 @@ func TestThemeOptionalStatusLineTokens(t *testing.T) {
 	}
 	backgrounds := []ThemeTokenValue{}
 	for _, token := range themeColorTokens {
-		if themeBackgroundTokens[token.name] {
+		if themeBackgroundTokens[token.name] && token.name != "statusLineBg" {
 			backgrounds = append(backgrounds, ThemeTokenValue{Token: token.name, Value: ThemeColorValue{Text: "#101010", isSet: true}})
 		}
 	}
@@ -307,6 +317,9 @@ func TestThemeOptionalStatusLineTokens(t *testing.T) {
 		if got != want {
 			t.Fatalf("%s resolved to %q, want the borrowed token %q", token, got, want)
 		}
+	}
+	if theme.StatusLineBg != theme.UserMessageBg {
+		t.Fatalf("statusLineBg resolved to %q, want the user message surface %q", theme.StatusLineBg, theme.UserMessageBg)
 	}
 }
 

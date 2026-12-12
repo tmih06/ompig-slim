@@ -71,6 +71,10 @@ type ThemeJSON struct {
 	// body color a palette designed against a terminal default) and ANSI (the palette
 	// colorful Markdown draws its hues from) are read.
 	Terminal *ThemeTerminalJSON `json:"terminal,omitempty"`
+	// Symbols is the theme's authoritative glyph table. Unlike terminal, it is
+	// rendered here: surfaces resolve icons, status markers, tree rails, box
+	// glyphs, separators, and spinner frames through Theme.Symbols.
+	Symbols *ThemeSymbolsJSON `json:"symbols,omitempty"`
 	// colorKeys preserves the insertion order of keys in the "colors"
 	// JSON object. Populated by extractColorKeyOrder after decoding.
 	colorKeys []string
@@ -296,6 +300,7 @@ var themeColorFallbacks = []struct{ token, from string }{
 	{"thinkingMax", "thinkingXhigh"},
 	{"searchMatchBg", "selectedBg"},
 	{"searchMatchText", "text"},
+	{"statusLineBg", "userMessageBg"},
 	{"pythonMode", "bashMode"},
 	{"statusLineSep", "dim"},
 	{"statusLineModel", "accent"},
@@ -320,7 +325,7 @@ var themeColorFallbacks = []struct{ token, from string }{
 // themeBackgroundTokens are the tokens drawn as backgrounds (theme.ts BACKGROUND_TOKENS).
 var themeBackgroundTokens = map[string]bool{
 	"selectedBg": true, "searchMatchBg": true, "userMessageBg": true, "customMessageBg": true,
-	"toolPendingBg": true, "toolSuccessBg": true, "toolErrorBg": true,
+	"toolPendingBg": true, "toolSuccessBg": true, "toolErrorBg": true, "statusLineBg": true,
 }
 
 // resolveThemeWithMode mirrors theme.ts createTheme with an explicit color mode. The unmodified JSON is retained so the theme can be rebuilt in the other mode when truecolor support changes.
@@ -374,6 +379,7 @@ func resolveThemeWithMode(tj *ThemeJSON, mode TerminalColorMode) (*Theme, error)
 		return nil, err
 	}
 	theme.source = source
+	theme.Symbols = NewThemeSymbols(tj.Symbols)
 	theme.ansiFg = resolveThemeANSIPalette(tj, mode)
 	// A palette that leaves `text` at the terminal default records the body color it
 	// was designed against in terminal.foreground; adopting it here makes every
@@ -388,6 +394,7 @@ func resolveThemeWithMode(tj *ThemeJSON, mode TerminalColorMode) (*Theme, error)
 func cloneThemeJSON(tj *ThemeJSON) *ThemeJSON {
 	clone := *tj
 	clone.colorKeys = slices.Clone(tj.colorKeys)
+	clone.Symbols = cloneThemeSymbolsJSON(tj.Symbols)
 	return &clone
 }
 

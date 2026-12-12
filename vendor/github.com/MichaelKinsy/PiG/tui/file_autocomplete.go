@@ -390,6 +390,12 @@ func buildCompletionValue(path string, isDirectory, isQuoted bool) string {
 	return `@"` + path + `"`
 }
 
+// fileSuggestionLabel adds the file-type icon only in the explicit Nerd Font
+// vocabulary. Unicode and ASCII keep the picker's plain glyph/text rows.
+func fileSuggestionLabel(label, path string, isDirectory bool, width int) string {
+	return SymbolsForWidth(width).NerdFileLabel(label, path, isDirectory)
+}
+
 // getFileSuggestions returns fd-backed attachment suggestions, or none when fd is unavailable.
 func (p *CombinedProvider) getFileSuggestions(rawQuery string, isQuoted bool) []AutocompleteItem {
 	if p.fdPath == "" {
@@ -552,6 +558,8 @@ func (p *CombinedProvider) fdFileSuggestionsCtx(ctx context.Context, rawQuery st
 		items = append(items, AutocompleteItem{
 			Value:       buildCompletionValue(completionPath, entry.isDirectory, isQuoted),
 			Label:       label,
+			filePath:    pathWithoutSlash,
+			fileDir:     entry.isDirectory,
 			Description: displayPath,
 		})
 	}
@@ -723,6 +731,10 @@ func (p *CombinedProvider) readdirFileSuggestions(rawQuery string, isQuoted bool
 		}
 		return autocompleteCollator.CompareString(a.Label, b.Label)
 	})
+	for i, item := range items {
+		items[i].fileDir = strings.HasSuffix(item.Label, "/")
+		items[i].filePath = strings.TrimSuffix(item.Label, "/")
+	}
 	return items
 }
 

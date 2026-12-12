@@ -30,7 +30,7 @@ func (v *subagentViewer) renderWorkflowInspector(width int) []string {
 		r := records[i]
 		cursor := "  "
 		if i == v.selectedAgent {
-			cursor = "› "
+			cursor = tui.ActiveSymbols().Symbol("picker.cursor") + " "
 		}
 		label := r.Description
 		if label == "" {

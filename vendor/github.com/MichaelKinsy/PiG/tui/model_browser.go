@@ -269,7 +269,7 @@ func (b *ModelBrowser) Render(width, height int) []string {
 		item := b.items[b.filtered[i]]
 		marker := "  "
 		if i == b.cursor && b.focused {
-			marker = fg(th.Accent, "❯") + " "
+			marker = fg(th.Accent, ActiveSymbols().Symbol("nav.cursor")) + " "
 		}
 		name := SanitizeModelText(item.ID)
 		if i == b.cursor {

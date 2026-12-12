@@ -341,6 +341,7 @@ func runStartupComponentWith(component startupComponent, opts StartupUIOptions, 
 // color mode.
 func configureStartupTheme(settings Settings, paths []string) {
 	tui.SetCapabilityOverrides(settings.GetTerminalCapabilityOverrides())
+	tui.SetSymbolPresetOverride(settings.SymbolPreset)
 	registry := tui.NewThemeRegistry()
 	// paths are in upstream precedence order, the first theme of a name
 	// winning; the registry keeps the last one added.

@@ -117,6 +117,7 @@ func (m *InteractiveMode) refreshSettingsDerivedState() {
 	m.hideThinking = m.opts.Settings.GetHideThinkingBlock()
 	m.outputPad = int(m.opts.Settings.GetOutputPad())
 	tui.SetCapabilityOverrides(m.opts.Settings.GetTerminalCapabilityOverrides())
+	syncSymbolPresetOverride(m.opts.SettingsManager)
 	// A profile `themes/*.json` document synchronizes too, and a received one is
 	// not in the registry this mode loaded at startup, so its selection would fall
 	// back to a bundled palette until the next restart.

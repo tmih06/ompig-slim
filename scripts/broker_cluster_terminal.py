@@ -78,12 +78,16 @@ def open_role_manager(live, label):
 
     `/model` opens the manager on All models; one Up moves the sidebar onto
     Roles. The returned bytes are this call's output, which is what the caller
-    asserts against.
+    asserts against. Terminal output can split one paint at any row, so the
+    predicate waits for the Roles footer that the manager paints after its rows.
     """
     live.send(b"/model\r")
     live.read_until(lambda data: b"All models" in data and b"Models" in data, f"{label} manager")
     live.send(b"\x1b[A")
-    return live.read_until(lambda data: b"Model roles" in data, f"{label} Roles pane")
+    roles_footer = "⏎/→ roles".encode()
+    return live.read_until(
+        lambda data: b"Model roles" in data and roles_footer in data,
+        f"{label} Roles pane")
 
 
 def close_role_manager(live, label):

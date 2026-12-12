@@ -32,6 +32,7 @@ type SettingsConfig struct {
 	AvailableThinkingLevels []string
 	ModelThinkingLevels     map[string]string
 	CurrentTheme            string
+	SymbolPreset            string
 	TerminalTheme           tui.TerminalTheme
 	AvailableThemes         []string
 	HideThinkingBlock       bool
@@ -75,6 +76,7 @@ type SettingsCallbacks struct {
 	OnModelThinkingLevelChange         func(provider, modelID, level string)
 	OnModelThinkingLevelRemove         func(provider, modelID string)
 	OnThemeChange                      func(theme string)
+	OnSymbolPresetChange               func(preset tui.SymbolPreset)
 	OnThemePreview                     func(theme string)
 	OnHideThinkingBlockChange          func(hidden bool)
 	OnMermaidRenderingModeChange       func(mode MermaidRenderingMode)
@@ -590,6 +592,7 @@ func NewSettingsSelectorComponent(config SettingsConfig, callbacks SettingsCallb
 		cycle("fullscreen-scrollbar", "Fullscreen scrollbar", "Scrollbar behavior in fullscreen mode; has no effect in regular mode", config.FullscreenScrollbar, "auto", "always", "hidden"),
 		toggle("fullscreen-copy-on-select", "Fullscreen copy on select", "Automatically copy selected text in fullscreen mode; disable to copy selections with Ctrl+X", config.FullscreenCopyOnSelect),
 		cycle("fullscreen-wheel-scroll-lines", "Fullscreen wheel scrolling", "Lines per mouse-wheel event in fullscreen mode; 'auto' speeds up fast wheel spins where the terminal does not", wheelScrollLinesLabel(config.FullscreenWheelScrollLines), wheelScrollLinesValues(config.FullscreenWheelScrollLines)...),
+		cycle("symbol-preset", "Symbol preset", "Glyph set for icons and symbols; Nerd Font requires a patched terminal font", config.SymbolPreset, "unicode", "nerd-font", "ascii"),
 		tui.SettingItem{
 			ID: "theme", Label: "Theme", Description: "Color theme for the interface", CurrentValue: config.CurrentTheme,
 			Submenu: func(currentValue string, doneWithOptions func(*string, *tui.SubmenuDoneOptions)) tui.Component {
@@ -760,6 +763,10 @@ func (s *SettingsSelectorComponent) dispatch(callbacks SettingsCallbacks, id, ne
 	case "fullscreen-wheel-scroll-lines":
 		if callbacks.OnFullscreenWheelScrollLinesChange != nil {
 			callbacks.OnFullscreenWheelScrollLinesChange(parseWheelScrollLines(newValue))
+		}
+	case "symbol-preset":
+		if callbacks.OnSymbolPresetChange != nil {
+			callbacks.OnSymbolPresetChange(tui.SymbolPreset(newValue))
 		}
 	case "theme":
 		if callbacks.OnThemeChange != nil {

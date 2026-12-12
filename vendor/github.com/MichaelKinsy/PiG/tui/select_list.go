@@ -268,9 +268,10 @@ func (l *SelectList) visibleRange() (start, end int) {
 }
 
 func (l *SelectList) renderItem(item SelectItem, selected bool, width int, description string, primaryColumnWidth int) string {
-	prefix := "  "
+	cursor := ActiveSymbols().Symbol("nav.arrowRight") + " "
+	prefix := strings.Repeat(" ", widthx.VisibleWidth(cursor))
 	if selected {
-		prefix = "→ "
+		prefix = cursor
 	}
 	prefixWidth := widthx.VisibleWidth(prefix)
 	if description != "" && width > 40 {

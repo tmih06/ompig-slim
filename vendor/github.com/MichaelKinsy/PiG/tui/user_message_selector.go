@@ -105,7 +105,7 @@ func (s *UserMessageList) Render(width int) []string {
 	for i := start; i < end; i++ {
 		msg := widthx.TruncateToWidth(strings.TrimFunc(strings.ReplaceAll(s.messages[i].Text, "\n", " "), jsstring.IsSpace), width-2, "...", false)
 		if i == s.selectedIndex {
-			lines = append(lines, fit(th.Fg("accent", "› ")+th.Bold(msg)))
+			lines = append(lines, fit(th.Fg("accent", ActiveSymbols().Symbol("picker.cursor")+" ")+th.Bold(msg)))
 		} else {
 			lines = append(lines, fit("  "+msg))
 		}
