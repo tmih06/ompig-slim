@@ -92,6 +92,7 @@ def write_fixture(root, port, subagent):
     (agent / "settings.json").write_text(json.dumps({
         "quietStartup": True, "tuiMode": "regular", "enableInstallTelemetry": False, "extensionsAutoUpgrade": False,
         "modelRoles": {"default": "role-smoke/role-smoke", "research": "role-smoke/role-smoke"},
+        "cycleOrder": ["default", "research"],
         "modelTags": {"research": tag}}))
     return agent
 
@@ -103,7 +104,14 @@ def clean_env(root, agent):
     return env
 
 
+def reset_role_server():
+    RoleServer.failure = ""
+    RoleServer.saw_root_prompt = False
+    RoleServer.saw_child_prompt = False
+
+
 def headless_prompt_proof(binary):
+    reset_role_server()
     with tempfile.TemporaryDirectory(prefix="omp-custom-role-print-") as directory:
         root = Path(directory)
         (root / ".pi").mkdir()
@@ -144,6 +152,48 @@ def read_until(master, process, captured, predicate, label, timeout=15):
     raise AssertionError(f"{label} did not settle; exit={process.poll()}\nterminal tail: {bytes(captured[-3000:])!r}")
 
 
+def interactive_role_switch_prompt_proof(binary):
+    reset_role_server()
+    with tempfile.TemporaryDirectory(prefix="omp-custom-role-switch-") as directory:
+        root = Path(directory)
+        (root / ".pi").mkdir()
+        (root / ".pi" / "subagents.json").write_text(json.dumps({"enabled": True}))
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), RoleServer)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            agent = write_fixture(root, server.server_port, subagent=True)
+            env = clean_env(root, agent)
+            master, slave = pty.openpty()
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 34, 110, 0, 0))
+            process = subprocess.Popen([str(binary), "-ne", "--offline", "--model", "@default", "--no-context-files", "--no-skills"],
+                                       stdin=slave, stdout=slave, stderr=slave, cwd=root, env=env, start_new_session=True)
+            os.close(slave)
+            captured = bytearray()
+            try:
+                read_until(master, process, captured, lambda data: b"interactive-ready" in data, "startup")
+                os.write(master, b"\x10")
+                read_until(master, process, captured, lambda data: b"@research" in data, "Ctrl+P role switch")
+                os.write(master, b"prove switched role prompt\r")
+                read_until(master, process, captured, lambda data: b"ROOT_ROLE_OK" in data, "switched role turn", 25)
+                if RoleServer.failure:
+                    raise AssertionError(RoleServer.failure)
+                if not RoleServer.saw_root_prompt:
+                    raise AssertionError("interactive root role switch did not use the configured system prompt")
+                if not RoleServer.saw_child_prompt:
+                    raise AssertionError("child after interactive root role switch did not use the configured system prompt")
+                print("interactive Ctrl+P root role prompt and child prompt: OK")
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                wait_or_kill(process, master, 5, captured)
+                os.close(master)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
+
 def model_hub_toggle_proof(binary):
     with tempfile.TemporaryDirectory(prefix="omp-custom-role-tui-") as directory:
         root = Path(directory)
@@ -182,6 +232,7 @@ def model_hub_toggle_proof(binary):
 def main():
     binary = Path(sys.argv[1]).resolve()
     headless_prompt_proof(binary)
+    interactive_role_switch_prompt_proof(binary)
     model_hub_toggle_proof(binary)
 
 

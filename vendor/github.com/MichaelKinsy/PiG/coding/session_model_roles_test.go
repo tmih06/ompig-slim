@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/MichaelKinsy/PiG/agent"
@@ -207,6 +208,11 @@ func TestRoleCycleSharedModel(t *testing.T) {
 
 func TestRoleSystemPromptReplacesRootPrompt(t *testing.T) {
 	s := roleTestSession(t, nil)
+	// Interactive sessions start with a caller-built structured prompt and an
+	// explicit resource snapshot. Keep one that still renders the base options
+	// exactly, as the CLI supplies it.
+	s.systemPromptResources.Store(&SystemPromptResources{})
+	s.SetSystemPromptSections(s.baseSystemSections)
 	if err := s.SettingsManager().UpdateGlobal(func(settings *Settings) {
 		if settings.ModelTags == nil {
 			settings.ModelTags = map[string]modelroles.Tag{}
@@ -227,6 +233,19 @@ func TestRoleSystemPromptReplacesRootPrompt(t *testing.T) {
 	options := s.baseSystemPromptOptions.Load()
 	if options == nil || options.CustomPrompt != "You are the review role." || !options.CustomPromptSet {
 		t.Fatalf("role prompt not applied after role switch: %+v", options)
+	}
+	if prompt := s.systemPrompt(); !strings.Contains(prompt, "You are the review role.") {
+		t.Fatalf("rendered root prompt not rebuilt after role switch: %s", prompt)
+	}
+	complete, err = s.BeginModelChange(context.Background(), s.Model(), "user", ModelMutationOptions{Role: "default"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if complete != nil {
+		complete()
+	}
+	if prompt := s.systemPrompt(); strings.Contains(prompt, "You are the review role.") {
+		t.Fatalf("rendered root prompt kept the switched-away role prompt: %s", prompt)
 	}
 }
 

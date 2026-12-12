@@ -1482,7 +1482,18 @@ func (s *Session) beginModelChangeState(ctx context.Context, m *ai.Model, source
 			role = options[0].Role
 		}
 		s.activeModelRole.Store(&role)
-		s.baseSystemPromptOptions.Store(s.buildSystemPromptOptions(s.ActiveToolNames()))
+		s.toolRegistryMu.Lock()
+		active := s.ActiveToolNames()
+		hidden := s.hiddenDeclarations()
+		rebuildBase := s.baseSectionsRenderBaseOptions(active, hidden)
+		promptOptions := s.buildSystemPromptOptions(active)
+		s.baseSystemPromptOptions.Store(promptOptions)
+		if rebuildBase {
+			sections := icodingagent.BeforeAgentStartRun{Options: *promptOptions}.BaseSections(active, hidden)
+			s.baseSystemSections = cloneSystemSections(sections)
+			s.baseSystemPrompt.Store(new(ai.GetCurrentSystemPrompt([]ai.Message{ai.SystemMessage{Sections: s.baseSystemSections}})))
+		}
+		s.toolRegistryMu.Unlock()
 	}
 	thinkingLevel := s.thinkingLevelForModelSwitch(m)
 	if len(options) > 0 && options[0].ThinkingLevel != "" {

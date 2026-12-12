@@ -1350,19 +1350,35 @@ func (m *InteractiveMode) structuredSystemPrompt() bool {
 	return m.opts.SystemPromptOptions.ToolSnippets != nil || m.opts.SystemPromptOptions.ToolGuidelines != nil
 }
 
-// currentSystemPromptOptions returns the stored base construction inputs without changing command edits. Tool activation and resource reload replace the object; per-turn overrides do not.
+// currentSystemPromptOptions returns the stored base construction inputs without changing command edits. Tool activation and resource reload replace the object; per-turn overrides do not. Role prompt substitution is applied on each read because Ctrl+P changes the active role without rebuilding the mode's resource-owned options.
 func (m *InteractiveMode) currentSystemPromptOptions() *extension.BuildSystemPromptOptions {
-	if opts := m.baseSystemPromptOptions.Load(); opts != nil {
+	var opts *extension.BuildSystemPromptOptions
+	if stored := m.baseSystemPromptOptions.Load(); stored != nil {
+		opts = stored
+	} else {
+		opts = new(extension.NormalizeBuildSystemPromptOptions(m.opts.SystemPromptOptions))
+		if opts.Cwd == "" {
+			opts.Cwd = m.opts.CWD
+		}
+		if !m.baseSystemPromptOptions.CompareAndSwap(nil, opts) {
+			opts = m.baseSystemPromptOptions.Load()
+		}
+	}
+	if opts == nil {
+		return nil
+	}
+	role := m.ActiveModelRole()
+	if role == "" || m.opts.SettingsManager == nil {
 		return opts
 	}
-	opts := new(extension.NormalizeBuildSystemPromptOptions(m.opts.SystemPromptOptions))
-	if opts.Cwd == "" {
-		opts.Cwd = m.opts.CWD
-	}
-	if m.baseSystemPromptOptions.CompareAndSwap(nil, opts) {
+	custom, ok := RoleSystemPrompt(m.opts.SettingsManager.Get().Config, role, m.opts.CWD)
+	if !ok {
 		return opts
 	}
-	return m.baseSystemPromptOptions.Load()
+	roleOptions := *opts
+	roleOptions.CustomPrompt = custom
+	roleOptions.CustomPromptSet = true
+	return &roleOptions
 }
 
 func (m *InteractiveMode) setTurnSystemPrompt(prompt string) {
