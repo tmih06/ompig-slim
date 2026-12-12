@@ -232,6 +232,24 @@ func TestAgentToolHonorsForegroundAndUsesConfiguredTurnPolicy(t *testing.T) {
 	}
 }
 
+func TestAgentToolForegroundReturnsExactResult(t *testing.T) {
+	full := "RESULT_HEAD " + strings.Repeat("exact fan-in text ", maxToolResultPreview/8) + "RESULT_TAIL"
+	if len(full) <= maxToolResultPreview {
+		t.Fatal("fixture must exceed the preview bound")
+	}
+	m := testManager(t, func(_ context.Context, inv Invocation) (Child, error) {
+		return &fakeChild{send: func(context.Context, string) (string, error) { return full, nil }}, nil
+	})
+	tool := &Tool{Manager: m, ToolName: "new_subagent"}
+	result, err := tool.Execute(context.Background(), "call", json.RawMessage(`{"prompt":"finish the task","description":"Finish task","role":"@task","run_in_background":false}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := result.Content[0].(ai.TextContent).Text; got != full {
+		t.Fatalf("foreground result length=%d, want exact length=%d", len(got), len(full))
+	}
+}
+
 func TestAgentToolDefaultFollowsBackgroundSetting(t *testing.T) {
 	created := make(chan Invocation, 1)
 	m := testManager(t, func(_ context.Context, inv Invocation) (Child, error) {

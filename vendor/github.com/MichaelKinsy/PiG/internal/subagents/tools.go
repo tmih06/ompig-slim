@@ -241,7 +241,7 @@ func (t *Tool) Execute(ctx context.Context, callID string, raw json.RawMessage, 
 		// The envelope carries the outcome, so the text keeps the exact result for
 		// a completed child and states an incomplete one instead of returning
 		// nothing the model could read as success.
-		result := textResult(toolResultPreview(retrievalText(r)), r.Envelope())
+		result := textResult(retrievalText(r), r.Envelope())
 		result.IsError = r.Outcome() != OutcomeCompleted && r.Outcome() != OutcomeRunning
 		return result, nil
 	case "get_subagent_result":
