@@ -14,7 +14,7 @@ OMP and Pi have separate npm manifests and integrity-checked lockfiles under `be
 Separate dependency trees make installed-footprint comparisons meaningful and avoid sharing one baseline's dependencies with another.
 No globally installed CLI is used.
 
-Pi uses its maintained package scope because the deprecated `@mariozechner` package has no security-fixed release. Pi 1.9.1 still needs a `minimatch` 11.0.10 override because its dependency range otherwise resolves to a version covered by GHSA-3924-r96c-gp9w. OMP 19.5.0 needs no dependency override. Both dependency trees must pass `npm audit`. The measurements below were retested on 2026-12-11 against these current baselines.
+Pi uses its maintained package scope because the deprecated `@mariozechner` package has no security-fixed release. Pi 1.9.1 still needs a `minimatch` 11.0.10 override because its dependency range otherwise resolves to a version covered by GHSA-3924-r96c-gp9w. OMP 19.5.0 needs no dependency override. Both dependency trees must pass `npm audit`. The measurements below were retested on 2026-12-12 against these current baselines.
 
 ## Workload and assertions
 
@@ -131,7 +131,7 @@ Shared system libraries are excluded for every CLI.
 
 | CLI | Entrypoint B | Entrypoint gzip B | Dependencies B | Dependencies gzip B | Runtime B | Runtime gzip B | Total B | Total gzip B |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| ompig-slim 0.3.1 | 83,767,559 | 36,189,840 | 0 | 0 | 0 | 0 | 83,767,559 | 36,189,840 |
+| ompig-slim 0.3.1 | 83,910,919 | 36,230,235 | 0 | 0 | 0 | 0 | 83,910,919 | 36,230,235 |
 | OMP 19.5.0 | 21,339,161 | 7,548,788 | 346,378,090 | 111,595,723 | 107,308,936 | 51,794,221 | 475,026,187 | 170,938,732 |
 | Pi 1.9.1 | 169 | 148 | 125,621,590 | 26,078,462 | 123,655,872 | 44,151,111 | 249,277,631 | 70,229,721 |
 
@@ -139,15 +139,15 @@ Reading the table:
 
 - `ompig-slim` is one self-contained native executable: no interpreter, no dependency tree, nothing to resolve at startup. Nothing is downloaded at run time.
 - OMP's disk cost is dominated by its platform native addon and Bun itself. Pi's is dominated by its JavaScript dependency tree and Node.
-- Compared as total installed bytes, `ompig-slim` is 17.6% of OMP's footprint and 33.6% of Pi's.
-- Compared as compressed download bytes, it is 21.2% of OMP's and 51.5% of Pi's.
-- The 83.8 MB native binary is larger than OMP's 21.3 MB JavaScript bundle and Pi's 169-byte launcher. A fair single-file comparison would only be against another self-contained binary; neither baseline ships one.
+- Compared as total installed bytes, `ompig-slim` is 17.7% of OMP's footprint and 33.7% of Pi's.
+- Compared as compressed download bytes, it is 21.2% of OMP's and 51.6% of Pi's.
+- The 83.9 MB native binary is larger than OMP's 21.3 MB JavaScript bundle and Pi's 169-byte launcher. A fair single-file comparison would only be against another self-contained binary; neither baseline ships one.
 - The interpreter numbers are the exact Node and Bun executables on this host and are not charged to a CLI a second time elsewhere.
 - Two other views are worth stating explicitly: total installed bytes is 5.7x smaller than OMP and 3.0x smaller than Pi; compressed download bytes is 4.7x smaller than OMP and 1.9x smaller than Pi.
 - The compressed gap against Pi is narrow because a stripped Go binary, dominated by machine code, type metadata, and pclntab, compresses less than JavaScript text does. Raw disk footprint is where the native build wins clearly.
 
 Historical pre-optimization, locally cross-compiled `linux/amd64` release artifact: `ompig-slim-linux-x64.tar.gz` is 35,092,196 bytes, containing an 80,150,688-byte binary plus licenses.
-The optimized x86-64 development build above is 83,767,559 bytes; architecture, source revision and linker inputs differ, so compare matching release archives to release archives.
+The optimized x86-64 development build above is 83,910,919 bytes; architecture, source revision and linker inputs differ, so compare matching release archives to release archives.
 
 Historical pre-optimization contents of the stripped arm64 executable (section/compression experiments were not rerun for this optimization):
 
@@ -167,7 +167,7 @@ xz reaches 24,690,828 bytes and zstd-19 reaches 27,396,204 bytes on this binary;
 Largest embedded payloads are the codemode/QuickJS runtime, syntax-highlighting data, and the Lisp extension builder.
 
 `benchmarks/evidence/footprint.json` records these numbers with the command that produced them.
-The distribution columns and the 120-turn timing numbers above come from one build measured on 2026-12-11.
+The distribution columns and the 120-turn timing numbers above come from one build measured on 2026-12-12.
 
 ## Historical Go 1.27.4 rebenchmark
 
@@ -392,6 +392,46 @@ Not changed: terminal scrollback replay and initial parsing of the necessary
 active context. Fullscreen avoids the regular terminal's full-scrollback write,
 but the optimization does not override a user's chosen TUI mode.
 
+## Transcript and hook reuse optimization
+
+PR [#203](https://github.com/tmih06/ompig-slim/pull/203) reuses immutable transcript, hook-context, projection, and bundled-rule work across headless turns instead of rebuilding it for every provider request. The comparison below uses the synthetic loopback workload above: three measured runs after one warmup, 120 long-session turns plus 12 resumed turns, on a Linux x86-64 host with eight reported CPUs. Before is merge parent `cf3744c`; after is squash-merged commit `2d42cc9`. Both sides include the preceding Nerd Font preset commit, so the comparison isolates PR #203. Raw per-run arrays, executable hashes, machine metadata, allocation metrics, and commands are in [`transcript-rule-reuse.json`](../benchmarks/evidence/transcript-rule-reuse.json).
+
+| Metric | Before | After | Change |
+|---|---:|---:|---:|
+| Long median turn | 37.5 ms | 14.3 ms | 2.62x faster |
+| Long p95 turn | 65.0 ms | 24.3 ms | 2.68x faster |
+| Long first text | 35.7 ms | 12.9 ms | 2.76x faster |
+| Long throughput | 27.6 turns/s | 66.9 turns/s | +142.4% |
+| Long CPU | 2.40 s | 0.88 s | -63.3% |
+| Long peak RSS | 124.5 MiB | 84.2 MiB | -32.3% |
+| Resume median turn | 61.3 ms | 20.4 ms | 3.01x faster |
+| Resume p95 turn | 98.2 ms | 34.6 ms | 2.84x faster |
+| Resume throughput | 15.7 turns/s | 44.6 turns/s | +183.6% |
+| Resume CPU | 0.52 s | 0.17 s | -66.1% |
+| Resume peak RSS | 117.6 MiB | 84.2 MiB | -28.4% |
+
+Startup did not improve: long-session ready medians were 48.1 ms before and 58.3 ms after, with per-run ranges of 47.7-48.4 ms before and 48.5-84.2 ms after. Resume ready medians were both 78.1 ms. Three process launches are too noisy for a startup regression claim, and no startup speedup is claimed; the optimization target is per-turn work after startup.
+
+One instrumented long-session run per binary measured the allocation effect. Profiling changes timing, so these runs are separate from the latency comparison:
+
+| Metric | Before | After | Change |
+|---|---:|---:|---:|
+| Allocated bytes | 933,842,680 | 155,960,632 | 5.99x less |
+| Allocated objects | 7,329,613 | 1,017,171 | 7.21x fewer |
+| Mapped runtime bytes | 80,120,088 | 45,775,112 | -42.9% |
+| Profile max RSS | 124,956,672 B | 86,106,112 B | -31.1% |
+
+The changes remove repeated work rather than disabling features:
+
+- `TransformMessages` and provider tool-flow preparation borrow valid immutable histories and copy only after the first real edit. Conversion remains linear in history when it is needed.
+- Explicit read-only context/turn hooks borrow immutable input; ordinary hooks retain defensive copies and ownership isolation.
+- Summary-only boundary handlers avoid materializing unused projected history, while drafts still receive validation and repair.
+- Request preparation, next-turn preparation, and visible-context filtering reuse unchanged projections incrementally, retaining spare append capacity in exchange for avoiding repeated copies.
+- Embedded streaming rules are decoded and compiled once per extension factory rather than once per agent start; the shared catalog is immutable.
+- GC restoration now falls back when live or cumulative allocation crosses explicit bounds, so the reduced-GC latency path cannot persist indefinitely under sustained allocation.
+
+Binary footprint is not smaller: the measured entrypoint grew from 83,894,535 to 83,910,919 bytes (+16,384 B, +0.020%), and its gzip measurement grew from 36,225,210 to 36,230,235 bytes (+5,025 B, +0.014%). These are development-build measurements, not release archive sizes.
+
 ## Remote client round-trip latency
 
 `internal/broker/remote_latency_test.go` exercises real authenticated HTTP and
@@ -475,8 +515,8 @@ The landing review found no additional measured optimization worth that tradeoff
 ## Measured CPU optimization
 
 Local evidence is retained under `benchmarks/evidence/`.
-The host was Linux arm64 with four reported CPUs, Go 1.27.3, Node 24.18.0, and Bun 1.4.4.
-These measurements are not results from the GitHub x64 runner.
+The scanner microbenchmark host was Linux arm64 with four reported CPUs, Go 1.27.3, Node 24.18.0, and Bun 1.4.4.
+These scanner measurements are not results from the GitHub x64 runner.
 
 A CPU profile of `BenchmarkCanonicalSession` attributed approximately 85% of sampled CPU to the canonical JSON scanner's string-token scan.
 That scanner checked source-text bytes one at a time even though the serializer already had a word-at-a-time `PlainEnd` scan.
@@ -497,16 +537,16 @@ Both versions also report zero allocated bytes per operation with a reused desti
 The tests compare both scan forms with an independent scalar oracle and compare fast JSON canonicalization against the full rewrite, including Unicode, controls, escapes, surrogate pairs, and boundary offsets.
 A bounded fuzz run exercised over 323,000 inputs without a mismatch.
 
-Five-run, 120-turn full-session medians, retested on 2026-12-11 against the current build:
+Five-run, 120-turn full-session medians, retested on 2026-12-12 against the current build on Linux x86-64 with eight reported CPUs, Go 1.27.5, Node 24.18.0, and Bun 1.4.4:
 
 | CLI | Ready ms | Turn ms | Peak RSS MiB | User + system CPU seconds |
 |---|---:|---:|---:|---:|
-| ompig-slim | 48.8 | 38.7 | 191.9 | 2.43 |
-| OMP | 1289.1 | 25.2 | 862.3 | 6.38 |
-| Pi | 563.8 | 20.8 | 459.3 | 3.52 |
+| ompig-slim | 50.2 | 13.4 | 85.2 | 0.84 |
+| OMP | 1308.4 | 25.5 | 853.8 | 6.52 |
+| Pi | 527.9 | 19.8 | 458.2 | 3.34 |
 
 These are the same optimized local-mode runs reported in [the CLI comparison](../benchmarks/COMPARISON.md).
-The scanner microbenchmark above is a separate historical retest, not attribution for the full-session improvements; those come from the [local-mode optimization](#local-mode-optimization).
+The scanner microbenchmark above is a separate historical retest, not attribution for the full-session improvements; those come from the [local-mode optimization](#local-mode-optimization) and [transcript/hook reuse optimization](#transcript-and-hook-reuse-optimization).
 `local-metrics.json` retains per-run metrics, versions, executable hashes, and the run order for these observations; it omits the large sample timelines, which CI retains in its artifacts.
 
 To reproduce the scanner profiles without rebuilding the application:

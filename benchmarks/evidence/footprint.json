@@ -17,14 +17,14 @@
       "total_gzip_bytes": 170938732
     },
     "ompig-slim": {
-      "entry_bytes": 83767559,
-      "entry_gzip_bytes": 36189840,
+      "entry_bytes": 83910919,
+      "entry_gzip_bytes": 36230235,
       "installed_gzip": 0,
       "installed_raw": 0,
       "runtime_bytes": 0,
       "runtime_gzip_bytes": 0,
-      "total_bytes": 83767559,
-      "total_gzip_bytes": 36189840
+      "total_bytes": 83910919,
+      "total_gzip_bytes": 36230235
     },
     "pi": {
       "entry_bytes": 169,
@@ -38,7 +38,7 @@
     }
   },
   "host": "Linux x86-64, 8 CPUs, 31.3 GiB RAM; Node 24.18.0; Bun 1.4.4; Go 1.27.5",
-  "measured": "2026-12-11",
+  "measured": "2026-12-12",
   "method": "python3 scripts/benchmark.py --slim bin/ompig-slim --runs 5 --warmups 1 --turns 120 --resume-turns 12",
   "native_release": {
     "archive": "ompig-slim-linux-x64.tar.gz",
@@ -47,7 +47,7 @@
     "note": "Historical pre-optimization cross-compiled linux/amd64 archive produced locally by VERSION=0.1.5 bash scripts/build-binaries.sh --platform linux-x64; not rebuilt for the current source or measured host.",
     "payload_bytes_with_licenses": 80490824
   },
-  "note": "Raw bytes are summed over regular files, skipping symlinks and deduplicating resolved paths. gzip is one stream at level 6 over sorted paths. Runtime is the interpreter executable (bun or node). Shared system libraries are excluded. ompig-slim entry is the 0.3.1 development build in this checkout, not a release archive.",
+  "note": "Raw bytes are summed over regular files, skipping symlinks and deduplicating resolved paths. gzip is one stream at level 6 over sorted paths. Runtime is the interpreter executable (bun or node). Shared system libraries are excluded. ompig-slim entry is the development build at commit 2d42cc9 in this checkout, not a release archive.",
   "stripped_binary_sections": {
     "data": 1406210,
     "go_type": 6055888,
