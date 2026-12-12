@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"slices"
 	"sync"
 	"unsafe"
 
@@ -77,9 +78,11 @@ func (c *llmMemo) convert(msgs []AgentMessage) []ai.Message {
 	}
 	if next == len(msgs) {
 		// Every input converted stably, so the remembered immutable values are
-		// the result. Clip the slice: a caller that appends anyway gets a new
-		// backing array rather than writing through the memo.
-		return c.out[:len(c.out):len(c.out)]
+		// the result. The backing array remains the memo's scratch space: copy
+		// its interface words, or a later conversion can rewrite a transcript a
+		// caller retained. The copy is shallow because the converted values are
+		// immutable while their transcript is live.
+		return slices.Clone(c.out)
 	}
 	result := make([]ai.Message, len(c.out), len(msgs))
 	copy(result, c.out)
