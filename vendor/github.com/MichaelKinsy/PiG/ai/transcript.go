@@ -381,6 +381,15 @@ func RenderSystemMessageUpdate(message SystemMessage) string {
 	return strings.Join(parts, "\n\n")
 }
 
+// singleSystemMessageAlreadyCollapsed reports whether replaying one leading
+// system message cannot change it. Replay canonicalizes section order, drops
+// removed sections, folds tool deltas, and rewrites block content as text, so
+// only the common plain-prompt shape can borrow the input transcript.
+func singleSystemMessageAlreadyCollapsed(message SystemMessage) bool {
+	_, plainText := message.Content.(SystemText)
+	return plainText && len(message.Sections) == 0 && len(message.ToolsAdded) == 0 && len(message.ToolsRemoved) == 0
+}
+
 // CollapseSystemMessages and ResolveTranscript share the messages of the transcript they are given: nothing modifies a
 // transcript's messages (Messages hands out copies, At's callers and borrowers must not modify), and every one of them is already
 // normalized and validated, so only the collapsed system message is new. Providers borrow the result (collapsedMessages,
@@ -392,6 +401,28 @@ func CollapseSystemMessages(context TranscriptContext) TranscriptContext {
 	var messages []Message
 	if context.err == nil {
 		messages = context.messages
+	}
+	if context.err != nil {
+		return TranscriptContext{messages: make([]Message, 0)}
+	}
+	systemCount, firstSystem := 0, -1
+	for i, message := range messages {
+		if _, system := message.(SystemMessage); system {
+			systemCount++
+			if firstSystem < 0 {
+				firstSystem = i
+			}
+		}
+	}
+	if systemCount == 0 {
+		return context
+	}
+	if systemCount == 1 && firstSystem == 0 {
+		if leading, ok := messages[0].(SystemMessage); ok && singleSystemMessageAlreadyCollapsed(leading) {
+			// Transcript messages are immutable, so borrowing the input is the
+			// same value as rebuilding it.
+			return context
+		}
 	}
 	head := currentSystemMessage(messages, false)
 	out := make([]Message, 0, len(messages))

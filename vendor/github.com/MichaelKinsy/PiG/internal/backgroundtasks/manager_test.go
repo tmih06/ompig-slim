@@ -85,6 +85,50 @@ func TestBackgroundTaskCompletesAndNotifiesAtTurnBoundary(t *testing.T) {
 	}
 }
 
+func TestQuiescenceWaitsForNotificationDelivery(t *testing.T) {
+	notifyStarted := make(chan struct{})
+	releaseNotify := make(chan struct{})
+	m := NewManager(Host{
+		Notify: func(string) {
+			close(notifyStarted)
+			<-releaseNotify
+		},
+		ParentRunning: func() bool { return false },
+	})
+	var releaseOnce sync.Once
+	closeRelease := func() { releaseOnce.Do(func() { close(releaseNotify) }) }
+	defer func() {
+		closeRelease()
+		m.Close()
+	}()
+	if _, err := m.Start(context.Background(), "bash", "printf done", func(context.Context, agent.ToolUpdateCallback) (agent.AgentToolResult, error) {
+		return result("done"), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-notifyStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("notification delivery did not start")
+	}
+	quiescent := make(chan error, 1)
+	go func() { quiescent <- m.WaitForQuiescence(context.Background()) }()
+	select {
+	case err := <-quiescent:
+		t.Fatalf("quiescence returned during notification delivery: %v", err)
+	case <-time.After(30 * time.Millisecond):
+	}
+	closeRelease()
+	select {
+	case err := <-quiescent:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("quiescence did not observe completed notification delivery")
+	}
+}
+
 func TestBackgroundTaskCancelPropagatesContext(t *testing.T) {
 	m := NewManager(Host{})
 	defer m.Close()

@@ -13,7 +13,6 @@ import (
 	"github.com/MichaelKinsy/PiG/internal/jsloop"
 	"github.com/MichaelKinsy/PiG/internal/stackprime"
 
-	"github.com/MichaelKinsy/PiG/agent"
 	"github.com/MichaelKinsy/PiG/ai"
 	"github.com/MichaelKinsy/PiG/coding"
 	"github.com/MichaelKinsy/PiG/coding/extension"
@@ -495,7 +494,7 @@ func (a *rpcAdmission) promptInput(id rpcRequestID, cmd RPCPromptCommand) {
 		prepare := func() {
 			a.beforeAgentStart(id, start, coding.BuildUserContent(text, input.images), len(input.images) > 0, failStarted)
 		}
-		if slices.ContainsFunc(a.session.Messages(), func(m agent.AgentMessage) bool { return m.Assistant != nil }) {
+		if a.session.HasAssistantMessage() {
 			checked := a.promptCompactionCheck()
 			checked.then(func(_ struct{}, err error) {
 				switch {

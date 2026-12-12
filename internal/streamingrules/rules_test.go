@@ -207,3 +207,27 @@ func TestDiscovery(t *testing.T) {
 		}
 	}
 }
+
+func TestBuiltinCatalogReuse(t *testing.T) {
+	catalog := loadBuiltinCatalog()
+	first, firstWarnings := loadRulesWithCatalog(t.TempDir(), t.TempDir(), readSettings(nil), catalog)
+	second, secondWarnings := loadRulesWithCatalog(t.TempDir(), t.TempDir(), readSettings(nil), catalog)
+	if len(firstWarnings) != 0 || len(secondWarnings) != 0 || len(first) == 0 || len(first) != len(second) {
+		t.Fatalf("first=%d/%v second=%d/%v", len(first), firstWarnings, len(second), secondWarnings)
+	}
+	for i := range first {
+		if first[i] != second[i] {
+			t.Fatal("reused catalog did not share its immutable builtin rule", i)
+		}
+	}
+	config := readSettings(map[string]any{"ttsr": map[string]any{"disabledRules": []any{first[0].name}}})
+	filtered, warnings := loadRulesWithCatalog(t.TempDir(), t.TempDir(), config, catalog)
+	if len(warnings) != 0 || len(filtered) != len(first)-1 {
+		t.Fatalf("filtered=%d/%v first=%d", len(filtered), warnings, len(first))
+	}
+	for _, rule := range filtered {
+		if rule.name == first[0].name {
+			t.Fatal("reused catalog ignored a disabled rule")
+		}
+	}
+}

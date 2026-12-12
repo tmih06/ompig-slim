@@ -37,7 +37,42 @@ func readSettings(values map[string]any) settings {
 	return result
 }
 
+type builtinCatalog struct {
+	rules    []*rule
+	warnings []string
+}
+
+func loadBuiltinCatalog() builtinCatalog {
+	var catalog builtinCatalog
+	files, err := fs.Glob(builtins, "builtin/*.md")
+	if err != nil {
+		catalog.warnings = append(catalog.warnings, "cannot list built-in rules: "+err.Error())
+		return catalog
+	}
+	for _, file := range files {
+		data, err := builtins.ReadFile(file)
+		if err != nil {
+			catalog.warnings = append(catalog.warnings, "cannot read "+file+": "+err.Error())
+			continue
+		}
+		name := strings.TrimSuffix(filepath.Base(file), ".md")
+		r, _, err := parseRule(name, file, string(data), true)
+		if err != nil {
+			catalog.warnings = append(catalog.warnings, fmt.Sprintf("%s: %s", file, err))
+			continue
+		}
+		if r != nil {
+			catalog.rules = append(catalog.rules, r)
+		}
+	}
+	return catalog
+}
+
 func loadRules(cwd, agentDir string, config settings) ([]*rule, []string) {
+	return loadRulesWithCatalog(cwd, agentDir, config, loadBuiltinCatalog())
+}
+
+func loadRulesWithCatalog(cwd, agentDir string, config settings, catalog builtinCatalog) ([]*rule, []string) {
 	if !config.enabled {
 		return nil, nil
 	}
@@ -93,17 +128,13 @@ func loadRules(cwd, agentDir string, config settings) ([]*rule, []string) {
 		}
 	}
 	if config.builtin {
-		files, err := fs.Glob(builtins, "builtin/*.md")
-		if err != nil {
-			warnings = append(warnings, "cannot list built-in rules: "+err.Error())
-		}
-		for _, file := range files {
-			data, err := builtins.ReadFile(file)
-			if err != nil {
-				warnings = append(warnings, "cannot read "+file+": "+err.Error())
+		warnings = append(warnings, catalog.warnings...)
+		for _, r := range catalog.rules {
+			if seen[r.name] || config.disabled[r.name] {
 				continue
 			}
-			add(strings.TrimSuffix(filepath.Base(file), ".md"), file, data, true)
+			seen[r.name] = true
+			rules = append(rules, r)
 		}
 	}
 	return rules, warnings

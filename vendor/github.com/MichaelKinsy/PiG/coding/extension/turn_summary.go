@@ -24,3 +24,23 @@ func OnTurnEndSummary(api API, handler func(context.Context, TurnEndEvent) (Turn
 		return result, err
 	})
 }
+
+// OnAgentBeforeSettleSummary registers an awaited settlement handler that needs
+// the outcome and prior drafts, but not the projected history. Context is always
+// empty. Ordering, draft validation, continuation and errors are identical to
+// OnAgentBeforeSettle. Hosts without the summary path use ordinary dispatch with
+// the context removed.
+func OnAgentBeforeSettleSummary(api API, handler func(context.Context, *AgentBeforeSettleEvent) (AgentBeforeSettleEventResult, error)) func() {
+	if summaries, ok := api.(interface {
+		OnAgentBeforeSettleSummary(func(context.Context, *AgentBeforeSettleEvent) (AgentBeforeSettleEventResult, error)) func()
+	}); ok {
+		return summaries.OnAgentBeforeSettleSummary(handler)
+	}
+	return api.OnAgentBeforeSettle(func(ctx context.Context, event *AgentBeforeSettleEvent) (AgentBeforeSettleEventResult, error) {
+		context := event.Context
+		event.Context = BoundaryContextPreview{}
+		result, err := handler(ctx, event)
+		event.Context = context
+		return result, err
+	})
+}

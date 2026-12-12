@@ -187,6 +187,26 @@ func (a *api) OnAgentBeforeSettle(handler func(ctx context.Context, evt *extensi
 	return onResult(a, "agent_before_settle", handler)
 }
 
+// OnAgentBeforeSettleSummary is the native summary path for settlement handlers
+// that cannot read or mutate the projected session history. Unsubscribe removes
+// exactly this registration, including during dispatch.
+func (a *api) OnAgentBeforeSettleSummary(handler func(context.Context, *extension.AgentBeforeSettleEvent) (extension.AgentBeforeSettleEventResult, error)) func() {
+	a.assertActive()
+	a.mu.Lock()
+	a.nextHandler++
+	id := a.nextHandler
+	a.mu.Unlock()
+	a.ext.AddBoundarySummaryHandler("agent_before_settle", id, func(args ...any) (any, error) {
+		event, ctx, _, err := handlerEvent[*extension.AgentBeforeSettleEvent]("agent_before_settle", args)
+		if err != nil {
+			return nil, err
+		}
+		result, err := handler(ctx, event)
+		return resultOrNil(result), err
+	})
+	return func() { a.ext.RemoveEventHandler("agent_before_settle", id) }
+}
+
 func (a *api) OnAgentSettled(handler extension.ExtensionHandlerNoResult[extension.AgentSettledEvent]) func() {
 	return onEvent(a, "agent_settled", handler)
 }
@@ -205,6 +225,26 @@ func (a *api) OnCacheWarmingDecision(handler func(ctx context.Context, evt exten
 
 func (a *api) OnTurnStart(handler extension.ExtensionHandlerNoResult[extension.TurnStartEvent]) func() {
 	return onEvent(a, "turn_start", handler)
+}
+
+// OnContextReadOnly is the native read-only-input context path. The handler may
+// return replacement messages but must not mutate its input or anything reachable
+// from it. Unsubscribe removes exactly this registration, including during dispatch.
+func (a *api) OnContextReadOnly(handler func(context.Context, extension.ContextEvent) (extension.ContextEventResult, error)) func() {
+	a.assertActive()
+	a.mu.Lock()
+	a.nextHandler++
+	id := a.nextHandler
+	a.mu.Unlock()
+	a.ext.AddContextReadOnlyHandler(id, func(args ...any) (any, error) {
+		event, ctx, _, err := handlerEvent[extension.ContextEvent]("context", args)
+		if err != nil {
+			return nil, err
+		}
+		result, err := handler(ctx, event)
+		return resultOrNil(result), err
+	})
+	return func() { a.ext.RemoveEventHandler("context", id) }
 }
 
 func (a *api) OnTurnEnd(handler func(ctx context.Context, evt extension.TurnEndEvent) (extension.TurnEndEventResult, error)) func() {

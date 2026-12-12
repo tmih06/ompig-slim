@@ -199,9 +199,9 @@ func (s *Session) startCacheWarming(model *ai.Model, transcript ai.TranscriptCon
 // or a failed or missing final response must decline the offer instead of
 // compacting content the summary never saw.
 func (s *Session) idleCompactionEligibility() func() bool {
-	messages := s.agent.MessagesSnapshot()
+	messages := s.agent.MessagesReadOnly()
 	return func() bool {
-		current := s.agent.MessagesSnapshot()
+		current := s.agent.MessagesReadOnly()
 		if len(current) != len(messages)+1 {
 			return false
 		}
@@ -218,13 +218,13 @@ func (s *Session) idleCompactionEligibility() func() bool {
 // identity, as upstream compares message objects; a copied message list with
 // the same messages stays current.
 func (s *Session) cacheContextIsCurrent(requestModel *ai.Model) func() bool {
-	messages := s.agent.MessagesSnapshot()
+	messages := s.agent.MessagesReadOnly()
 	return func() bool {
 		current := s.agent.Model()
 		if current == nil || providerID(current) != providerID(requestModel) || current.ID != requestModel.ID {
 			return false
 		}
-		currentMessages := s.agent.MessagesSnapshot()
+		currentMessages := s.agent.MessagesReadOnly()
 		return len(messages) <= len(currentMessages) && slices.EqualFunc(messages, currentMessages[:len(messages)], sameAgentMessage)
 	}
 }

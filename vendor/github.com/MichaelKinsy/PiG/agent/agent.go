@@ -901,9 +901,15 @@ type Agent struct {
 	// validated remembers the history values every request of this agent has already validated.
 	validated *ai.ValidationMemo
 	// llm remembers the provider form of the history the previous request converted.
-	llm                llmMemo
-	stateMu            sync.RWMutex
-	forcedSystemPrompt *string
+	llm llmMemo
+	// finishTurnReadOnly, prepareNextTurnReadOnly and prepareRequestReadOnly
+	// are explicit opt-in ownership contracts used by the coding Session's own
+	// hooks. Ordinary hook assignment clears them.
+	finishTurnReadOnly      bool
+	prepareNextTurnReadOnly bool
+	prepareRequestReadOnly  bool
+	stateMu                 sync.RWMutex
+	forcedSystemPrompt      *string
 	// loopTurns is the owner's model of Pi's event loop (jsloop.Turns), which the run's I/O and tools tell when the loop turns; nil for an owner that holds none.
 	loopTurns *jsloop.Turns
 	// messagesMu guards writes to messages and MessagesSnapshot reads, so
@@ -1393,6 +1399,31 @@ func (a *Agent) MessagesSnapshot() []AgentMessage {
 	return slices.Clone(a.messages)
 }
 
+// MessagesReadOnly captures the current history without copying it. The
+// caller must not mutate the returned slice; use it only for reads whose cost
+// would otherwise copy the whole transcript. Entries themselves follow the
+// agent's existing immutability contract.
+func (a *Agent) MessagesReadOnly() []AgentMessage {
+	a.messagesMu.RLock()
+	defer a.messagesMu.RUnlock()
+	return a.messages[:len(a.messages):len(a.messages)]
+}
+
+// ScanMessagesBackward calls yield for each message from newest to oldest
+// until yield returns false. The captured slice is never exposed or copied;
+// message entries are immutable once appended, so readers do not need a
+// defensive copy of the whole transcript merely to scan it.
+func (a *Agent) ScanMessagesBackward(yield func(AgentMessage) bool) {
+	a.messagesMu.RLock()
+	messages := a.messages
+	a.messagesMu.RUnlock()
+	for i := len(messages) - 1; i >= 0; i-- {
+		if !yield(messages[i]) {
+			return
+		}
+	}
+}
+
 // setMessages replaces the message history under messagesMu.
 func (a *Agent) setMessages(msgs []AgentMessage) {
 	a.messagesMu.Lock()
@@ -1873,6 +1904,18 @@ func (a *Agent) SetFinishTurn(fn FinishTurn) {
 	a.stateMu.Lock()
 	defer a.stateMu.Unlock()
 	a.opts.FinishTurn = fn
+	a.finishTurnReadOnly = false
+}
+
+// SetFinishTurnReadOnly is SetFinishTurn with the explicit contract that the
+// hook does not mutate the transcript or new-message slices in its turn
+// context. The coding Session's boundary dispatcher satisfies that contract;
+// ordinary callers should use SetFinishTurn.
+func (a *Agent) SetFinishTurnReadOnly(fn FinishTurn) {
+	a.stateMu.Lock()
+	defer a.stateMu.Unlock()
+	a.opts.FinishTurn = fn
+	a.finishTurnReadOnly = true
 }
 
 // FinishTurnHook returns the current FinishTurn hook, or nil.
@@ -1888,6 +1931,18 @@ func (a *Agent) SetPrepareRequest(fn PrepareRequest) {
 	a.stateMu.Lock()
 	defer a.stateMu.Unlock()
 	a.opts.PrepareRequest = fn
+	a.prepareRequestReadOnly = false
+}
+
+// SetPrepareRequestReadOnly is SetPrepareRequest with the explicit contract
+// that the hook does not mutate the message slice in its request context or a
+// replacement context's message slice after returning it. It may still return
+// a replacement context.
+func (a *Agent) SetPrepareRequestReadOnly(fn PrepareRequest) {
+	a.stateMu.Lock()
+	defer a.stateMu.Unlock()
+	a.opts.PrepareRequest = fn
+	a.prepareRequestReadOnly = true
 }
 
 // PrepareRequestHook returns the current PrepareRequest hook, or nil.
@@ -1903,6 +1958,17 @@ func (a *Agent) SetPrepareNextTurnWithContext(fn PrepareNextTurn) {
 	a.stateMu.Lock()
 	defer a.stateMu.Unlock()
 	a.opts.PrepareNextTurnWithContext = fn
+	a.prepareNextTurnReadOnly = false
+}
+
+// SetPrepareNextTurnWithContextReadOnly is SetPrepareNextTurnWithContext with
+// the explicit contract that the hook does not mutate the transcript or
+// new-message slices in its turn context. It may still return replacements.
+func (a *Agent) SetPrepareNextTurnWithContextReadOnly(fn PrepareNextTurn) {
+	a.stateMu.Lock()
+	defer a.stateMu.Unlock()
+	a.opts.PrepareNextTurnWithContext = fn
+	a.prepareNextTurnReadOnly = true
 }
 
 // PrepareNextTurnWithContextHook returns the current PrepareNextTurnWithContext hook, or nil.
@@ -1917,6 +1983,7 @@ func (a *Agent) SetPrepareNextTurn(fn func(ctx context.Context) (*AgentLoopTurnU
 	a.stateMu.Lock()
 	defer a.stateMu.Unlock()
 	a.opts.PrepareNextTurn = fn
+	a.prepareNextTurnReadOnly = false
 }
 
 // PrepareNextTurnHook returns the current context-only PrepareNextTurn hook, or nil.

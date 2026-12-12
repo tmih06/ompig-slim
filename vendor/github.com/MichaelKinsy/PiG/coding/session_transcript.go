@@ -3,6 +3,7 @@ package coding
 import (
 	"context"
 	"maps"
+	"reflect"
 	"slices"
 	"time"
 
@@ -219,13 +220,14 @@ func (s *Session) initSystemPrompt(opts SessionOptions) {
 
 // contextFromProjection is the canonical Session projection as the agent's loop context, keeping the current instruction baseline.
 func (s *Session) contextFromProjection(projection codingagent.SessionProjection) []agent.AgentMessage {
-	return withInstructionBaseline(s.agent.Messages(), projection.Messages)
+	return withInstructionBaseline(s.agent.MessagesReadOnly(), projection.Messages)
 }
 
 // prepareRequest re-projects the Session before every provider request, so
 // context edits and compactions written during a run reach the next request
 // (agent-session.ts _installAgentRequestProjection).
 func (s *Session) prepareRequest(ctx context.Context, request agent.PrepareRequestContext) (*agent.AgentRequestUpdate, error) {
+	inputContext := request.Context
 	failed := s.failedResponse.Swap(nil)
 	// prepare projects the Session and passes the projection through the hook the supplied Agent had before the Session installed its own.
 	prepare := func() (previous *agent.AgentRequestUpdate, requestContext *agent.AgentContext, projection codingagent.SessionProjection, err error) {
@@ -256,7 +258,7 @@ func (s *Session) prepareRequest(ctx context.Context, request agent.PrepareReque
 		thinking = *previous.ThinkingLevel
 	}
 	if !IsVirtualModel(model) {
-		return &agent.AgentRequestUpdate{Context: requestContext, Model: model, ThinkingLevel: &thinking}, nil
+		return requestUpdateFor(inputContext, requestContext, model, thinking), nil
 	}
 	// A routing failure rejects, which ends the run with an error response.
 	route, err := s.routeRequest(ctx, model, thinking, requestContext.Messages, failed)
@@ -276,7 +278,55 @@ func (s *Session) prepareRequest(ctx context.Context, request agent.PrepareReque
 			return nil, err
 		}
 	}
-	return &agent.AgentRequestUpdate{Context: requestContext, Model: route.Model, ThinkingLevel: &route.ThinkingLevel}, nil
+	return requestUpdateFor(inputContext, requestContext, route.Model, route.ThinkingLevel), nil
+}
+
+// sameAgentTools reports whether two executable tool lists carry the same
+// tool implementations. Non-comparable implementations are conservatively
+// treated as changed because they have no reliable identity to compare.
+func sameAgentTools(a, b []agent.AgentTool) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		ta, tb := reflect.TypeOf(a[i]), reflect.TypeOf(b[i])
+		if ta != tb {
+			return false
+		}
+		if ta == nil {
+			continue
+		}
+		if !ta.Comparable() || a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// requestUpdateFor returns the update for one request. When the projected
+// context is already the loop's context, it leaves Context nil: replacing it
+// would copy an unchanged transcript before the loop's next append. Model and
+// thinking still update because a virtual route or prior hook can change them.
+func requestUpdateFor(input agent.AgentContext, context *agent.AgentContext, model *ai.Model, thinking ai.ModelThinkingLevel) *agent.AgentRequestUpdate {
+	update := &agent.AgentRequestUpdate{Model: model, ThinkingLevel: &thinking}
+	if !sameAgentContext(input, *context) {
+		update.Context = context
+	}
+	return update
+}
+
+// sameAgentContext reports whether two contexts carry the same immutable
+// message objects and executable tool implementations.
+func sameAgentContext(a, b agent.AgentContext) bool {
+	if len(a.Messages) != len(b.Messages) || !sameAgentTools(a.Tools, b.Tools) {
+		return false
+	}
+	for i := range b.Messages {
+		if !sameAgentMessage(a.Messages[i], b.Messages[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 // executableContext is the projected transcript with the agent's current tools: messages declare the provider-visible loadout and context.tools keeps the executable implementations.
@@ -351,7 +401,10 @@ func (s *Session) prepareNextTurn(ctx context.Context, turn agent.PrepareNextTur
 	}
 	// _preparePromptAndToolLoadout applies the whole loadout before each later turn, so prepareLoadout hooks and the hidden declarations they set follow the state they read (agent-session.ts:1743-1755); the turn's tools are the ones it declares.
 	s.applyPromptToolLoadout(s.ActiveToolNames())
-	update.Context = s.executableContext(projected)
+	refreshed := s.executableContext(projected)
+	if !sameAgentContext(turn.Context, *refreshed) {
+		update.Context = refreshed
+	}
 	system, err := s.promptSectionUpdate(projected)
 	if err != nil {
 		return nil, err

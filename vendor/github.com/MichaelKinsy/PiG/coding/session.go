@@ -68,6 +68,9 @@ type Session struct {
 	inner                    *icodingagent.Session
 	contextUsageMu           sync.Mutex
 	contextUsageMemo         contextUsageMemo
+	contextVisibleMu         sync.Mutex
+	contextVisibleSource     []agent.AgentMessage
+	contextVisible           []agent.AgentMessage
 	// boundaryRecords are the entry records the latest boundary projection handed its dispatch.
 	boundaryRecords boundaryRecords
 	agent           *agent.Agent
@@ -622,9 +625,17 @@ func NewSession(svcs *AgentSessionServices, opts SessionOptions) (*Session, erro
 			}
 		}
 		previousRequest = sessionAgent.PrepareRequestHook()
-		sessionAgent.SetPrepareNextTurnWithContext(prepareNextTurn)
 		sessionAgent.SetPrepareNextTurn(nil)
-		sessionAgent.SetPrepareRequest(prepareRequest)
+		if previousNextTurn == nil {
+			sessionAgent.SetPrepareNextTurnWithContextReadOnly(prepareNextTurn)
+		} else {
+			sessionAgent.SetPrepareNextTurnWithContext(prepareNextTurn)
+		}
+		if previousRequest == nil {
+			sessionAgent.SetPrepareRequestReadOnly(prepareRequest)
+		} else {
+			sessionAgent.SetPrepareRequest(prepareRequest)
+		}
 		sessionAgent.SetTransformLLMMessages(transformLLMMessages(sessionAgent.TransformLLMMessagesHook(), false))
 	} else {
 		var err error
@@ -650,6 +661,8 @@ func NewSession(svcs *AgentSessionServices, opts SessionOptions) (*Session, erro
 		if err != nil {
 			return nil, err
 		}
+		sessionAgent.SetPrepareNextTurnWithContextReadOnly(prepareNextTurn)
+		sessionAgent.SetPrepareRequestReadOnly(prepareRequest)
 	}
 	agent := sessionAgent
 
@@ -1242,6 +1255,17 @@ func (s *Session) Messages() []agent.AgentMessage {
 		return []agent.AgentMessage{}
 	}
 	return messages
+}
+
+// HasAssistantMessage reports whether the transcript carries an assistant
+// response, without copying the transcript for the check.
+func (s *Session) HasAssistantMessage() bool {
+	found := false
+	s.agent.ScanMessagesBackward(func(message agent.AgentMessage) bool {
+		found = message.Assistant != nil
+		return !found
+	})
+	return found
 }
 
 // providerID returns the model's declared provider identity, falling back to a caller-owned streaming backend when metadata is absent.

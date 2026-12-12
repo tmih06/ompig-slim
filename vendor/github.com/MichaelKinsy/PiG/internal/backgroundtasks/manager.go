@@ -74,9 +74,13 @@ type Manager struct {
 	closed            bool
 	notificationQueue []string
 	notificationTimer *time.Timer
-	changed           chan struct{}
-	detachEvents      func()
-	wg                sync.WaitGroup
+	// notificationInFlight is the synchronous delivery of drained notifications.
+	// It keeps quiescence waiting until the host has started the triggered turn;
+	// otherwise print mode can observe no queue before that turn marks the Session busy.
+	notificationInFlight int
+	changed              chan struct{}
+	detachEvents         func()
+	wg                   sync.WaitGroup
 }
 
 func NewManager(host Host) *Manager {
@@ -184,6 +188,7 @@ func (m *Manager) flushNotifications() {
 	}
 	ids := append([]string(nil), m.notificationQueue...)
 	m.notificationQueue = nil
+	m.notificationInFlight++
 	var parts []string
 	for _, id := range ids {
 		t := m.tasks[id]
@@ -193,11 +198,14 @@ func (m *Manager) flushNotifications() {
 		t.announced = true
 		parts = append(parts, notificationXML(m.snapshotOf(t)))
 	}
-	m.signalLocked()
 	m.mu.Unlock()
 	if len(parts) > 0 && m.host.Notify != nil {
 		m.host.Notify(strings.Join(parts, "\n"))
 	}
+	m.mu.Lock()
+	m.notificationInFlight--
+	m.signalLocked()
+	m.mu.Unlock()
 }
 
 func notificationXML(s Snapshot) string {
@@ -311,7 +319,7 @@ func (m *Manager) Cancel(id string) (Snapshot, error) {
 func (m *Manager) WorkOutstanding() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if len(m.notificationQueue) > 0 || m.notificationTimer != nil {
+	if len(m.notificationQueue) > 0 || m.notificationTimer != nil || m.notificationInFlight > 0 {
 		return true
 	}
 	for _, t := range m.tasks {
@@ -325,7 +333,7 @@ func (m *Manager) WorkOutstanding() bool {
 func (m *Manager) WaitForQuiescence(ctx context.Context) error {
 	for {
 		m.mu.Lock()
-		outstanding := len(m.notificationQueue) > 0 || m.notificationTimer != nil
+		outstanding := len(m.notificationQueue) > 0 || m.notificationTimer != nil || m.notificationInFlight > 0
 		for _, t := range m.tasks {
 			if t.status == StatusRunning {
 				outstanding = true

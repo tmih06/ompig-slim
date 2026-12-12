@@ -147,7 +147,7 @@ func extensionWithTracker(api extension.API, tracker *goal.Tracker) error {
 		updateGoalWidget(ctx, tracker.Get())
 		return nil
 	})
-	api.OnAgentBeforeSettle(func(ctx context.Context, event *extension.AgentBeforeSettleEvent) (extension.AgentBeforeSettleEventResult, error) {
+	extension.OnAgentBeforeSettleSummary(api, func(ctx context.Context, event *extension.AgentBeforeSettleEvent) (extension.AgentBeforeSettleEventResult, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		if state := tracker.Get(); event.Outcome == extension.AgentActivityError && state != nil && state.Status == goal.StatusActive {

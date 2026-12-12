@@ -99,22 +99,41 @@ func sameModelBlocksUnchanged(content []AssistantContentBlock) bool {
 
 // TransformMessages prepares history for a target provider without changing retained messages. It preserves valid same-model signatures, drops another model's thinking, normalizes foreign content and paired IDs, drops incomplete assistant turns, and closes unanswered tool calls before the next turn while holding intervening system updates.
 func TransformMessages(messages []Message, model *Model, normalizeToolCallId func(string, *Model, AssistantMessage) string) []Message {
-	transformed := make([]Message, 0, len(messages))
+	// Most request histories are already valid for their model. Build a copy
+	// only after the first message that truly changes; until then the input's
+	// immutable interface values are the output.
+	var transformed []Message
+	changed := false
+	emit := func(index int, original, converted Message, same bool) {
+		if !changed {
+			if same {
+				return
+			}
+			transformed = make([]Message, 0, len(messages))
+			transformed = append(transformed, messages[:index]...)
+			changed = true
+		}
+		if same {
+			transformed = append(transformed, original)
+		} else {
+			transformed = append(transformed, converted)
+		}
+	}
 	toolCallIdMap := make(map[string]string)
 	supportsImages := slices.Contains(model.Input, "image")
-	for _, value := range messages {
+	for index, value := range messages {
 		switch message := value.(type) {
 		case SystemMessage:
 			if message.Content != nil {
-				transformed = append(transformed, value)
+				emit(index, value, value, true)
 				continue
 			}
 			message.Content = SystemTextBlocks{}
-			transformed = append(transformed, message)
+			emit(index, value, message, false)
 		case UserMessage:
 			// A message that needs no change keeps the interface value it arrived as; boxing the copy would allocate it again.
 			if blocks, isBlocks := message.Content.(UserContentBlocks); message.Content != nil && (supportsImages || !isBlocks || textBlocksOnly(blocks)) {
-				transformed = append(transformed, value)
+				emit(index, value, value, true)
 				continue
 			}
 			if message.Content == nil {
@@ -128,10 +147,10 @@ func TransformMessages(messages []Message, model *Model, normalizeToolCallId fun
 				}
 				message.Content = result
 			}
-			transformed = append(transformed, message)
+			emit(index, value, message, false)
 		case ToolResultMessage:
 			if id := toolCallIdMap[message.ToolCallID]; (supportsImages && message.Content != nil || textBlocksOnly(message.Content)) && (id == "" || id == message.ToolCallID) {
-				transformed = append(transformed, value)
+				emit(index, value, value, true)
 				continue
 			}
 			if message.Content == nil {
@@ -148,11 +167,11 @@ func TransformMessages(messages []Message, model *Model, normalizeToolCallId fun
 			if id := toolCallIdMap[message.ToolCallID]; id != "" && id != message.ToolCallID {
 				message.ToolCallID = id
 			}
-			transformed = append(transformed, message)
+			emit(index, value, message, false)
 		case AssistantMessage:
 			sameModel := message.Provider == model.ProviderMeta.ProviderID && message.API == model.ProviderMeta.API && message.Model == model.ID
 			if sameModel && sameModelBlocksUnchanged(message.Content) {
-				transformed = append(transformed, value)
+				emit(index, value, value, true)
 				continue
 			}
 			blocks := make([]AssistantContentBlock, 0, len(message.Content))
@@ -190,8 +209,11 @@ func TransformMessages(messages []Message, model *Model, normalizeToolCallId fun
 				}
 			}
 			message.Content = blocks
-			transformed = append(transformed, message)
+			emit(index, value, message, false)
 		}
+	}
+	if !changed {
+		return prepareProviderToolFlow(TranscriptContext{messages: messages}).messages
 	}
 	return prepareProviderToolFlow(TranscriptContext{messages: transformed}).messages
 }
