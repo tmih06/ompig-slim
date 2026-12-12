@@ -1371,7 +1371,7 @@ func (m *InteractiveMode) currentSystemPromptOptions() *extension.BuildSystemPro
 	if role == "" || m.opts.SettingsManager == nil {
 		return opts
 	}
-	custom, ok := RoleSystemPrompt(m.opts.SettingsManager.Get().Config, role, m.opts.CWD)
+	custom, ok := RoleSystemPrompt(m.opts.SettingsManager, role, m.opts.CWD)
 	if !ok {
 		return opts
 	}

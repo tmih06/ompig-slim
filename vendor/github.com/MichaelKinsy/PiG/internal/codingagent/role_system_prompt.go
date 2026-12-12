@@ -3,19 +3,45 @@ package codingagent
 import (
 	"os"
 	"strings"
-
-	"github.com/MichaelKinsy/PiG/internal/modelroles"
 )
 
-// RoleSystemPrompt resolves a role's authored prompt binding. An existing path
-// supplies the prompt text; any other nonempty value is literal prompt text.
-// Relative paths follow the session cwd, matching Pi's other prompt inputs.
-func RoleSystemPrompt(config modelroles.Config, role, cwd string) (string, bool) {
-	input := strings.TrimSpace(config.ModelTags[role].SystemPrompt)
+// RoleSystemPrompt resolves a role's authored prompt binding from the settings
+// layer that owns it. Project-relative paths stay in the trusted project;
+// global-relative paths stay in the agent directory, so opening an untrusted
+// checkout cannot redirect a global role at checkout-controlled content. An
+// existing path supplies the prompt text; any other nonempty value is literal
+// prompt text. The cwd fallback serves in-memory managers that have no layer
+// directories of their own.
+func RoleSystemPrompt(settings *SettingsManager, role, cwd string) (string, bool) {
+	if settings == nil {
+		return "", false
+	}
+	project := settings.GetProjectSettings().Config.ModelTags[role]
+	if project.HasSystemPromptOverride() {
+		base := settings.CWD()
+		if base == "" {
+			base = cwd
+		}
+		return resolveRoleSystemPrompt(project.SystemPrompt, base)
+	}
+	global := settings.GetGlobalSettings().Config.ModelTags[role]
+	if global.HasSystemPromptOverride() {
+		base := settings.AgentDir()
+		if base == "" {
+			base = cwd
+		}
+		return resolveRoleSystemPrompt(global.SystemPrompt, base)
+	}
+	merged := settings.Get().Config.ModelTags[role]
+	return resolveRoleSystemPrompt(merged.SystemPrompt, cwd)
+}
+
+func resolveRoleSystemPrompt(input, base string) (string, bool) {
+	input = strings.TrimSpace(input)
 	if input == "" {
 		return "", false
 	}
-	if path, err := ResolvePath(ExpandTildePath(input), cwd); err == nil {
+	if path, err := ResolvePath(ExpandTildePath(input), base); err == nil {
 		if info, statErr := os.Stat(path); statErr == nil && !info.IsDir() {
 			if data, readErr := os.ReadFile(path); readErr == nil {
 				return strings.TrimPrefix(string(data), "\ufeff"), true

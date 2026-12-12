@@ -193,7 +193,7 @@ func (s *Session) createSubagent(ctx context.Context, inv subagents.Invocation) 
 	}
 	promptConfig := inv.Config
 	if role != "" {
-		if custom, ok := icodingagent.RoleSystemPrompt(s.SettingsManager().Get().Config, role, s.CWD()); ok {
+		if custom, ok := icodingagent.RoleSystemPrompt(s.SettingsManager(), role, s.CWD()); ok {
 			promptConfig.SystemPrompt = custom
 			promptConfig.PromptMode = "replace"
 		}

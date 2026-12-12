@@ -44,12 +44,14 @@ Configure the role in `~/.pi/agent/settings.json` or a trusted project's
 
 `systemPrompt` resolution is:
 
-1. an existing file path (absolute, `~/...`, or relative to the root session's
-   working directory) supplies the file contents;
+1. an existing file path supplies the file contents;
 2. any other nonempty value is literal prompt text.
 
-Prefer an absolute or `~/` path in global settings. Relative paths in global
-settings depend on the project from which the session starts.
+Relative paths belong to the settings layer that authored them: project
+settings resolve them against the project root, while global settings resolve
+them against the global agent directory. This keeps a checkout from redirecting
+a global role at checkout-controlled content. Prefer an absolute or `~/` path
+when one prompt file is shared across projects.
 
 Project settings layer over global settings field by field, like the other
 `modelTags` properties. A project can therefore override only `subagent` or only

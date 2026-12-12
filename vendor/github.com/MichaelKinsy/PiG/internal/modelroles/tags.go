@@ -16,6 +16,14 @@ func (t *Tag) SetSystemPrompt(prompt string) {
 	t.systemPromptSet = true
 }
 
+// HasSubagentOverride reports whether this settings layer authored subagent,
+// including an explicit false.
+func (t Tag) HasSubagentOverride() bool { return t.subagentSet }
+
+// HasSystemPromptOverride reports whether this settings layer authored
+// systemPrompt, including an explicit empty value that clears a lower layer.
+func (t Tag) HasSystemPromptOverride() bool { return t.systemPromptSet }
+
 // UnmarshalJSON tracks presence so a project can explicitly unhide a global tag
 // without replacing its name/color, matching OMP's recursive record layering.
 func (t *Tag) UnmarshalJSON(data []byte) error {
