@@ -71,6 +71,16 @@ var builtinSymbols = func() symbolDataFile {
 	return data
 }()
 
+var knownSymbolKeys = func() map[string]struct{} {
+	keys := map[string]struct{}{}
+	for _, preset := range builtinSymbols.Presets {
+		for key := range preset {
+			keys[key] = struct{}{}
+		}
+	}
+	return keys
+}()
+
 // SpinnerFramesOverride is a theme's symbols.spinnerFrames value. A flat JSON
 // array fills both Status and Activity; an object may fill either one.
 type SpinnerFramesOverride struct {
@@ -158,11 +168,7 @@ func NewThemeSymbols(config *ThemeSymbolsJSON) *ThemeSymbols {
 		return symbols
 	}
 	for key, value := range config.Overrides {
-		if _, known := builtinSymbols.Presets[SymbolPresetUnicode][key]; known {
-			symbols.overrides[key] = value
-			continue
-		}
-		if _, known := builtinSymbols.Presets[SymbolPresetNerdFont][key]; known {
+		if _, known := knownSymbolKeys[key]; known {
 			symbols.overrides[key] = value
 		}
 	}
@@ -307,22 +313,35 @@ func terminalSymbolWidth() int {
 	return width
 }
 
+var defaultThemeSymbols = NewThemeSymbols(nil)
+
+func activeThemeSymbols() *ThemeSymbols {
+	theme := ActiveTheme()
+	if theme == nil || theme.Symbols == nil {
+		return defaultThemeSymbols
+	}
+	return theme.Symbols
+}
+
 // ActiveSymbols is the glyph table of the active theme. Widthless legacy
 // surfaces still get narrow-terminal fallback from the real terminal size;
 // width-aware renderers should use SymbolsForWidth instead.
 func ActiveSymbols() *ThemeSymbols {
-	theme := ActiveTheme()
-	if theme == nil || theme.Symbols == nil {
-		return NewThemeSymbols(nil).ForWidth(terminalSymbolWidth())
-	}
-	return theme.Symbols.ForWidth(terminalSymbolWidth())
+	return activeThemeSymbols().ForWidth(terminalSymbolWidth())
 }
 
-// SymbolsForWidth is ActiveSymbols with narrow-terminal fallback applied.
-func SymbolsForWidth(width int) *ThemeSymbols { return ActiveSymbols().ForWidth(width) }
+// SymbolsForWidth is the active theme's table with fallback for the width the
+// caller is actually rendering at. Unlike ActiveSymbols it does not query the
+// process terminal size when that width is known; widthless callers keep the
+// legacy terminal-size fallback.
+func SymbolsForWidth(width int) *ThemeSymbols {
+	if width <= 0 {
+		return ActiveSymbols()
+	}
+	return activeThemeSymbols().ForWidth(width)
+}
 
-func (s *ThemeSymbols) table() map[string]string {
-	preset := s.Preset()
+func presetSymbolTable(preset SymbolPreset) map[string]string {
 	if table, ok := builtinSymbols.Presets[preset]; ok {
 		return table
 	}
@@ -348,9 +367,11 @@ func (s *ThemeSymbols) Symbol(key string) string {
 	if s == nil {
 		return ""
 	}
+	preset := s.Preset()
+	table := presetSymbolTable(preset)
 	value, overridden := s.overrides[key]
 	if !overridden {
-		value = s.table()[key]
+		value = table[key]
 	}
 	if structuralSymbolKey(key) && !validStructuralSymbol(value) {
 		value = builtinSymbols.Presets[SymbolPresetUnicode][key]
@@ -358,8 +379,8 @@ func (s *ThemeSymbols) Symbol(key string) string {
 			return ""
 		}
 	}
-	if s.Preset() != SymbolPresetNerdFont && UsesPrivateUse(value) {
-		value = s.table()[key]
+	if preset != SymbolPresetNerdFont && UsesPrivateUse(value) {
+		value = table[key]
 		if UsesPrivateUse(value) {
 			return ""
 		}
@@ -412,6 +433,8 @@ func (s *ThemeSymbols) Icon(name string) string {
 	return ""
 }
 
+var toolNameFolder = strings.NewReplacer("-", "", "_", "", " ", "")
+
 var toolIconKeys = func() map[string]string {
 	keys := map[string]string{}
 	for key := range builtinSymbols.Presets[SymbolPresetNerdFont] {
@@ -419,8 +442,7 @@ var toolIconKeys = func() map[string]string {
 			continue
 		}
 		name := strings.TrimPrefix(key, "tool.")
-		folded := strings.NewReplacer("-", "", "_", "", " ", "").Replace(strings.ToLower(name))
-		keys[folded] = name
+		keys[toolNameFolder.Replace(strings.ToLower(name))] = name
 	}
 	return keys
 }()
@@ -443,7 +465,7 @@ func (s *ThemeSymbols) ToolIcon(name string) string {
 	if value := s.Symbol("tool." + trimmed); value != "" {
 		return value
 	}
-	folded := strings.NewReplacer("-", "", "_", "", " ", "").Replace(strings.ToLower(trimmed))
+	folded := toolNameFolder.Replace(strings.ToLower(trimmed))
 	if canonical, ok := toolIconKeys[folded]; ok {
 		return s.Symbol("tool." + canonical)
 	}
@@ -479,6 +501,22 @@ func (s *ThemeSymbols) FileIcon(path string) string {
 		return s.LangIcon("")
 	}
 	return s.LangIcon(ext)
+}
+
+// NerdFileLabel prefixes a file or directory label with its icon in the
+// explicit Nerd Font vocabulary. Unicode and ASCII keep their plain labels.
+func (s *ThemeSymbols) NerdFileLabel(label, path string, isDirectory bool) string {
+	if s == nil || s.Preset() != SymbolPresetNerdFont {
+		return label
+	}
+	icon := s.FileIcon(path)
+	if isDirectory {
+		icon = s.Icon("folder")
+	}
+	if icon == "" {
+		return label
+	}
+	return icon + " " + label
 }
 
 // LanguageBrandColor is the brand color associated with a lang.* suffix, when

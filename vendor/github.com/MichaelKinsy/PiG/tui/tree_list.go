@@ -144,12 +144,12 @@ func RenderTreeList(items []TreeItem, options TreeListOptions) []string {
 		if isLast {
 			prefix = last
 		}
-		out = append(out, entryRows(prefix, entry.item.Label, options.Width, options.Expanded)...)
+		out = append(out, entryRows(prefix, entry.item.Label, options.Width, options.Expanded, symbols)...)
 		if entry.summary {
 			continue
 		}
 		for _, child := range entry.item.Children {
-			out = append(out, entryRows(rail, child, options.Width, options.Expanded)...)
+			out = append(out, entryRows(rail, child, options.Width, options.Expanded, symbols)...)
 		}
 	}
 	return out
@@ -176,19 +176,18 @@ func treePrefix(glyph string) string {
 // rail, because a reader who asked to expand wants the whole match, not a wider
 // cut. A continuation keeps the tree line — `├`/`│` continue with `│`, `└` with
 // the blank gutter, since that branch has already ended.
-func entryRows(prefix, text string, width int, expanded bool) []string {
+func entryRows(prefix, text string, width int, expanded bool, symbols *ThemeSymbols) []string {
 	if width <= 0 {
 		return []string{prefix + text}
 	}
 	padWidth := widthx.VisibleWidth(prefix)
 	if !expanded || padWidth >= width {
-		return []string{widthx.TruncateToWidth(prefix+text, width, ActiveSymbols().Ellipsis(), true)}
+		return []string{widthx.TruncateToWidth(prefix+text, width, symbols.Ellipsis(), true)}
 	}
 	wrapped := widthx.WrapTextWithAnsi(text, width-padWidth)
 	if len(wrapped) <= 1 {
 		return []string{prefix + text}
 	}
-	symbols := ActiveSymbols()
 	continuation := treePrefix(" ")
 	if glyph := strings.TrimSpace(widthx.StripAnsi(prefix)); glyph == symbols.Symbol("tree.nodeMiddle") || glyph == symbols.Symbol("tree.vertical") {
 		continuation = treePrefix(symbols.Symbol("tree.vertical"))
@@ -255,7 +254,7 @@ func wrapTreeRows(prefix, indent, row string, width int) []string {
 // TruncateRow clips one already-styled row to width in terminal cells, keeping
 // its escape sequences intact.
 func TruncateRow(row string, width int) string {
-	return widthx.TruncateToWidth(row, max(0, width), ActiveSymbols().Ellipsis(), true)
+	return widthx.TruncateToWidth(row, max(0, width), SymbolsForWidth(width).Ellipsis(), true)
 }
 
 // SearchMatch is one `path:line:text` row of grep output, the shape the tool's
@@ -298,14 +297,7 @@ func ParseSearchRow(row string) (SearchMatch, bool) {
 // (a truncation notice, an unreadable-file marker) attach to the file they
 // follow so nothing is silently dropped.
 func searchTreeFileLabel(label string, width int) string {
-	symbols := SymbolsForWidth(width)
-	if symbols.Preset() != SymbolPresetNerdFont {
-		return label
-	}
-	if icon := symbols.FileIcon(label); icon != "" {
-		return icon + " " + label
-	}
-	return label
+	return SymbolsForWidth(width).NerdFileLabel(label, label, false)
 }
 
 func SearchTreeRows(toolName, output string, options TreeListOptions) []string {
@@ -353,7 +345,7 @@ func SearchTreeRows(toolName, output string, options TreeListOptions) []string {
 			hidden += max(1, len(file.Lines))
 		}
 		noun := options.ItemType
-		options.Summary = fmt.Sprintf("%s %d more %s%s", ActiveSymbols().Ellipsis(), hidden, noun, pluralItems(noun, hidden))
+		options.Summary = fmt.Sprintf("%s %d more %s%s", symbols.Ellipsis(), hidden, noun, pluralItems(noun, hidden))
 	}
 	return RenderSearchTree(files, options)
 }

@@ -393,18 +393,7 @@ func buildCompletionValue(path string, isDirectory, isQuoted bool) string {
 // fileSuggestionLabel adds the file-type icon only in the explicit Nerd Font
 // vocabulary. Unicode and ASCII keep the picker's plain glyph/text rows.
 func fileSuggestionLabel(label, path string, isDirectory bool, width int) string {
-	symbols := SymbolsForWidth(width)
-	if symbols.Preset() != SymbolPresetNerdFont {
-		return label
-	}
-	icon := symbols.FileIcon(path)
-	if isDirectory {
-		icon = symbols.Icon("folder")
-	}
-	if icon == "" {
-		return label
-	}
-	return icon + " " + label
+	return SymbolsForWidth(width).NerdFileLabel(label, path, isDirectory)
 }
 
 // getFileSuggestions returns fd-backed attachment suggestions, or none when fd is unavailable.

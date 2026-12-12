@@ -18,7 +18,7 @@ import (
 // footerTheme is a theme whose every token is a distinct color, so a test can
 // tell which token a segment was drawn with. It is built from theme JSON, the
 // public path, so the fixture cannot drift from how a real theme is resolved.
-func footerTheme(t *testing.T) *tui.Theme {
+func footerTheme(t testing.TB) *tui.Theme {
 	t.Helper()
 	brightness := 0
 	color := func() string {
@@ -237,7 +237,7 @@ func TestFooterShortensTheProjectPathToItsTail(t *testing.T) {
 		{filepath.Join(string(filepath.Separator), "tmp", "work"), filepath.Join(string(filepath.Separator), "tmp", "work")},
 		{filepath.Join(home, "a", "b", "c"), filepath.Join("…", "a", "b", "c")},
 	} {
-		short := shortenFooterPath(formatCwdForFooter(tc.cwd, home))
+		short := shortenFooterPath(formatCwdForFooter(tc.cwd, home), tui.NewThemeSymbols(nil))
 		if short != tc.want {
 			t.Fatalf("shortenFooterPath(%q) = %q, want %q", tc.cwd, short, tc.want)
 		}

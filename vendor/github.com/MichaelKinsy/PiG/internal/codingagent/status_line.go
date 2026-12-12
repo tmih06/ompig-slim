@@ -489,6 +489,16 @@ type footerUsageTotals struct {
 func footerUsageParts(u footerUsageTotals, usingSubscription bool, symbols *tui.ThemeSymbols) []string {
 	var parts []string
 	spend := tui.ThemeColorStatusLineSpend
+	nerd := footerUsesNerdFont(symbols)
+	cacheLabel := func(prefix string, value int) string {
+		label := prefix + formatTokens(value)
+		if nerd {
+			if icon := symbols.Icon("cache"); icon != "" {
+				return icon + " " + label
+			}
+		}
+		return label
+	}
 	if u.input != 0 {
 		parts = append(parts, footerToken(spend, footerSymbolLabel(symbols, "footer.input", formatTokens(u.input))))
 	}
@@ -496,29 +506,17 @@ func footerUsageParts(u footerUsageTotals, usingSubscription bool, symbols *tui.
 		parts = append(parts, footerToken(tui.ThemeColorStatusLineOutput, footerSymbolLabel(symbols, "footer.output", formatTokens(u.output))))
 	}
 	if u.cacheRead != 0 {
-		label := "R" + formatTokens(u.cacheRead)
-		if footerUsesNerdFont(symbols) {
-			if icon := symbols.Icon("cache"); icon != "" {
-				label = icon + " R" + formatTokens(u.cacheRead)
-			}
-		}
-		parts = append(parts, footerToken(spend, label))
+		parts = append(parts, footerToken(spend, cacheLabel("R", u.cacheRead)))
 	}
 	if u.cacheWrite != 0 {
-		label := "W" + formatTokens(u.cacheWrite)
-		if footerUsesNerdFont(symbols) {
-			if icon := symbols.Icon("cache"); icon != "" {
-				label = icon + " W" + formatTokens(u.cacheWrite)
-			}
-		}
-		parts = append(parts, footerToken(spend, label))
+		parts = append(parts, footerToken(spend, cacheLabel("W", u.cacheWrite)))
 	}
 	if (u.cacheRead > 0 || u.cacheWrite > 0) && u.latestCacheHitRate != nil {
 		parts = append(parts, footerToken(spend, "CH"+jsstring.ToFixed(*u.latestCacheHitRate, 1)+"%"))
 	}
 	if (u.cost != 0 && !math.IsNaN(u.cost)) || usingSubscription {
 		costStr := "$" + jsstring.ToFixed(u.cost, 3)
-		if footerUsesNerdFont(symbols) {
+		if nerd {
 			if icon := symbols.Icon("cost"); icon != "" {
 				costStr = icon + " " + jsstring.ToFixed(u.cost, 3)
 			}
@@ -635,25 +633,28 @@ func footerChromeRow(line string, width, contentWidth int, symbols *tui.ThemeSym
 	if !footerUsesNerdFont(symbols) {
 		return line
 	}
-	background := tui.ActiveTheme().StatusLineBg
+	theme := tui.ActiveTheme()
+	background := theme.StatusLineBg
 	if background == "" || background == tui.SGRBgReset {
 		return line
 	}
 	if visible := widthx.VisibleWidth(line); visible < contentWidth {
 		line += strings.Repeat(" ", contentWidth-visible)
 	}
-	theme := tui.ActiveTheme()
 	color, ok := theme.Colors()["statusLineBg"]
 	if !ok {
 		return background + tui.SGRFgReset + line + tui.SGRFgReset + tui.SGRBgReset
 	}
 	capForeground := tui.ForegroundAnsi(color, theme.GetColorMode())
-	line = strings.ReplaceAll(line, capForeground, footerBarFallbackForeground(theme, color, capForeground))
-	bar := background + tui.SGRFgReset + line + tui.SGRFgReset + tui.SGRBgReset
-	if contentWidth == width {
-		return bar
+	if strings.Contains(line, capForeground) {
+		line = strings.ReplaceAll(line, capForeground, footerBarFallbackForeground(theme, color, capForeground))
 	}
-	return capForeground + symbols.Symbol("sep.powerlineCapLeft") + bar + capForeground + symbols.Symbol("sep.powerlineCapRight") + tui.SGRFgReset
+	if contentWidth == width {
+		return background + tui.SGRFgReset + line + tui.SGRFgReset + tui.SGRBgReset
+	}
+	return capForeground + symbols.Symbol("sep.powerlineCapLeft") +
+		background + tui.SGRFgReset + line + tui.SGRFgReset + tui.SGRBgReset +
+		capForeground + symbols.Symbol("sep.powerlineCapRight") + tui.SGRFgReset
 }
 
 func footerSymbolLabel(symbols *tui.ThemeSymbols, key, text string) string {
@@ -702,7 +703,7 @@ func renderFooter(d footerData, width int) []string {
 	// ── Line 3: extension statuses (optional) ──────────────────────────
 	// Mirrors upstream footer.ts:205-215: sorted by key, space-separated,
 	// sanitized (control chars → space), truncated to width.
-	if status, ok := renderExtensionStatuses(d.extensionStatuses, contentWidth); ok {
+	if status, ok := renderExtensionStatuses(d.extensionStatuses, contentWidth, symbols); ok {
 		result = append(result, status)
 	}
 	for i := range result {
@@ -725,7 +726,7 @@ func footerLines(d footerData, width int) (string, string) {
 	symbols := tui.SymbolsForWidth(width)
 	stats := footerStats(d, symbols)
 	withProvider, plain := footerModelSide(d, symbols)
-	path := shortenFooterPath(footerCwd(d.cwd))
+	path := shortenFooterPath(footerCwd(d.cwd), symbols)
 	compact := compactFooterPath
 	if d.projectLabel != "" {
 		path = d.projectLabel
@@ -761,8 +762,11 @@ func footerLines(d footerData, width int) (string, string) {
 		// would read as a rendering fault rather than as a truncated footer.
 		project = widthx.TruncateToWidth(footerToken(tui.ThemeColorStatusLinePath, path), width, dim(footerEllipsis(symbols, "...")), false)
 	}
-	return project, footerStatsWithModel(stats, withProvider, plain, width)
+	return project, footerStatsWithModel(stats, withProvider, plain, width, symbols)
 }
+
+// footerCompactor fits one project/path label into a width budget.
+type footerCompactor func(string, int, bool, *tui.ThemeSymbols) (string, bool)
 
 // footerProject renders line 1's project segment — the home-abbreviated working
 // directory, the branch, and the session name — inside budget columns.
@@ -776,7 +780,7 @@ func footerLines(d footerData, width int) (string, string) {
 // The bool reports whether the segment fit at all: false means budget cannot
 // show even the path's leaf, and the caller must widen it by taking line 1 for the
 // project alone.
-func footerProject(path, branch, name string, budget int, compact func(string, int, bool) (string, bool), pathIcon string, symbols *tui.ThemeSymbols) (string, bool) {
+func footerProject(path, branch, name string, budget int, compact footerCompactor, pathIcon string, symbols *tui.ThemeSymbols) (string, bool) {
 	// The decorations are already styled, and VisibleWidth ignores the escapes, so
 	// the suffix width is what it costs the path.
 	//
@@ -786,16 +790,20 @@ func footerProject(path, branch, name string, budget int, compact func(string, i
 	// different project, which is why the row surrenders its decorations first.
 	// Empty decorations make the earlier stages repeat, and compactFooterPath answers
 	// them identically, so the repetition costs one comparison each.
+	branchWidth := widthx.VisibleWidth(branch)
+	nameWidth := widthx.VisibleWidth(name)
+	iconWidth := widthx.VisibleWidth(pathIcon)
 	for _, stage := range []struct {
 		suffix       string
+		suffixWidth  int
 		allowLeafCut bool
 	}{
-		{branch + name, false},
-		{branch, false},
-		{"", false},
-		{"", true},
+		{branch + name, branchWidth + nameWidth, false},
+		{branch, branchWidth, false},
+		{"", 0, false},
+		{"", 0, true},
 	} {
-		compacted, ok := compact(path, budget-widthx.VisibleWidth(stage.suffix)-widthx.VisibleWidth(pathIcon), stage.allowLeafCut)
+		compacted, ok := compact(path, budget-stage.suffixWidth-iconWidth, stage.allowLeafCut, symbols)
 		if !ok {
 			continue
 		}
@@ -889,9 +897,6 @@ func footerPullRequest(pr pullRequestStatus, symbols *tui.ThemeSymbols) string {
 	return strings.Join(parts, " ")
 }
 
-// footerPathEllipsis marks the leading segments a shortened path no longer shows.
-func footerPathEllipsis() string { return tui.ActiveSymbols().Ellipsis() }
-
 // footerMaxPathSegments is how many trailing segments of the working directory the
 // footer shows. The cwd is there to say which project the session is in, and the
 // last segments are the ones that name it; the leading ones name the parent
@@ -908,13 +913,13 @@ const footerMaxPathSegments = 3
 //
 // It is separate from footerCwd so the working directory reported to frontends keeps
 // naming the directory in full; only the footer row is shortened.
-func shortenFooterPath(path string) string {
+func shortenFooterPath(path string, symbols *tui.ThemeSymbols) string {
 	separator := string(filepath.Separator)
 	segments := strings.Split(path, separator)
 	if len(segments) <= footerMaxPathSegments {
 		return path
 	}
-	return footerPathEllipsis() + separator + strings.Join(segments[len(segments)-footerMaxPathSegments:], separator)
+	return symbols.Ellipsis() + separator + strings.Join(segments[len(segments)-footerMaxPathSegments:], separator)
 }
 
 // compactFooterPath fits path into budget columns by eliding its middle. The first
@@ -932,7 +937,7 @@ func shortenFooterPath(path string) string {
 //
 // It reports false when the path cannot be shown within budget on these terms; the
 // caller then either widens the budget or allows the cut.
-func compactFooterPath(path string, budget int, allowLeafCut bool) (string, bool) {
+func compactFooterPath(path string, budget int, allowLeafCut bool, symbols *tui.ThemeSymbols) (string, bool) {
 	if budget <= 0 {
 		return "", false
 	}
@@ -945,16 +950,17 @@ func compactFooterPath(path string, budget int, allowLeafCut bool) (string, bool
 	if last == 0 {
 		// A single segment, so there is no middle to elide: "~" on its own, or a
 		// relative directory name.
-		return cutLeaf(path, budget, allowLeafCut)
+		return cutLeaf(path, budget, allowLeafCut, symbols)
 	}
 	head, leaf := segments[0], segments[last]
+	ellipsis := symbols.Ellipsis()
 	// An already-capped path opens with the marker, so its middle is gone: the
 	// candidates keep the marker and drop leading tail segments, never inserting a
 	// second marker, which would draw "…/…/c".
-	marked := head == footerPathEllipsis()
+	marked := head == ellipsis
 	// A marked path carries its own ellipsis, so a candidate must not insert a
 	// second one; this is the only form that differs between the two.
-	middle := footerPathEllipsis() + separator
+	middle := ellipsis + separator
 	if marked {
 		middle = ""
 	}
@@ -977,19 +983,19 @@ func compactFooterPath(path string, budget int, allowLeafCut bool) (string, bool
 	if widthx.VisibleWidth(leaf) <= budget {
 		return leaf, true
 	}
-	return cutLeaf(leaf, budget, allowLeafCut)
+	return cutLeaf(leaf, budget, allowLeafCut, symbols)
 }
 
 // cutLeaf truncates the path's last segment to budget columns, or refuses when the
 // caller has not given up its decorations yet.
-func cutLeaf(leaf string, budget int, allow bool) (string, bool) {
+func cutLeaf(leaf string, budget int, allow bool, symbols *tui.ThemeSymbols) (string, bool) {
 	if !allow || budget <= 1 {
 		return "", false
 	}
-	return widthx.TruncateToWidth(leaf, budget, tui.ActiveSymbols().Ellipsis(), false), true
+	return widthx.TruncateToWidth(leaf, budget, symbols.Ellipsis(), false), true
 }
 
-func compactFooterText(text string, budget int, allowCut bool) (string, bool) {
+func compactFooterText(text string, budget int, allowCut bool, symbols *tui.ThemeSymbols) (string, bool) {
 	if budget <= 0 {
 		return "", false
 	}
@@ -999,13 +1005,22 @@ func compactFooterText(text string, budget int, allowCut bool) (string, bool) {
 	if !allowCut {
 		return "", false
 	}
-	return widthx.TruncateToWidth(text, budget, tui.ActiveSymbols().Ellipsis(), false), true
+	return widthx.TruncateToWidth(text, budget, symbols.Ellipsis(), false), true
 }
 
 // footerStats renders line 2's left side: the subagent summary, the token
 // counters, the cost and the context window.
 func footerStats(d footerData, symbols *tui.ThemeSymbols) string {
 	parts := footerUsageParts(d.usage, d.usingSubscription, symbols)
+	nerd := footerUsesNerdFont(symbols)
+	withIcon := func(iconName, text string) string {
+		if nerd {
+			if icon := symbols.Icon(iconName); icon != "" {
+				return icon + " " + text
+			}
+		}
+		return text
+	}
 
 	if d.agents > 0 {
 		label := "subagents"
@@ -1013,12 +1028,7 @@ func footerStats(d footerData, symbols *tui.ThemeSymbols) string {
 			label = "subagent"
 		}
 		text := fmt.Sprintf("%d %s%s%d working %s", d.agents, label, symbols.Symbol("sep.dot"), d.agentsWorking, symbols.Symbol("footer.running"))
-		if footerUsesNerdFont(symbols) {
-			if icon := symbols.Icon("agents"); icon != "" {
-				text = icon + " " + text
-			}
-		}
-		parts = append([]string{footerToken(tui.ThemeColorStatusLineSubagents, text)}, parts...)
+		parts = append([]string{footerToken(tui.ThemeColorStatusLineSubagents, withIcon("agents", text))}, parts...)
 	}
 	if d.jobs > 0 {
 		label := "jobs"
@@ -1026,12 +1036,7 @@ func footerStats(d footerData, symbols *tui.ThemeSymbols) string {
 			label = "job"
 		}
 		text := fmt.Sprintf("%d background %s%s%d running %s", d.jobs, label, symbols.Symbol("sep.dot"), d.jobsRunning, symbols.Symbol("footer.running"))
-		if footerUsesNerdFont(symbols) {
-			if icon := symbols.Icon("job"); icon != "" {
-				text = icon + " " + text
-			}
-		}
-		parts = append([]string{footerToken(tui.ThemeColorStatusLineSubagents, text)}, parts...)
+		parts = append([]string{footerToken(tui.ThemeColorStatusLineSubagents, withIcon("job", text))}, parts...)
 	}
 
 	// Context usage: context%/window (auto). The percentage takes over the
@@ -1041,7 +1046,7 @@ func footerStats(d footerData, symbols *tui.ThemeSymbols) string {
 	autoTag := ""
 	if d.autoCompactEnabled {
 		autoTag = " (auto)"
-		if footerUsesNerdFont(symbols) {
+		if nerd {
 			if icon := symbols.Icon("auto"); icon != "" {
 				autoTag = " " + icon + " auto"
 			}
@@ -1129,7 +1134,7 @@ const footerMinStatsWidth = 14
 // row by failing to fit beside the project, so it is what the row is for: the stats
 // are truncated to make room for it, and once they could not stay readable the
 // model takes the row and the stats give up what is left of it.
-func footerStatsWithModel(stats, withProvider, plain string, width int) string {
+func footerStatsWithModel(stats, withProvider, plain string, width int, symbols *tui.ThemeSymbols) string {
 	minPad := 2
 	for _, model := range slices.Compact([]string{withProvider, plain}) {
 		modelWidth := widthx.VisibleWidth(model)
@@ -1137,7 +1142,7 @@ func footerStatsWithModel(stats, withProvider, plain string, width int) string {
 		if room < footerMinStatsWidth {
 			continue
 		}
-		truncated := widthx.TruncateToWidth(stats, room, footerEllipsis(tui.ActiveSymbols(), "..."), false)
+		truncated := widthx.TruncateToWidth(stats, room, footerEllipsis(symbols, "..."), false)
 		padding := strings.Repeat(" ", max(0, width-widthx.VisibleWidth(truncated)-modelWidth))
 		return truncated + padding + model
 	}
@@ -1146,17 +1151,17 @@ func footerStatsWithModel(stats, withProvider, plain string, width int) string {
 	if modelWidth := widthx.VisibleWidth(plain); modelWidth < width {
 		return strings.Repeat(" ", width-modelWidth) + plain
 	}
-	return widthx.TruncateToWidth(plain, width, footerEllipsis(tui.ActiveSymbols(), "…"), false)
+	return widthx.TruncateToWidth(plain, width, footerEllipsis(symbols, "…"), false)
 }
 
 // renderExtensionStatuses is footer.ts:205-215: the statuses sorted by key with localeCompare, each sanitized (sanitizeStatusText) and
 // joined by spaces on one row, truncated to the width with a dim ellipsis. An empty sanitized text still takes its place.
-func renderExtensionStatuses(statuses map[string]string, width int) (string, bool) {
+func renderExtensionStatuses(statuses map[string]string, width int, symbols *tui.ThemeSymbols) (string, bool) {
 	parts := footerExtensionStatuses(statuses)
 	if len(parts) == 0 {
 		return "", false
 	}
-	return widthx.TruncateToWidth(strings.Join(parts, " "), width, dim(footerEllipsis(tui.ActiveSymbols(), "...")), false), true
+	return widthx.TruncateToWidth(strings.Join(parts, " "), width, dim(footerEllipsis(symbols, "...")), false), true
 }
 
 // footerExtensionStatuses returns the non-blank extension statuses in key

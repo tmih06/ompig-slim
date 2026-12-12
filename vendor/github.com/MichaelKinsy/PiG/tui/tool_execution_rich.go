@@ -189,7 +189,7 @@ func (c *ToolExecutionComponent) richStatusLine(width int, now time.Time) string
 		if strings.TrimSpace(c.Detail) == "" {
 			sep = " · "
 		}
-		line += sep + theme.Fg("dim", strings.Join(meta, ActiveSymbols().Symbol("sep.dot")))
+		line += sep + theme.Fg("dim", strings.Join(meta, symbols.Symbol("sep.dot")))
 	}
 	return line
 }
@@ -245,7 +245,7 @@ func ToolDiffRows(marker, line string, width int) []string {
 
 // richFooterMeta is the bottom bar's facts: OMP keeps the expansion hint and
 // the tool's own notices there rather than inside the body.
-func (c *ToolExecutionComponent) richFooterMeta() string {
+func (c *ToolExecutionComponent) richFooterMeta(symbols *ThemeSymbols) string {
 	meta := c.richFooterFacts()
 	// The bottom bar always names the disclosure, so a collapsed card says what
 	// opens it and an expanded one says how to close it.
@@ -259,7 +259,7 @@ func (c *ToolExecutionComponent) richFooterMeta() string {
 	if len(meta) == 0 {
 		return ""
 	}
-	return strings.Join(meta, ActiveSymbols().Symbol("sep.dot"))
+	return strings.Join(meta, symbols.Symbol("sep.dot"))
 }
 
 // richFooterFacts is the tool-owned part of the bottom bar: write.ts labels a
@@ -342,7 +342,7 @@ func (c *ToolExecutionComponent) renderRichFrame(width int, rows []string, outpu
 	}
 
 	footer := ""
-	if meta := c.richFooterMeta(); meta != "" {
+	if meta := c.richFooterMeta(symbols); meta != "" {
 		footer = " " + theme.Fg("dim", richFlatten(meta)) + " "
 	}
 	out = append(out, bar(box.BottomLeft, box.BottomRight, footer))
