@@ -113,6 +113,47 @@ func (g *settledGoal) settle(t *testing.T, outcome extension.AgentActivityOutcom
 	return result
 }
 
+func TestNewSessionDropsGoal(t *testing.T) {
+	for _, tc := range []struct {
+		name, reason string
+		complete     bool
+		wantState    bool
+	}{
+		{"active new chat", "new", false, true},
+		{"completed new chat", "new", true, false},
+		{"reload keeps goal", "reload", true, true},
+		{"resume keeps goal", "resume", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			tracker := goal.New()
+			if err := tracker.Create("finish the work"); err != nil {
+				t.Fatal(err)
+			}
+			if tc.complete {
+				if err := tracker.Complete(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			loaded, err := factoryload.LoadExtensionFromFactory(
+				func(api extension.API) error { return extensionWithTracker(api, tracker) },
+				root, extension.CreateEventBus(), extension.CreateExtensionRuntime(), "<inline:goal>",
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			runner := inproc.NewRunner([]extension.Extension{loaded}, root)
+			t.Cleanup(runner.Shutdown)
+			if _, err := runner.Emit(context.Background(), extension.SessionStartEvent{Type: "session_start", Reason: tc.reason}); err != nil {
+				t.Fatal(err)
+			}
+			if got := tracker.Get() != nil; got != tc.wantState {
+				t.Fatalf("goal retained after %s = %v, want %v", tc.reason, got, tc.wantState)
+			}
+		})
+	}
+}
+
 func TestModelErrorPausesTheGoalInsteadOfPoking(t *testing.T) {
 	g := newSettledGoal(t, "finish the work")
 	result := g.settle(t, extension.AgentActivityError)

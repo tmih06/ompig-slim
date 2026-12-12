@@ -45,8 +45,14 @@ func extensionWithTrackerResolver(api extension.API, resolveTracker func(context
 		defer mu.Unlock()
 		return handleGoalCommand(ctx, args, resolveTracker)
 	}})
-	api.OnSessionStart(func(ctx context.Context, _ extension.SessionStartEvent) error {
-		updateGoalWidget(ctx, resolveTracker(ctx).Get())
+	api.OnSessionStart(func(ctx context.Context, event extension.SessionStartEvent) error {
+		tracker := resolveTracker(ctx)
+		if event.Reason == "new" {
+			if state := tracker.Get(); state != nil && state.Status == goal.StatusComplete {
+				_ = tracker.Drop()
+			}
+		}
+		updateGoalWidget(ctx, tracker.Get())
 		return nil
 	})
 	api.OnToolResult(func(ctx context.Context, event extension.ToolResultEvent) (extension.ToolResultEventResult, error) {

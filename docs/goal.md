@@ -3,7 +3,10 @@
 `/goal <objective>` starts one autonomous objective for the session. PiG owns the
 agent loop and the model-facing built-in `goal` tool. The shared tracker lives in
 PiG's `coding/goal` package; `internal/goalext` owns the slash command, widget,
-and settlement boundary without registering a tool of its own.
+and settlement boundary without registering a tool of its own. `/new` starts a
+new session and discards the old session's completed goal so it cannot block a
+new objective; incomplete goals survive that session replacement, and reload or
+resume keeps the goal too.
 
 At each successful settlement boundary, the extension pokes an active goal to
 request another turn until the goal leaves `active`. The blocker policy bounds
