@@ -42,6 +42,7 @@ Keep implementation details out of the map. Name only user paths, stable handles
 ## Features
 
 - [Model management](./model-management.md) covers `/model` Roles, cycle-order edits, the Alt+P session picker, and confirmed custom-role deletion.
+- [Custom agent roles](./custom-agent-roles.md) covers role-specific root and child system prompts, Ctrl+P role switching, and Shift+S subagent visibility.
 - [Subagents](./subagents.md) covers live child rows in the tree/footer, thinking text, and the Agent Hub.
 - [Quit summary](./quit-summary.md) covers the post-teardown logo and session totals after `/quit`.
 - [Headless modes](./headless-modes.md) covers `-p` text, `--mode json` JSONL, and `--mode rpc`.
