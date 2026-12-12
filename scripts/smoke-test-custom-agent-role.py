@@ -99,6 +99,8 @@ def write_fixture(root, port, subagent):
 
 def clean_env(root, agent):
     env = {key: value for key, value in os.environ.items() if not key.endswith(("_API_KEY", "_AUTH_TOKEN", "_OAUTH_TOKEN"))}
+    env.pop("PIG_CODING_AGENT_DIR", None)
+    env.pop("PI_CODING_AGENT_DIR", None)
     env.update(HOME=str(root), PIG_HOME=str(root / "library"), PI_HOME=str(root / "library"), OMPIG_SLIM_CODING_AGENT_DIR=str(agent),
                PI_OFFLINE="1", PI_TELEMETRY="0", PI_SKIP_VERSION_CHECK="1", PIG_STARTUP_TRACE="1", TERM="xterm-256color")
     return env
