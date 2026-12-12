@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/MichaelKinsy/PiG/internal/modelroles"
 )
 
 func writeRoleSettings(t *testing.T, path, prompt string) {
@@ -60,5 +62,28 @@ func TestRoleSystemPromptGlobalRelativePathIgnoresCheckoutWithoutAgentFile(t *te
 	got, ok := RoleSystemPrompt(settings, "research", cwd)
 	if !ok || got != "research-system.md" {
 		t.Fatalf("missing global prompt file = %q, %v; want the binding as literal text", got, ok)
+	}
+}
+
+func TestRoleSystemPromptHonorsTransientOverrides(t *testing.T) {
+	cwd := t.TempDir()
+	saved := modelroles.Tag{}
+	saved.SetSystemPrompt("SAVED_ROLE_PROMPT")
+	settings := NewInMemorySettingsManager(Settings{Config: modelroles.Config{ModelTags: map[string]modelroles.Tag{"research": saved}}})
+
+	replacement := modelroles.Tag{}
+	replacement.SetSystemPrompt("OVERRIDE_ROLE_PROMPT")
+	settings.ApplyOverrides(Settings{Config: modelroles.Config{ModelTags: map[string]modelroles.Tag{"research": replacement}}})
+	got, ok := RoleSystemPrompt(settings, "research", cwd)
+	if !ok || got != "OVERRIDE_ROLE_PROMPT" {
+		t.Fatalf("override prompt = %q, %v; want the transient replacement", got, ok)
+	}
+
+	cleared := modelroles.Tag{}
+	cleared.SetSystemPrompt("")
+	settings.ApplyOverrides(Settings{Config: modelroles.Config{ModelTags: map[string]modelroles.Tag{"research": cleared}}})
+	got, ok = RoleSystemPrompt(settings, "research", cwd)
+	if ok || got != "" {
+		t.Fatalf("cleared prompt = %q, %v; want no role prompt", got, ok)
 	}
 }

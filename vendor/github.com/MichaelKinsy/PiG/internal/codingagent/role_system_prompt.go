@@ -16,7 +16,16 @@ func RoleSystemPrompt(settings *SettingsManager, role, cwd string) (string, bool
 	if settings == nil {
 		return "", false
 	}
-	project := settings.GetProjectSettings().Config.ModelTags[role]
+	projectSettings := settings.GetProjectSettings()
+	globalSettings := settings.GetGlobalSettings()
+	merged := settings.Get().Config.ModelTags[role]
+	persisted := mergeSettings(globalSettings, projectSettings).Config.ModelTags[role]
+	if merged.SystemPrompt != persisted.SystemPrompt || merged.HasSystemPromptOverride() != persisted.HasSystemPromptOverride() {
+		// Transient overrides have no settings directory of their own. Resolve
+		// their relative paths at the session cwd, as the pre-layering fallback did.
+		return resolveRoleSystemPrompt(merged.SystemPrompt, cwd)
+	}
+	project := projectSettings.Config.ModelTags[role]
 	if project.HasSystemPromptOverride() {
 		base := settings.CWD()
 		if base == "" {
@@ -24,7 +33,7 @@ func RoleSystemPrompt(settings *SettingsManager, role, cwd string) (string, bool
 		}
 		return resolveRoleSystemPrompt(project.SystemPrompt, base)
 	}
-	global := settings.GetGlobalSettings().Config.ModelTags[role]
+	global := globalSettings.Config.ModelTags[role]
 	if global.HasSystemPromptOverride() {
 		base := settings.AgentDir()
 		if base == "" {
@@ -32,7 +41,6 @@ func RoleSystemPrompt(settings *SettingsManager, role, cwd string) (string, bool
 		}
 		return resolveRoleSystemPrompt(global.SystemPrompt, base)
 	}
-	merged := settings.Get().Config.ModelTags[role]
 	return resolveRoleSystemPrompt(merged.SystemPrompt, cwd)
 }
 
