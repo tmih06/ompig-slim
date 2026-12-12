@@ -131,15 +131,15 @@ func handleGoalCommand(ctx context.Context, args string, resolveTracker func(con
 	}
 	tracker := resolveTracker(ctx)
 	start := func(objective string) error {
-		if err := ensureGoalToolActive(ctx); err != nil {
-			return err
-		}
 		if err := tracker.Create(objective); err != nil {
 			return err
 		}
 		commandContext := extension.CommandContextFromContext(ctx)
 		if commandContext == nil {
 			return rollbackCreatedGoal(tracker, errors.New("goal command context is unavailable"))
+		}
+		if err := ensureGoalToolActive(ctx); err != nil {
+			return rollbackCreatedGoal(tracker, err)
 		}
 		if err := commandContext.SendUserMessage(objective, &extension.SendUserMessageOptions{ExpandPromptTemplates: new(true)}); err != nil {
 			return rollbackCreatedGoal(tracker, err)
@@ -163,13 +163,13 @@ func handleGoalCommand(ctx context.Context, args string, resolveTracker func(con
 		updateGoalWidget(ctx, tracker.Get())
 		notify(ctx, "Goal paused.", "info")
 	case goalOpResume:
-		if err := ensureGoalToolActive(ctx); err != nil {
-			return err
-		}
 		if err := resumeGoal(tracker, func(objective string) error {
 			commandContext := extension.CommandContextFromContext(ctx)
 			if commandContext == nil {
 				return errors.New("goal command context is unavailable")
+			}
+			if err := ensureGoalToolActive(ctx); err != nil {
+				return err
 			}
 			return commandContext.SendUserMessage(objective, &extension.SendUserMessageOptions{ExpandPromptTemplates: new(true)})
 		}); err != nil {
