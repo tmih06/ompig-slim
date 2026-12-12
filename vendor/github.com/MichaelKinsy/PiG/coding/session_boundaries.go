@@ -24,7 +24,7 @@ import (
 func (s *Session) installAgentBoundaryHooks() {
 	s.lastActivityOutcome = extension.AgentActivityCompleted
 	previous := s.agent.FinishTurnHook()
-	s.agent.SetFinishTurn(func(ctx context.Context, turn agent.AgentTurnContext) (*agent.AgentTurnDecision, error) {
+	finishTurn := func(ctx context.Context, turn agent.AgentTurnContext) (*agent.AgentTurnDecision, error) {
 		s.boundaryDispatchedMessage = turn.Message
 		continued, err := s.dispatchTurnEndBoundary(ctx, agent.TurnEndEvent{Message: agent.AgentMessage{Assistant: turn.Message}, ToolResults: turn.ToolResults})
 		if err != nil {
@@ -44,7 +44,12 @@ func (s *Session) installAgentBoundaryHooks() {
 			return &agent.AgentTurnDecision{Action: agent.AgentTurnContinue}, nil
 		}
 		return nil, nil
-	})
+	}
+	if previous == nil {
+		s.agent.SetFinishTurnReadOnly(finishTurn)
+	} else {
+		s.agent.SetFinishTurn(finishTurn)
+	}
 }
 
 // handleAgentEvent is the Session's awaited Agent subscription. Queue consumption notifies listeners before message_start handlers. Synthetic failed turns have no FinishTurn dispatch, so their boundary runs here before public listeners.
@@ -135,13 +140,14 @@ func (s *Session) dispatchTurnEndBoundary(ctx context.Context, event agent.TurnE
 	// Upstream emitBoundary takes no abort signal, so an aborted run's turns
 	// still reach turn_end handlers.
 	dispatchCtx, wire := boundarywire.WithSessionCache(context.WithoutCancel(ctx), &s.boundaryEncodings)
+	revision := s.inner.Revision()
 	result, err := runner.EmitBoundary(dispatchCtx, base, func(drafts []extension.SessionBoundaryDraft) (extension.BoundaryContextPreview, error) {
 		return s.recordedBoundaryContext(wire, drafts, icodingagent.EventTurnEnd)
 	})
 	if err != nil {
 		return false, err
 	}
-	if err := s.commitBoundaryDrafts(result.Entries); err != nil {
+	if err := s.commitBoundaryDrafts(result.Entries, revision); err != nil {
 		return false, err
 	}
 	if !result.Continue {
@@ -176,28 +182,20 @@ func (s *Session) runBeforeSettleBoundary(ctx context.Context) (bool, error) {
 	s.runState.mu.Unlock()
 	defer func() { s.runState.mu.Lock(); s.runState.isBeforeSettle = false; s.runState.mu.Unlock() }()
 	extensionContinue := false
-	// The preview the post-handler check reads. Without extension handlers nothing
-	// rewrites the branch, so the session's own projection is used.
-	var final extension.BoundaryContextPreview
 	if hasExtensionHandlers {
 		base := &extension.AgentBeforeSettleEvent{Type: icodingagent.EventAgentBeforeSettle, BoundaryState: extension.BoundaryState{Outcome: s.lastActivityOutcome}}
 		dispatchCtx, wire := boundarywire.WithSessionCache(ctx, &s.boundaryEncodings)
+		revision := s.inner.Revision()
 		result, err := runner.EmitBoundary(dispatchCtx, base, func(drafts []extension.SessionBoundaryDraft) (extension.BoundaryContextPreview, error) {
 			return s.recordedBoundaryContext(wire, drafts, icodingagent.EventAgentBeforeSettle)
 		})
 		if err != nil {
 			return false, err
 		}
-		if err := s.commitBoundaryDrafts(result.Entries); err != nil {
+		if err := s.commitBoundaryDrafts(result.Entries, revision); err != nil {
 			return false, err
 		}
 		extensionContinue = result.Continue
-		// The check after the handlers reuses the last preview's projection while the session is as that preview found it.
-		preview, err := s.recordedBoundaryContext(wire, nil, icodingagent.EventAgentBeforeSettle)
-		if err != nil {
-			return false, err
-		}
-		final = preview
 	}
 	nativeContinue, err := s.runNativeSettleHooks(ctx)
 	if err != nil {
@@ -210,9 +208,10 @@ func (s *Session) runBeforeSettleBoundary(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 	shouldContinue := extensionContinue || nativeContinue || s.agent.HasQueuedMessages()
-	if shouldContinue && !final.CanContinue && (hasExtensionHandlers || nativeContinue) {
-		// Without extension handlers no preview was built; recompute it now that the
-		// native hooks may have changed what can run.
+	if shouldContinue && (hasExtensionHandlers || nativeContinue) {
+		// Build the history preview only when something asked to continue; an
+		// ordinary settle does not need it. The check runs after the native hooks
+		// because they may have changed what can run.
 		_, checkWire := boundarywire.WithSessionCache(ctx, &s.boundaryEncodings)
 		checked, err := s.recordedBoundaryContext(checkWire, nil, icodingagent.EventAgentBeforeSettle)
 		if err != nil {
@@ -277,29 +276,32 @@ func (s *Session) runNativeSettleHooks(ctx context.Context) (bool, error) {
 // "" when the run produced none. It is what a reminder reads to avoid talking over a
 // hand-off to the user.
 func (s *Session) lastAssistantTextForSettle() string {
-	for _, message := range slices.Backward(s.agent.MessagesSnapshot()) {
+	var out strings.Builder
+	s.agent.ScanMessagesBackward(func(message agent.AgentMessage) bool {
 		if message.Assistant == nil {
-			continue
+			return true
 		}
-		var b strings.Builder
 		for _, block := range message.Assistant.Content {
 			if text, ok := block.(ai.TextContent); ok {
-				b.WriteString(text.Text)
+				out.WriteString(text.Text)
 			}
 		}
-		return b.String()
-	}
-	return ""
+		return false
+	})
+	return out.String()
 }
 
 func (s *Session) reportInvalidBoundaryContinuation(event string) {
 	s.currentRunner().EmitError(&extension.ExtensionError{ExtensionPath: "<boundary>", Event: event, Error: event + " requested continuation without runnable model context"})
 }
 
-func (s *Session) commitBoundaryDrafts(drafts []extension.SessionBoundaryDraft) error {
+func (s *Session) commitBoundaryDrafts(drafts []extension.SessionBoundaryDraft, before uint64) error {
 	appended, err := applyBoundaryDrafts(s.inner, drafts)
 	if err != nil {
 		return err
+	}
+	if len(appended) == 0 && s.inner.Revision() == before {
+		return nil
 	}
 	s.refreshContext()
 	for _, entry := range appended {

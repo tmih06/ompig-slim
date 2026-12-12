@@ -42,6 +42,13 @@ type AgentLoopConfig struct {
 	FinishTurn      FinishTurn
 	PrepareRequest  PrepareRequest
 	PrepareNextTurn PrepareNextTurn
+	// FinishTurnReadOnly, PrepareNextTurnReadOnly and PrepareRequestReadOnly
+	// are explicit opt-in contracts that those hooks do not mutate the input
+	// message slices. They remove defensive copies; mutation through them is
+	// unsupported.
+	FinishTurnReadOnly      bool
+	PrepareNextTurnReadOnly bool
+	PrepareRequestReadOnly  bool
 	// GetSteeringMessages and GetFollowUpMessages supply queued messages. Nil means none.
 	GetSteeringMessages func() []AgentMessage
 	GetFollowUpMessages func() []AgentMessage

@@ -66,7 +66,7 @@ func Extension(api extension.API) error {
 func register(api extension.API, cfg policy) error {
 	var mu sync.Mutex
 	state := pruner{cfg: cfg}
-	api.OnContext(func(ctx context.Context, event extension.ContextEvent) (extension.ContextEventResult, error) {
+	extension.OnContextReadOnly(api, func(ctx context.Context, event extension.ContextEvent) (extension.ContextEventResult, error) {
 		window := defaultContextWindow
 		if extCtx := extension.FromContext(ctx); extCtx != nil {
 			if model, err := extCtx.Model(); err == nil && model != nil && model.Capabilities.ContextWindow > 0 {
@@ -96,7 +96,10 @@ func (p *pruner) apply(messages []extension.AgentMessage, contextWindow int) ([]
 		contextWindow = defaultContextWindow
 	}
 	p.dropStale(messages)
-	msgTokens, totalTokens := p.estimateAll(messages)
+	totalTokens := 0
+	for _, msg := range messages {
+		totalTokens += p.estimateTokens(msg)
+	}
 
 	triggerTokens := max(contextWindow*p.cfg.triggerPercent/100, p.cfg.minTriggerTokens)
 	targetTokens := contextWindow * p.cfg.targetPercent / 100
@@ -104,6 +107,10 @@ func (p *pruner) apply(messages []extension.AgentMessage, contextWindow int) ([]
 		targetTokens = triggerTokens * 3 / 4
 	}
 	if totalTokens >= triggerTokens {
+		msgTokens := make([]int, len(messages))
+		for i, msg := range messages {
+			msgTokens[i] = p.estimateTokens(msg)
+		}
 		p.markOldResults(messages, msgTokens, totalTokens, targetTokens)
 	}
 	if len(p.pruned) == 0 {
@@ -129,21 +136,13 @@ func (p *pruner) dropStale(messages []extension.AgentMessage) {
 	}
 }
 
-func (p *pruner) estimateAll(messages []extension.AgentMessage) ([]int, int) {
-	msgTokens := make([]int, len(messages))
-	totalTokens := 0
-	for i, msg := range messages {
-		if tr := msg.ToolResult; tr != nil {
-			if placeholder, ok := p.pruned[tr.ToolCallID]; ok {
-				msgTokens[i] = estimateBytesTokens(len(placeholder))
-				totalTokens += msgTokens[i]
-				continue
-			}
+func (p *pruner) estimateTokens(msg extension.AgentMessage) int {
+	if tr := msg.ToolResult; tr != nil {
+		if placeholder, ok := p.pruned[tr.ToolCallID]; ok {
+			return estimateBytesTokens(len(placeholder))
 		}
-		msgTokens[i] = estimateMessageTokens(msg)
-		totalTokens += msgTokens[i]
 	}
-	return msgTokens, totalTokens
+	return estimateMessageTokens(msg)
 }
 
 func (p *pruner) markOldResults(messages []extension.AgentMessage, msgTokens []int, totalTokens, targetTokens int) {

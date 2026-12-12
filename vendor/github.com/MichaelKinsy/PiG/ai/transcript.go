@@ -393,7 +393,25 @@ func CollapseSystemMessages(context TranscriptContext) TranscriptContext {
 	if context.err == nil {
 		messages = context.messages
 	}
+	if context.err != nil {
+		return TranscriptContext{messages: make([]Message, 0)}
+	}
 	head := currentSystemMessage(messages, false)
+	systemCount, firstSystem := 0, -1
+	for i, message := range messages {
+		if _, system := message.(SystemMessage); system {
+			systemCount++
+			if firstSystem < 0 {
+				firstSystem = i
+			}
+		}
+	}
+	if systemCount == 0 || systemCount == 1 && firstSystem == 0 && head != nil && head.Content != nil {
+		// Collapsing is already a no-op: the single instruction message leads
+		// the transcript, or there is none. Transcript messages are immutable,
+		// so borrowing the input is the same value as rebuilding it.
+		return context
+	}
 	out := make([]Message, 0, len(messages))
 	if head != nil {
 		// The collapsed message is built here, and its tool declarations are shared with the transcript as the other messages are.

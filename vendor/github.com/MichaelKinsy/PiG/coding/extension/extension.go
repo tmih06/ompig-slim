@@ -169,6 +169,10 @@ type registeredEventHandler struct {
 	// boundarySummary omits the projected history for a turn handler that only
 	// needs the completed turn and prior drafts.
 	boundarySummary bool
+	// contextReadOnly is a context handler's explicit promise neither to mutate
+	// the message list it receives nor anything reachable from it. It may still
+	// return a replacement list.
+	contextReadOnly bool
 }
 
 type eventHandlerState struct {
@@ -201,11 +205,26 @@ func (e *Extension) AddJSONEventHandler(event string, id int, handler HandlerFn)
 	e.addEventHandler(event, registeredEventHandler{id: id, handler: handler, jsonOnly: true})
 }
 
+// AddBoundarySummaryHandler registers an awaited boundary handler without a
+// context preview. It preserves normal registration order, draft validation and
+// errors; the handler must not need the projected session history.
+func (e *Extension) AddBoundarySummaryHandler(event string, id int, handler HandlerFn) {
+	e.addEventHandler(event, registeredEventHandler{id: id, handler: handler, boundarySummary: true})
+}
+
 // AddTurnSummaryHandler registers an awaited turn_end handler without a context
 // preview. It preserves normal registration order, draft validation and errors;
 // the handler must not need the projected session history.
 func (e *Extension) AddTurnSummaryHandler(id int, handler HandlerFn) {
-	e.addEventHandler("turn_end", registeredEventHandler{id: id, handler: handler, boundarySummary: true})
+	e.AddBoundarySummaryHandler("turn_end", id, handler)
+}
+
+// AddContextReadOnlyHandler registers a context handler whose explicit contract
+// is read-only input: it does not mutate the message list it receives or
+// anything reachable from it. The handler may still return a replacement list.
+// Registration order, errors and result chaining are unchanged.
+func (e *Extension) AddContextReadOnlyHandler(id int, handler HandlerFn) {
+	e.addEventHandler("context", registeredEventHandler{id: id, handler: handler, contextReadOnly: true})
 }
 
 // BoundarySummaryHandlers returns a stable handler snapshot and the matching
@@ -317,17 +336,26 @@ func (e *Extension) EventHandlers(event string) []HandlerFn {
 
 // JSONEventHandlers is EventHandlers with, for each handler, whether it was added with AddJSONEventHandler.
 func (e *Extension) JSONEventHandlers(event string) ([]HandlerFn, []bool) {
+	handlers, jsonOnly, _ := e.JSONReadOnlyEventHandlers(event)
+	return handlers, jsonOnly
+}
+
+// JSONReadOnlyEventHandlers is JSONEventHandlers with a third flag for a
+// handler's explicit read-only-input contract. At present only context handlers
+// use that contract.
+func (e *Extension) JSONReadOnlyEventHandlers(event string) ([]HandlerFn, []bool, []bool) {
 	if e.handlerState == nil {
 		handlers := e.EventHandlers(event)
-		return handlers, make([]bool, len(handlers))
+		return handlers, make([]bool, len(handlers)), make([]bool, len(handlers))
 	}
 	e.handlerState.mu.RLock()
 	defer e.handlerState.mu.RUnlock()
 	registered := e.handlerState.handlers[event]
 	handlers := make([]HandlerFn, len(registered))
 	jsonOnly := make([]bool, len(registered))
+	readOnly := make([]bool, len(registered))
 	for i, handler := range registered {
-		handlers[i], jsonOnly[i] = handler.handler, handler.jsonOnly
+		handlers[i], jsonOnly[i], readOnly[i] = handler.handler, handler.jsonOnly, handler.contextReadOnly
 	}
-	return handlers, jsonOnly
+	return handlers, jsonOnly, readOnly
 }

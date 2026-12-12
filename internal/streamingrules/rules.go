@@ -89,7 +89,7 @@ func parseRule(name, file, source string, builtin bool) (*rule, bool, error) {
 	if len(meta.Condition) == 0 && !hasASTCondition && !hasQuestion {
 		return nil, false, nil
 	}
-	if unsupportedRuleMetadata(header) {
+	if unsupportedRuleMetadata(raw) {
 		return nil, false, errors.New("unsupported streaming rule metadata")
 	}
 	if len(meta.Condition) == 0 {
@@ -151,13 +151,7 @@ type snapshot struct {
 // does not implement, so a rule written for another tool fails loudly
 // instead of silently never matching. Presence, not value, is what counts
 // (except repeatMode, where "once" is the one supported spelling).
-func unsupportedRuleMetadata(header string) bool {
-	var raw map[string]any
-	if err := yaml.Unmarshal([]byte(header), &raw); err != nil {
-		// The header already decoded into metadata; a shape only this raw
-		// scan rejects is exotic enough to fail loudly as unsupported.
-		return true
-	}
+func unsupportedRuleMetadata(raw map[string]any) bool {
 	for _, key := range []string{"astCondition", "question", "globs", "agents"} {
 		if _, present := raw[key]; present {
 			return true

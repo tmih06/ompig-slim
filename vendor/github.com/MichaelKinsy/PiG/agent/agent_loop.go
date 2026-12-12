@@ -42,6 +42,7 @@ func (a *Agent) createLoopConfig(skipInitialSteeringPoll bool) AgentLoopConfig {
 	beforeToolCallHooks, afterToolCallHooks := slices.Clone(a.opts.BeforeToolCallHooks), slices.Clone(a.opts.AfterToolCallHooks)
 	beforeToolCall, afterToolCall := a.BeforeToolCall, a.AfterToolCall
 	finishTurn, prepareRequest, prepareNextTurn := a.opts.FinishTurn, a.opts.PrepareRequest, a.nextTurnHook()
+	finishTurnReadOnly, prepareNextTurnReadOnly, prepareRequestReadOnly := a.finishTurnReadOnly, a.prepareNextTurnReadOnly, a.prepareRequestReadOnly
 	transformLLMMessages, prepareToolResult, sessionFile := a.opts.TransformLLMMessages, a.opts.PrepareToolResult, a.opts.SessionFile
 	a.stateMu.RUnlock()
 	if prepareNextTurn != nil {
@@ -71,18 +72,21 @@ func (a *Agent) createLoopConfig(skipInitialSteeringPoll bool) AgentLoopConfig {
 			}
 			return a.steeringQueue.Drain()
 		},
-		GetFollowUpMessages: a.followUpQueue.Drain,
-		FinishTurn:          finishTurn,
-		PrepareRequest:      prepareRequest,
-		PrepareNextTurn:     prepareNextTurn,
-		ToolExecution:       toolExecution,
-		BeforeToolCall:      beforeToolCall,
-		AfterToolCall:       afterToolCall,
-		BeforeToolCallHooks: beforeToolCallHooks,
-		AfterToolCallHooks:  afterToolCallHooks,
-		PrepareToolResult:   prepareToolResult,
-		MaxTurns:            a.opts.MaxTurns,
-		SessionFile:         sessionFile,
+		GetFollowUpMessages:     a.followUpQueue.Drain,
+		FinishTurn:              finishTurn,
+		PrepareRequest:          prepareRequest,
+		PrepareNextTurn:         prepareNextTurn,
+		FinishTurnReadOnly:      finishTurnReadOnly,
+		PrepareNextTurnReadOnly: prepareNextTurnReadOnly,
+		PrepareRequestReadOnly:  prepareRequestReadOnly,
+		ToolExecution:           toolExecution,
+		BeforeToolCall:          beforeToolCall,
+		AfterToolCall:           afterToolCall,
+		BeforeToolCallHooks:     beforeToolCallHooks,
+		AfterToolCallHooks:      afterToolCallHooks,
+		PrepareToolResult:       prepareToolResult,
+		MaxTurns:                a.opts.MaxTurns,
+		SessionFile:             sessionFile,
 	}
 }
 
@@ -162,7 +166,10 @@ func (a *Agent) runLoop(ctx context.Context, cfg AgentLoopConfig, prompts []Agen
 	}
 	cfg.Model, cfg.Thinking = a.opts.Model, a.opts.ThinkingLevel.ReasoningOption()
 	host := a.loopHost(cfg)
-	run := newLoopRun(ctx, host, slices.Concat(a.messages, prompts), slices.Clone(prompts))
+	messages := make([]AgentMessage, len(a.messages)+len(prompts), len(a.messages)+len(prompts)+8)
+	copy(messages, a.messages)
+	copy(messages[len(a.messages):], prompts)
+	run := newLoopRun(ctx, host, messages, slices.Clone(prompts))
 	a.stateMu.Unlock()
 	err, failure := run.execute(prompts, nil)
 	// Awaited callback failures enter the same failed-turn lifecycle as persistence and provider-preparation failures.
@@ -295,7 +302,7 @@ func (r *loopRun) runTurn() (completedTurn, bool, error) {
 		// Local cancellation finalizes the same aborted turn as a provider's
 		// terminal aborted response. consumeStream already emitted message_end.
 		r.appendAssistant(assistant)
-		r.finishTurn(r.turnContext(assistant, nil))
+		r.finishTurn(r.turnContext(assistant, nil, r.h.cfg.FinishTurnReadOnly || r.h.cfg.FinishTurn == nil))
 		r.emitTurnEnd(assistant, nil)
 		r.endRun()
 		return completedTurn{}, true, err
@@ -304,7 +311,7 @@ func (r *loopRun) runTurn() (completedTurn, bool, error) {
 
 	if assistant.StopReason == ai.StopReasonError || assistant.StopReason == ai.StopReasonAborted {
 		// The decision is ignored: error and aborted responses are hard exits.
-		r.finishTurn(r.turnContext(assistant, nil))
+		r.finishTurn(r.turnContext(assistant, nil, r.h.cfg.FinishTurnReadOnly || r.h.cfg.FinishTurn == nil))
 		r.emitTurnEnd(assistant, nil)
 		r.endRun()
 		return completedTurn{}, true, nil
@@ -327,18 +334,23 @@ func (r *loopRun) runTurn() (completedTurn, bool, error) {
 		terminated = batch.terminate
 	}
 
-	turn := r.turnContext(assistant, toolResults)
+	turn := r.turnContext(assistant, toolResults,
+		(r.h.cfg.FinishTurnReadOnly || r.h.cfg.FinishTurn == nil) && (r.h.cfg.PrepareNextTurnReadOnly || r.h.cfg.PrepareNextTurn == nil))
 	decision := r.finishTurn(turn)
 	r.emitTurnEnd(assistant, toolResults)
 	return completedTurn{context: turn, decision: decision, hasMoreToolCalls: hasMoreToolCalls, terminated: terminated}, false, nil
 }
 
-func (r *loopRun) turnContext(assistant *AssistantMessage, toolResults []ToolResultMessage) AgentTurnContext {
+func (r *loopRun) turnContext(assistant *AssistantMessage, toolResults []ToolResultMessage, readOnly bool) AgentTurnContext {
+	messages, newMessages := r.context, r.newMessages
+	if !readOnly {
+		messages, newMessages = slices.Clone(messages), slices.Clone(newMessages)
+	}
 	return AgentTurnContext{
 		Message:     assistant,
 		ToolResults: toolResults,
-		Context:     AgentContext{Messages: slices.Clone(r.context), Tools: r.h.tools()},
-		NewMessages: slices.Clone(r.newMessages),
+		Context:     AgentContext{Messages: messages, Tools: r.h.tools()},
+		NewMessages: newMessages,
 	}
 }
 
@@ -363,7 +375,7 @@ func (r *loopRun) prepareNextTurn(turn AgentTurnContext) ([]AgentMessage, error)
 	if err != nil || update == nil {
 		return nil, err
 	}
-	r.applyUpdate(update.Context, update.Model, update.ThinkingLevel)
+	r.applyUpdate(update.Context, update.Model, update.ThinkingLevel, r.h.cfg.PrepareNextTurnReadOnly)
 	return update.Messages, nil
 }
 
@@ -376,8 +388,12 @@ func (r *loopRun) prepareRequest() {
 	if thinking == "" {
 		thinking = ai.ThinkingOff
 	}
+	messages := r.context
+	if !r.h.cfg.PrepareRequestReadOnly {
+		messages = slices.Clone(messages)
+	}
 	update, err := r.h.cfg.PrepareRequest(r.ctx, PrepareRequestContext{
-		Context:       AgentContext{Messages: slices.Clone(r.context), Tools: r.h.tools()},
+		Context:       AgentContext{Messages: messages, Tools: r.h.tools()},
 		Model:         r.model,
 		ThinkingLevel: thinking,
 	})
@@ -385,13 +401,17 @@ func (r *loopRun) prepareRequest() {
 		panic(runFailure{err: err})
 	}
 	if update != nil {
-		r.applyUpdate(update.Context, update.Model, update.ThinkingLevel)
+		r.applyUpdate(update.Context, update.Model, update.ThinkingLevel, r.h.cfg.PrepareRequestReadOnly)
 	}
 }
 
-func (r *loopRun) applyUpdate(context *AgentContext, model *ai.Model, thinking *ai.ModelThinkingLevel) {
+func (r *loopRun) applyUpdate(context *AgentContext, model *ai.Model, thinking *ai.ModelThinkingLevel, readOnly bool) {
 	if context != nil {
-		r.context = slices.Clone(context.Messages)
+		messages := context.Messages
+		if !readOnly {
+			messages = slices.Clone(messages)
+		}
+		r.context = messages
 		// upstream: the executable tools are context.tools for the rest of the run, so tool calls resolve against them.
 		tools := slices.Clone(context.Tools)
 		r.h.tools = func() []AgentTool { return tools }

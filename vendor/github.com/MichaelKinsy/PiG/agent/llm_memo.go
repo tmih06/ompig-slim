@@ -75,6 +75,12 @@ func (c *llmMemo) convert(msgs []AgentMessage) []ai.Message {
 		c.out = appendLLM(c.out, msgs[next])
 		c.ends = append(c.ends, len(c.out))
 	}
+	if next == len(msgs) {
+		// Every input converted stably, so the remembered immutable values are
+		// the result. Clip the slice: a caller that appends anyway gets a new
+		// backing array rather than writing through the memo.
+		return c.out[:len(c.out):len(c.out)]
+	}
 	result := make([]ai.Message, len(c.out), len(msgs))
 	copy(result, c.out)
 	for ; next < len(msgs); next++ {

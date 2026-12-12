@@ -1322,6 +1322,7 @@ type jsonEventHandlerSnapshot struct {
 	ext      *extension.Extension
 	handlers []extension.HandlerFn
 	jsonOnly []bool
+	readOnly []bool
 }
 
 // snapshotJSONEventHandlers is snapshotEventHandlers for a dispatch that shares work among the handlers that read the event only as JSON: a boundary dispatch decodes a preview's sources only for a handler that reads Go values (boundarywire), and an event that no handler changed keeps its encoding (eventwire).
@@ -1329,8 +1330,8 @@ func snapshotJSONEventHandlers(extensions []extension.Extension, event string) [
 	snapshots := make([]jsonEventHandlerSnapshot, 0, len(extensions))
 	for i := range extensions {
 		ext := &extensions[i]
-		if handlers, jsonOnly := ext.JSONEventHandlers(event); len(handlers) != 0 {
-			snapshots = append(snapshots, jsonEventHandlerSnapshot{ext: ext, handlers: handlers, jsonOnly: jsonOnly})
+		if handlers, jsonOnly, readOnly := ext.JSONReadOnlyEventHandlers(event); len(handlers) != 0 {
+			snapshots = append(snapshots, jsonEventHandlerSnapshot{ext: ext, handlers: handlers, jsonOnly: jsonOnly, readOnly: readOnly})
 		}
 	}
 	return snapshots
@@ -1972,21 +1973,24 @@ func (r *Runner) emitContext(ctx context.Context, messages []extension.AgentMess
 				return nil, false, false, err
 			}
 			jsonOnly := snapshot.jsonOnly[i]
-			if !jsonOnly && !owned {
+			readOnly := snapshot.readOnly[i]
+			if !jsonOnly && !readOnly && !owned {
 				current, owned = cloneAgentMessages(current), true
 			}
 			// Handlers see their own list: an in-place reorder is a change to
 			// that list (compared with the snapshot below), and a handler that
 			// fails loses its list changes, as upstream's filtered
 			// visibleMessages array does. Field edits reach the shared messages.
+			// A read-only registration explicitly promises not to make either
+			// edit, so it can read the shared input without the defensive copy.
 			snapshot := current
 			given := current
-			if !jsonOnly {
+			if !jsonOnly && !readOnly {
 				given = slices.Clone(current)
 			}
 			event := extension.ContextEvent{Type: "context", Messages: given}
 			handlerResult, err := callHandler(handler, event, dispatchCtx)
-			if !jsonOnly {
+			if !jsonOnly && !readOnly {
 				// A handler that holds the event's Go values may have edited the messages.
 				wire.Changed()
 			}
@@ -2012,14 +2016,19 @@ func (r *Runner) emitContext(ctx context.Context, messages []extension.AgentMess
 				if !contextListUnchanged(handlerResult, returned, snapshot) {
 					replaced = true
 				}
-				current, owned = returned, true
+				current = returned
+				// A read-only handler's result can still share the caller's
+				// messages because no defensive copy was made. Only an ordinary
+				// handler's input copy, or a list derived from it, is known to
+				// be runner-owned.
+				owned = owned || !readOnly
 				wire.Changed()
 				continue
 			}
 			// No returned list: upstream uses event.messages when the handler
 			// changed that list in place. A JSON-only handler's list is the one it
 			// was given.
-			if !jsonOnly && !sameMessageList(given, snapshot) {
+			if !jsonOnly && !readOnly && !sameMessageList(given, snapshot) {
 				replaced = true
 				current = given
 			}

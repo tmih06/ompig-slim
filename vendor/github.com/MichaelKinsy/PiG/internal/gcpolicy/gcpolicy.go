@@ -20,6 +20,12 @@ const (
 	DefaultPercent = 100
 	// FallbackLiveBytes is the live heap above which a run returns to DefaultPercent.
 	FallbackLiveBytes = 64 << 20
+	// FallbackAllocatedBytes is the cumulative allocation above which a long
+	// headless run returns to DefaultPercent. The 400 percent target exists to
+	// keep short command invocations free of collection work; a process that
+	// has already allocated many times its live heap is not such an invocation
+	// and would otherwise retain tens of megabytes of dead objects.
+	FallbackAllocatedBytes = 32 << 20
 )
 
 // Apply sets the GC target unless the environment sets GOGC, which debug.SetGCPercent would otherwise override. It then
@@ -42,11 +48,15 @@ func armLiveHeapCheck() {
 
 // checkLiveHeap reads the live heap the last collection marked.
 func checkLiveHeap(struct{}) {
-	sample := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
-	metrics.Read(sample)
-	if sample[0].Value.Uint64() > FallbackLiveBytes {
+	samples := []metrics.Sample{{Name: "/gc/heap/live:bytes"}, {Name: "/gc/heap/allocs:bytes"}}
+	metrics.Read(samples)
+	if shouldRestoreDefault(samples[0].Value.Uint64(), samples[1].Value.Uint64()) {
 		debug.SetGCPercent(DefaultPercent)
 		return
 	}
 	armLiveHeapCheck()
+}
+
+func shouldRestoreDefault(live, allocated uint64) bool {
+	return live > FallbackLiveBytes || allocated > FallbackAllocatedBytes
 }

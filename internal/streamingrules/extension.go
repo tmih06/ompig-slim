@@ -56,6 +56,7 @@ func (s *runState) matching(tool string, args map[string]any, blockingOnly bool)
 // Extension installs tool-focused streaming rules. State and once-per-run delivery belong to this factory invocation.
 func Extension(agentDir string) func(extension.API) error {
 	return func(api extension.API) error {
+		builtins := loadBuiltinCatalog()
 		api.RegisterEntryRenderer(pokeType, renderPoke)
 		var mu sync.Mutex
 		state := newRun(nil)
@@ -64,7 +65,7 @@ func Extension(agentDir string) func(extension.API) error {
 			if err != nil {
 				return err
 			}
-			rules, warnings := loadRules(cwd, agentDir, readSettings(api.GetSettings()))
+			rules, warnings := loadRulesWithCatalog(cwd, agentDir, readSettings(api.GetSettings()), builtins)
 			for _, warning := range warnings {
 				fmt.Fprintln(os.Stderr, "streaming rules:", warning)
 			}

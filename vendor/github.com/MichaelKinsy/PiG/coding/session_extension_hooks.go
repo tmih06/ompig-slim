@@ -179,15 +179,13 @@ func (s *Session) contextPhase(ctx context.Context, runner *inproc.Runner, messa
 	if !runner.HasHandlers(icodingagent.EventContext) {
 		return messages, nil
 	}
-	visible := make([]agent.AgentMessage, 0, len(messages))
 	var systems []ai.Message
 	for _, message := range messages {
 		if message.System != nil {
 			systems = append(systems, *message.System)
-			continue
 		}
-		visible = append(visible, message)
 	}
+	visible := s.visibleContextMessages(messages)
 	returned, replaced, err := runner.EmitContextTracked(ctx, visible)
 	if err != nil {
 		return nil, err
@@ -222,6 +220,33 @@ func (s *Session) contextPhase(ctx context.Context, runner *inproc.Runner, messa
 		return append([]agent.AgentMessage{{System: head}}, converted...), nil
 	}
 	return converted, nil
+}
+
+// visibleContextMessages filters system messages out of an append-only agent
+// context. The cache keys the input by its backing array: while that array is
+// retained here, the same first-element address cannot belong to another
+// list, and agent transcript entries are immutable once appended. Only the
+// suffix appended since the last request is scanned; a reallocated or
+// replaced context is filtered in full once.
+func (s *Session) visibleContextMessages(messages []agent.AgentMessage) []agent.AgentMessage {
+	s.contextVisibleMu.Lock()
+	defer s.contextVisibleMu.Unlock()
+	start := 0
+	if len(s.contextVisibleSource) <= len(messages) && (len(messages) == 0 || len(s.contextVisibleSource) == 0 || &messages[0] == &s.contextVisibleSource[0]) {
+		start = len(s.contextVisibleSource)
+	} else {
+		s.contextVisible = nil
+	}
+	if start == 0 {
+		s.contextVisible = make([]agent.AgentMessage, 0, len(messages))
+	}
+	for _, message := range messages[start:] {
+		if message.System == nil {
+			s.contextVisible = append(s.contextVisible, message)
+		}
+	}
+	s.contextVisibleSource = messages
+	return s.contextVisible
 }
 
 // sameContextMessages reports whether handlers left the conversation

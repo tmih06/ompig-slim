@@ -30,23 +30,33 @@ func Extension(api extension.API) error {
 		if err != nil {
 			return extension.BeforeAgentStartEventResult{}, err
 		}
-		if manager != nil {
-			messages := manager.BuildSessionProjection().Messages
-			for i := len(messages) - 1; i >= 0; i-- {
-				message := messages[i].Custom
-				if message != nil && message["customType"] == customType {
-					if message["content"] == value {
-						return extension.BeforeAgentStartEventResult{}, nil
-					}
-					break
-				}
-			}
+		if manager != nil && projectionHasCurrentIdentity(manager, value) {
+			return extension.BeforeAgentStartEventResult{}, nil
 		}
 		return extension.BeforeAgentStartEventResult{Message: &extension.CustomMessageRef{
 			CustomType: customType, Content: value, Display: false,
 		}}, nil
 	})
 	return nil
+}
+
+func projectionHasCurrentIdentity(manager extension.ReadonlySessionManager, value string) bool {
+	var messages []extension.AgentMessage
+	if viewer, ok := manager.(interface {
+		BuildSessionProjectionView() extension.SessionProjection
+	}); ok {
+		// The host's incremental view is read-only; this scan only reads it.
+		messages = viewer.BuildSessionProjectionView().Messages
+	} else {
+		messages = manager.BuildSessionProjection().Messages
+	}
+	for i := len(messages) - 1; i >= 0; i-- {
+		message := messages[i].Custom
+		if message != nil && message["customType"] == customType {
+			return message["content"] == value
+		}
+	}
+	return false
 }
 
 // DurableExtension supplies the corresponding section to the durable harness.

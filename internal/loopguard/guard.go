@@ -102,7 +102,7 @@ func Extension(api extension.API) error {
 		}
 		return extension.TurnEndEventResult{Entries: &entries}, nil
 	})
-	api.OnAgentBeforeSettle(func(_ context.Context, event *extension.AgentBeforeSettleEvent) (extension.AgentBeforeSettleEventResult, error) {
+	extension.OnAgentBeforeSettleSummary(api, func(_ context.Context, event *extension.AgentBeforeSettleEvent) (extension.AgentBeforeSettleEventResult, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		result, ok := verify.beforeSettle(event)

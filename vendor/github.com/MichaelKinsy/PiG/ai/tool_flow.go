@@ -13,6 +13,7 @@ func prepareProviderToolFlow(transcript TranscriptContext) TranscriptContext {
 		return transcript
 	}
 	result := make([]Message, 0, len(transcript.messages))
+	unchanged := true
 	var pending []ToolCall
 	existing := map[string]bool{}
 	var held []Message
@@ -21,12 +22,16 @@ func prepareProviderToolFlow(transcript TranscriptContext) TranscriptContext {
 	closePending := func() {
 		for _, call := range pending {
 			if !existing[call.ID] {
+				unchanged = false
 				result = append(result, ToolResultMessage{ToolCallID: call.ID, ToolName: call.Name, Content: []ToolResultMessageContent{TextContent{Text: "No result provided"}}, IsError: true, Timestamp: time.Now().UnixMilli()})
 			}
 		}
 		if len(pending) > 0 {
 			pending = pending[:0]
 			clear(existing)
+		}
+		if len(held) > 0 {
+			unchanged = false
 		}
 		result = append(result, held...)
 		held = nil
@@ -37,10 +42,12 @@ func prepareProviderToolFlow(transcript TranscriptContext) TranscriptContext {
 		case AssistantMessage:
 			closePending()
 			if message.StopReason == StopReasonError || message.StopReason == StopReasonAborted {
+				unchanged = false
 				continue
 			}
 			kept := original
 			if content, omitted := omitUnreplayableToolCalls(message.Content); omitted != nil {
+				unchanged = false
 				message.Content = content
 				kept = message
 				if dropped == nil {
@@ -61,6 +68,7 @@ func prepareProviderToolFlow(transcript TranscriptContext) TranscriptContext {
 			result = append(result, kept)
 		case ToolResultMessage:
 			if dropped[message.ToolCallID] {
+				unchanged = false
 				continue
 			}
 			existing[message.ToolCallID] = true
@@ -79,6 +87,9 @@ func prepareProviderToolFlow(transcript TranscriptContext) TranscriptContext {
 		}
 	}
 	closePending()
+	if unchanged {
+		return transcript
+	}
 	return TranscriptContext{messages: result}
 }
 
