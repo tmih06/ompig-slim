@@ -8,19 +8,20 @@ The Linux `benchmark` job waits for `release`, `check`, and `hygiene`, downloads
 The benchmark job does not install Go or invoke a build command.
 Compiling test binaries in `check` remains necessary; those are not additional release executable builds.
 
-The runner installs upstream Pi (`@earendil-works/pi-coding-agent` 1.5.2), OMP (`@oh-my-pi/pi-coding-agent` 18.18.0), Node 24.18.0, and Bun 1.4.4 through `actions/setup-node` and `oven-sh/setup-bun`.
+The runner installs upstream Pi (`@earendil-works/pi-coding-agent` 1.9.1), OMP (`@oh-my-pi/pi-coding-agent` 19.5.0), Node 24.18.0, and Bun 1.4.4 through `actions/setup-node` and `oven-sh/setup-bun`.
 Pi here means the original Node CLI, not the Go PiG port.
 OMP and Pi have separate npm manifests and integrity-checked lockfiles under `benchmarks/`.
 Separate dependency trees make installed-footprint comparisons meaningful and avoid sharing one baseline's dependencies with another.
 No globally installed CLI is used.
 
-Pi uses its maintained package scope because the deprecated `@mariozechner` package has no security-fixed release. OMP retains its CLI pin with a `puppeteer-core` 25.17.0 override: this upgrades Chromium BiDi to a version that supports patched Zod 4 instead of forcing Zod 4 into a Zod 3 consumer. Both baselines also override `ws` to 8.23.1, and Pi overrides `cross-spawn` to 7.1.2 and `minimatch` to 11.0.10, because the pinned releases require versions with published advisories. Both dependency trees must pass `npm audit`. The measurements below were retested on 2026-11-12 against these current baselines.
+Pi uses its maintained package scope because the deprecated `@mariozechner` package has no security-fixed release. Pi 1.9.1 still needs a `minimatch` 11.0.10 override because its dependency range otherwise resolves to a version covered by GHSA-3924-r96c-gp9w. OMP 19.5.0 needs no dependency override. Both dependency trees must pass `npm audit`. The measurements below were retested on 2026-12-11 against these current baselines.
 
 ## Workload and assertions
 
 `scripts/benchmark.py` uses a loopback streaming OpenAI-compatible model, not a paid API or real model.
 Each implementation receives a fresh temporary HOME, profile, project, and session directory.
 An environment allowlist excludes credentials, auth brokers, inherited extension settings, and real user profiles.
+`OMP_DAEMON_DIR` is also scoped to the temporary run directory, so OMP cannot attach to a per-user daemon, shared browser/MCP state, or a daemon launched with the host environment.
 The model URL is local; offline settings disable startup network work where supported.
 This is configuration isolation, not an OS network sandbox.
 
@@ -68,6 +69,7 @@ Measurements include:
 
 Sampling uses Linux `/proc` every 20 ms and includes descendants from every thread's children list.
 The Python fixture, sampler, and report generator are outside the measured tree.
+OMP's breakaway per-user daemon is isolated to the run and shut down afterward, but it is not a descendant of the measured CLI; its RSS/CPU are not attributed in those columns. Startup and turn timings still include any daemon work that blocks the session.
 RSS sums each process's resident pages, including shared pages counted per process; it is not PSS, managed heap size, or a leak proof.
 Short-lived children and transient peaks can fall between samples.
 CPU totals use `RUSAGE_CHILDREN` deltas after reaping; descendant CPU is included when descendants are reaped by their parent.
@@ -121,7 +123,7 @@ Changing workload sizes changes the question being measured; compare identical s
 
 ## Binary and footprint comparison
 
-Measured on the same Linux arm64 host with the harness above.
+Measured on the same Linux x86-64 host with the harness above.
 Raw bytes sum regular files, skip symlinks, and deduplicate resolved paths.
 gzip is a single level-6 stream over the same sorted files; it approximates a downloaded archive but is not byte-identical to a release tarball.
 "Runtime" is the interpreter executable the launcher needs (`bun` or `node`).
@@ -129,23 +131,23 @@ Shared system libraries are excluded for every CLI.
 
 | CLI | Entrypoint B | Entrypoint gzip B | Dependencies B | Dependencies gzip B | Runtime B | Runtime gzip B | Total B | Total gzip B |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| ompig-slim | 74,776,839 | 32,553,561 | 0 | 0 | 0 | 0 | 74,776,839 | 32,553,561 |
-| OMP 18.18.0 | 18,601,469 | 6,404,768 | 296,266,075 | 85,467,211 | 107,339,768 | 51,644,283 | 422,207,312 | 143,516,262 |
-| Pi 1.5.2 | 169 | 148 | 115,934,602 | 24,435,944 | 121,723,800 | 43,845,646 | 237,658,571 | 68,281,738 |
+| ompig-slim 0.3.1 | 83,767,559 | 36,189,840 | 0 | 0 | 0 | 0 | 83,767,559 | 36,189,840 |
+| OMP 19.5.0 | 21,339,161 | 7,548,788 | 346,378,090 | 111,595,723 | 107,308,936 | 51,794,221 | 475,026,187 | 170,938,732 |
+| Pi 1.9.1 | 169 | 148 | 125,621,590 | 26,078,462 | 123,655,872 | 44,151,111 | 249,277,631 | 70,229,721 |
 
 Reading the table:
 
 - `ompig-slim` is one self-contained native executable: no interpreter, no dependency tree, nothing to resolve at startup. Nothing is downloaded at run time.
-- OMP's disk cost is dominated by its platform native addon (`pi_natives.linux-arm64.node`) and Bun itself. Pi's is dominated by its JavaScript dependency tree and Node.
-- Compared as total installed bytes, `ompig-slim` is 17.7% of OMP's footprint and 31.4% of Pi's.
-- Compared as compressed download bytes, it is 22.7% of OMP's and 47.7% of Pi's.
-- The 74.7 MB native binary is larger than OMP's 18.6 MB JavaScript bundle and Pi's 169-byte launcher. A fair single-file comparison would only be against another self-contained binary; neither baseline ships one.
+- OMP's disk cost is dominated by its platform native addon and Bun itself. Pi's is dominated by its JavaScript dependency tree and Node.
+- Compared as total installed bytes, `ompig-slim` is 17.6% of OMP's footprint and 33.6% of Pi's.
+- Compared as compressed download bytes, it is 21.2% of OMP's and 51.5% of Pi's.
+- The 83.8 MB native binary is larger than OMP's 21.3 MB JavaScript bundle and Pi's 169-byte launcher. A fair single-file comparison would only be against another self-contained binary; neither baseline ships one.
 - The interpreter numbers are the exact Node and Bun executables on this host and are not charged to a CLI a second time elsewhere.
-- Two other views are worth stating explicitly: total installed bytes is 5.7x smaller than OMP and 3.2x smaller than Pi; compressed download bytes is 4.4x smaller than OMP and 2.1x smaller than Pi.
+- Two other views are worth stating explicitly: total installed bytes is 5.7x smaller than OMP and 3.0x smaller than Pi; compressed download bytes is 4.7x smaller than OMP and 1.9x smaller than Pi.
 - The compressed gap against Pi is narrow because a stripped Go binary, dominated by machine code, type metadata, and pclntab, compresses less than JavaScript text does. Raw disk footprint is where the native build wins clearly.
 
 Historical pre-optimization, locally cross-compiled `linux/amd64` release artifact: `ompig-slim-linux-x64.tar.gz` is 35,092,196 bytes, containing an 80,150,688-byte binary plus licenses.
-The optimized arm64 development build above is 74,711,303 bytes; architecture, source revision and linker inputs differ, so compare matching release archives to release archives.
+The optimized x86-64 development build above is 83,767,559 bytes; architecture, source revision and linker inputs differ, so compare matching release archives to release archives.
 
 Historical pre-optimization contents of the stripped arm64 executable (section/compression experiments were not rerun for this optimization):
 
@@ -165,13 +167,13 @@ xz reaches 24,690,828 bytes and zstd-19 reaches 27,396,204 bytes on this binary;
 Largest embedded payloads are the codemode/QuickJS runtime, syntax-highlighting data, and the Lisp extension builder.
 
 `benchmarks/evidence/footprint.json` records these numbers with the command that produced them.
-The distribution columns and the 120-turn timing numbers above come from one build measured on 2026-11-12.
+The distribution columns and the 120-turn timing numbers above come from one build measured on 2026-12-11.
 
-## Go 1.27.4 rebenchmark
+## Historical Go 1.27.4 rebenchmark
 
-The project now builds with Go 1.27.4, the newest stable Go toolchain at the
-latest retest. Paired five-run local workload measurements built the same source
-with Go 1.27.3 and Go 1.27.4. The results showed no meaningful patch-level gain:
+Go 1.27.4 was the newest stable Go toolchain at this earlier retest. Paired
+five-run local workload measurements built the same source with Go 1.27.3 and
+Go 1.27.4. The results showed no meaningful patch-level gain:
 long-session turn median was 21.3 → 21.3 ms, peak RSS 176.9 → 173.8 MiB, and
 CPU 1.51 → 1.52 s. The canonical JSON microbenchmark was 223.1 → 223.9 ns for
 a short frame, 4,866 → 4,858 ns for a source file, and 674,186 → 670,097 ns
@@ -495,13 +497,13 @@ Both versions also report zero allocated bytes per operation with a reused desti
 The tests compare both scan forms with an independent scalar oracle and compare fast JSON canonicalization against the full rewrite, including Unicode, controls, escapes, surrogate pairs, and boundary offsets.
 A bounded fuzz run exercised over 323,000 inputs without a mismatch.
 
-Five-run, 120-turn full-session medians, retested on 2026-11-12 against the current build:
+Five-run, 120-turn full-session medians, retested on 2026-12-11 against the current build:
 
 | CLI | Ready ms | Turn ms | Peak RSS MiB | User + system CPU seconds |
 |---|---:|---:|---:|---:|
-| ompig-slim | 121.3 | 20.6 | 177.7 | 1.48 |
-| OMP | 2055.7 | 41.4 | 502.1 | 9.20 |
-| Pi | 1135.1 | 35.8 | 439.4 | 6.30 |
+| ompig-slim | 48.8 | 38.7 | 191.9 | 2.43 |
+| OMP | 1289.1 | 25.2 | 862.3 | 6.38 |
+| Pi | 563.8 | 20.8 | 459.3 | 3.52 |
 
 These are the same optimized local-mode runs reported in [the CLI comparison](../benchmarks/COMPARISON.md).
 The scanner microbenchmark above is a separate historical retest, not attribution for the full-session improvements; those come from the [local-mode optimization](#local-mode-optimization).

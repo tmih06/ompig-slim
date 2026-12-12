@@ -1,6 +1,8 @@
 # Harness behavior evaluation
 
-`scripts/harness_bench.py` measures one `ompig-slim` binary and one model on deterministic coding tasks. The result describes the harness and model together. It does not separate model intelligence from harness behavior, and it does not replace the performance benchmark in `docs/benchmarks.md`.
+`scripts/harness_bench.py` measures one coding-agent executable and one model on deterministic coding tasks. The result describes the harness and model together. It does not separate model intelligence from harness behavior, and it does not replace the performance benchmark in `docs/benchmarks.md`.
+A checked-in five-repetition ompig-slim/OMP/Pi comparison is in
+[benchmarks/COMPARISON.md](../benchmarks/COMPARISON.md#live-muse-ember-outcome-comparison).
 
 ## Run the suite
 
@@ -46,13 +48,23 @@ python3 scripts/harness_bench.py \
   --workers 1
 ```
 
-A provider prefix is optional when the model ID is unique. Use `--provider` to search one provider. Use `--thinking` when the model supports a thinking level. The run uses the model exactly as the CLI resolves it, including provider-specific authentication.
+A provider prefix is optional when the model ID is unique. Use `--provider` to search one provider. Use `--thinking` when the model supports a thinking level. The run uses the model exactly as the CLI resolves it, including provider-specific authentication. `--trial-numbers 2,4` runs only those exact trial indices; use it to repair unscored provider-quota interruptions without repeating completed trials.
 
-The runner invokes the real executable in `--mode json` with no session persistence, no project context files, no skills, no prompt templates, no themes, no extensions, and no MCP servers. It also excludes the built-in `web_search` tool because these tasks are local-only; external retrieval would make results nondeterministic and could shortcut hidden evidence. These flags remove user- and project-specific variation. The built-in local tools, default system prompt, model selection, provider recovery, compaction, and tool execution paths remain part of the measurement.
+The runner invokes the real executable in `--mode json` with no session persistence, no project context files, no skills, and no extensions. Pi-compatible executables, including `ompig-slim` and upstream Pi, also disable prompt templates, themes, MCP servers, and the built-in `web_search` tool. Web search is disabled because these tasks are local-only; external retrieval would make results nondeterministic and could shortcut hidden evidence. These flags remove user- and project-specific variation. The built-in local tools, default system prompt, model selection, provider recovery, compaction, and tool execution paths remain part of the measurement.
 
-An isolated profile is the default. The runner keeps provider credential variables and the provider connection variables listed in `PROVIDER_CONFIG_ENV`, but blocks broker settings and profile-path overrides. Stored OAuth accounts are not copied. To use stored accounts, pass `--user-profile` and review the provider cost first.
+For the OMP 19.x CLI, pass `--cli-flavor omp` and an executable launcher for `dist/cli.js`. OMP does not accept the Pi-only disable flags, so the runner uses its native headless flags (`--no-lsp`, `--no-title`, `--no-rules`, `--no-pty`, and `--auto-approve`) plus a temporary YAML overlay. The overlay disables web search, browser automation, and project MCP configuration, uses an impossible MCP allow-list entry so no discovered server can load, and applies the same bounded retry settings. The project still measures OMP's own default prompt, tools, model resolution, and recovery behavior:
 
-The isolated profile writes benchmark retry settings: `waitForUsageReset` is false, `maxDelayMs` is 15000, and `maxRetries` is 2. Waiting hours for a quota reset is useful interactively, but it would only consume the task timeout in a measured trial. `--user-profile` keeps the user's retry settings.
+```sh
+python3 scripts/harness_bench.py \
+  --binary /path/to/omp-launcher \
+  --cli-flavor omp \
+  --model provider/model-id \
+  --trials 3
+```
+
+An isolated profile is the default. The runner keeps provider credential variables and the provider connection variables listed in `PROVIDER_CONFIG_ENV`, but blocks broker settings and profile-path overrides. Stored OAuth accounts are not copied. `OMP_DAEMON_DIR` is scoped to the trial directory, so OMP cannot attach to a per-user daemon or shared browser/MCP state from the host. To use stored accounts, pass `--user-profile` and review the provider cost first.
+
+Pi-compatible isolated profiles write benchmark retry settings; OMP receives the same values in its YAML overlay: `waitForUsageReset` is false, `maxDelayMs` is 15000, and `maxRetries` is 2. Waiting hours for a quota reset is useful interactively, but it would only consume the task timeout in a measured trial. `--user-profile` keeps the user's retry settings.
 
 Before task trials, the runner sends one small readiness request (`PREFLIGHT_PROMPT`) through the same model, profile, and CLI flags. A missing credential, unresolved model, unavailable endpoint, or provider error aborts the run with exit status 2 instead of filling every task with meaningless failures. Preflight events and usage are written under `preflight/`; they are not included in task score or token aggregates. Use `--no-preflight` only when this extra model request is unacceptable.
 
@@ -135,7 +147,7 @@ Terminal outcomes mean different things:
 | `output_limit` | The final reply hit the output token cap. The process may exit 0, but the agent stopped mid-task. |
 | `process_error` | The executable exited nonzero without a recorded model or protocol error. |
 | `infrastructure_error` | The benchmark runner could not execute or grade the trial. |
-| `provider_quota_error` | The final model error was provider quota, rate-limit, or usage-limit exhaustion. |
+| `provider_quota_error` | The final model error was provider quota, rate-limit, or usage-limit exhaustion, including a timeout while retrying that final provider failure. |
 
 Timeout, model-error, and process-error trials stay in pass rates and mean scores. Infrastructure and provider-quota errors are visible in terminal counts but excluded from score rates because they measure the benchmark machine or provider account capacity rather than the agent. Quota errors can appear after a run starts even when preflight passed; rerun those tasks before comparing results.
 
@@ -238,7 +250,7 @@ Check types:
 | `json_exact` | Read a JSON file and require exact equality with the expected object. Use this for exact artifact schemas. |
 | `file_regex` | Require a regular expression in a workspace file. |
 | `file_exists` | Require a regular workspace file. |
-| `tool_use` | Require a matching tool event in the JSONL stream. Use for behavioral evidence requested by the task, not for a rigid implementation path. `require_success` rejects error results, and `output_regex` inspects the structured result. |
+| `tool_use` | Require a matching tool event in the JSONL stream. Use for behavioral evidence requested by the task, not for a rigid implementation path; include equivalent execution tools such as `bash`, `codemode`, and OMP's `eval` rather than requiring one harness's name. `require_success` rejects error results, and `output_regex` inspects the structured result. |
 
 Write tasks so the reference solution can pass without editing protected inputs. Put exact output schemas in visible instructions, including the meaning of aggregate fields such as counts versus lists, put hidden edge cases in `grader/`, and make the empty workspace fail every weighted case. Hidden checks may enforce exact controlled strings, evidence minimality, or structural requirements only when the visible instructions state those exact values or criteria. Prefer externally observable probes over private implementation state; undisclosed implementation shape or arbitrary output wording is specification ambiguity, not a model failure. Validate with:
 

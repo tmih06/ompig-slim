@@ -58,6 +58,7 @@ class HarnessBenchTests(unittest.TestCase):
             self.assertNotIn("OMPIG_BROKER_URL", env)
             self.assertEqual(env["PI_HOME"], str(root))
             self.assertEqual(env["PI_CODING_AGENT_DIR"], str(root / "agent"))
+            self.assertEqual(env["OMP_DAEMON_DIR"], str(root / "omp-daemon"))
             self.assertEqual(env["OMPIG_HARNESS_BENCH_API_KEY"], "local-fixture-only")
 
     def test_load_task_rejects_unknown_difficulty(self):
@@ -126,6 +127,21 @@ class HarnessBenchTests(unittest.TestCase):
         events.append({"type": "tool_execution_end", "toolCallId": "call", "toolName": "bash", "result": {"structuredContent": {"output": "OK", "exit_code": 0}}, "isError": False})
         passed, _ = harness_bench.evaluate_tool_use(check, events, oracle=False)
         self.assertTrue(passed)
+
+    def test_tool_use_checks_accept_omp_eval_as_execution_alias(self):
+        """Cross-harness behavioral checks must not require one implementation's tool name."""
+        for task in harness_bench.load_tasks(TASKS_ROOT):
+            for case in task.cases:
+                for check in case.checks:
+                    if check.type == "tool_use" and {"bash", "codemode"} & set(check.tools):
+                        self.assertIn("eval", check.tools, f"{task.id}/{case.name}")
+
+    def test_csv_verification_does_not_require_unspecified_echo_format(self):
+        """The CSV task verifies a successful summary.py tool call, not incidental stdout spelling."""
+        task = next(task for task in harness_bench.load_tasks(TASKS_ROOT) if task.id == "implement-csv-summary")
+        checks = [check for case in task.cases for check in case.checks if check.type == "tool_use"]
+        self.assertTrue(checks)
+        self.assertTrue(all(not check.output_regex for check in checks))
 
     @unittest.skipUnless(os.name == "posix", "symlink creation requires POSIX permissions")
     def test_task_package_rejects_workspace_symlink_before_copying(self):
@@ -288,6 +304,14 @@ class HarnessBenchTests(unittest.TestCase):
         self.assertIn("resource_exhausted", metrics["final_error_message"])
         self.assertTrue(harness_bench.QUOTA_ERROR.search(metrics["final_error_message"]))
 
+    def test_timeout_with_final_quota_error_is_unscored_capacity(self):
+        """A provider-caused timeout is not counted as an agent timeout."""
+        quota = {"final_stop_reason": "error", "final_error_message": "429 rate limit exceeded"}
+        self.assertEqual(harness_bench.normalize_terminal("timeout", quota), "provider_quota_error")
+        self.assertEqual(harness_bench.normalize_terminal("timeout", {"final_stop_reason": "error", "final_error_message": "connection reset"}), "timeout")
+        self.assertEqual(harness_bench.normalize_terminal("timeout", {"final_stop_reason": "stop", "final_error_message": "429 rate limit exceeded"}), "timeout")
+        self.assertEqual(harness_bench.normalize_terminal("completed", quota), "completed")
+
     def test_agent_command_disables_web_search_for_local_determinism(self):
         """Benchmark tasks are local-only, so the model cannot use web search as a shortcut."""
         config = harness_bench.RunConfig(
@@ -296,6 +320,57 @@ class HarnessBenchTests(unittest.TestCase):
         command = harness_bench.agent_command(config, "instruction", "model", "provider")
         index = command.index("--exclude-tools")
         self.assertEqual(command[index + 1], "web_search")
+
+    def test_omp_agent_command_uses_native_headless_flags_and_config(self):
+        """OMP 19.x does not accept Pi-only flags, so the runner translates the same isolation contract."""
+        config = harness_bench.RunConfig(
+            binary=pathlib.Path("omp-bin"), model="model", provider="provider", thinking="max",
+            user_profile=False, base_url="", output=pathlib.Path("out"), timeout_override=0,
+            cli_flavor="omp")
+        command = harness_bench.agent_command(config, "instruction", "model", "provider", pathlib.Path("omp.yml"))
+        self.assertIn("--auto-approve", command)
+        self.assertIn("--no-lsp", command)
+        self.assertIn("--no-title", command)
+        self.assertIn("--no-rules", command)
+        self.assertEqual(command[command.index("--config") + 1], "omp.yml")
+        self.assertNotIn("--exclude-tools", command)
+        self.assertNotIn("--no-prompt-templates", command)
+        self.assertNotIn("--no-mcp", command)
+        self.assertEqual(command[-3:], ["--thinking", "max", "instruction"])
+
+    def test_omp_config_disables_web_search_mcp_and_quota_waits(self):
+        """OMP receives the benchmark isolation and bounded retry contract in its native YAML format."""
+        with tempfile.TemporaryDirectory() as directory:
+            path = harness_bench.write_omp_config(pathlib.Path(directory))
+            content = path.read_text()
+        self.assertIn("web_search:\n  enabled: false", content)
+        self.assertIn("browser:\n  enabled: false", content)
+        self.assertIn("enableProjectConfig: false", content)
+        self.assertIn("__harness_bench_disabled__", content)
+        self.assertIn("waitForUsageReset: false", content)
+        self.assertIn("maxRetries: 2", content)
+
+    def test_custom_model_writes_pi_and_omp_profile_formats(self):
+        """Loopback benchmarks work for both models.json and OMP's models.yml profile format."""
+        with tempfile.TemporaryDirectory() as directory:
+            agent = pathlib.Path(directory)
+            harness_bench.write_custom_model(agent, "http://127.0.0.1:8000/v1", "bench", "model")
+            self.assertEqual(json.loads((agent / "models.json").read_text()),
+                             json.loads((agent / "models.yml").read_text()))
+
+    def test_omp_flavor_is_rejected_for_container_runs(self):
+        """The OMP host CLI translation is not applied to the container-only ompig/devin comparison path."""
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            harness_bench.parse_args(["--model", "model", "--cli-flavor", "omp", "--container", "image"])
+
+    def test_trial_numbers_select_exact_repair_indices(self):
+        """Quota repair runs can fill missing repetitions without repeating completed trials."""
+        args = harness_bench.parse_args(["--model", "model", "--trial-numbers", "4,2,2"])
+        self.assertEqual(args.trial_numbers_list, [2, 4])
+        args = harness_bench.parse_args(["--model", "model", "--trials", "3"])
+        self.assertEqual(args.trial_numbers_list, [1, 2, 3])
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            harness_bench.parse_args(["--model", "model", "--trial-numbers", "0"])
 
     @unittest.skipUnless(os.name == "posix", "fake executable integration uses POSIX permissions")
     def test_preflight_failure_exits_before_scored_trials(self):

@@ -49,7 +49,8 @@
           "type": "tool_use",
           "tools": [
             "bash",
-            "codemode"
+            "codemode",
+            "eval"
           ],
           "args_regex": "service\\.py",
           "require_success": true,

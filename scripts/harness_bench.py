@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run outcome-based harness evaluations against the real ompig-slim binary."""
+"""Run outcome-based harness evaluations against Pi-compatible or OMP coding CLIs."""
 import argparse
 import concurrent.futures
 import dataclasses
@@ -17,11 +17,27 @@ import tempfile
 import time
 
 import harness_container
+import omp_daemon
 
 PASS_THRESHOLD = 1.0
 DIFFICULTIES = ("core", "hard", "frontier")
 UNSCORED_TERMINALS = {"infrastructure_error", "provider_quota_error"}
 QUOTA_ERROR = re.compile(r"(resource_exhausted|rate limit|usage limit|quota|429)", re.IGNORECASE)
+
+
+def provider_quota_failure(metrics):
+    """Whether the final model failure was provider capacity rather than agent behavior."""
+    return (metrics.get("final_stop_reason") == "error"
+            and bool(QUOTA_ERROR.search(str(metrics.get("final_error_message") or ""))))
+
+
+def normalize_terminal(terminal, metrics):
+    """Classify a timeout caused by a final provider-quota failure as unscored capacity."""
+    if terminal == "timeout" and provider_quota_failure(metrics):
+        return "provider_quota_error"
+    return terminal
+
+
 PREFLIGHT_PROMPT = "Reply with the single word ok."
 TASK_ID = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 BASIC_ENV = (
@@ -83,6 +99,7 @@ class RunConfig:
     base_url: str
     output: pathlib.Path
     timeout_override: float
+    cli_flavor: str = "pi-compatible"
     container: object = None
 
 
@@ -588,6 +605,7 @@ def isolated_env(root, agent):
                PI_CODING_AGENT_DIR=str(agent), PIG_CODING_AGENT_DIR=str(agent),
                OMPIG_SLIM_CODING_AGENT_DIR=str(agent), OMP_CODING_AGENT_DIR=str(agent),
                PI_HOME=str(root), PIG_HOME=str(root),
+               OMP_DAEMON_DIR=str(root / "omp-daemon"),
                PI_SKIP_VERSION_CHECK="1", PI_TELEMETRY="0", NO_COLOR="1")
     (root / "tmp").mkdir(exist_ok=True)
     return env
@@ -624,9 +642,30 @@ def write_custom_model(agent, base_url, provider, model_id):
                     "input": ["text"], "contextWindow": 200000, "maxTokens": 32768,
                     "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}}],
     }}}
-    path = agent / "models.json"
-    path.write_text(json.dumps(config, indent=2) + "\n")
+    # JSON is valid YAML: OMP reads models.yml while Pi-compatible CLIs read models.json.
+    for name in ("models.json", "models.yml"):
+        path = agent / name
+        path.write_text(json.dumps(config, indent=2) + "\n")
+        path.chmod(0o600)
+
+
+def write_omp_config(root):
+    path = root / "omp-harness-bench.yml"
+    path.write_text("""web_search:
+  enabled: false
+browser:
+  enabled: false
+retry:
+  waitForUsageReset: false
+  maxDelayMs: 15000
+  maxRetries: 2
+mcp:
+  enableProjectConfig: false
+  allowedServers:
+    - __harness_bench_disabled__
+""")
     path.chmod(0o600)
+    return path
 
 
 def terminate(process):
@@ -647,10 +686,17 @@ def terminate(process):
         process.kill()
 
 
-def agent_command(config, instruction, model, provider):
-    command = [str(config.binary), "--mode", "json", "--no-session",
-               "--no-context-files", "--no-skills", "--no-prompt-templates", "--no-themes", "--no-extensions", "--no-mcp",
-               "--exclude-tools", "web_search"]
+def agent_command(config, instruction, model, provider, omp_config=None):
+    if config.cli_flavor == "omp":
+        command = [str(config.binary), "--mode", "json", "--no-session",
+                   "--no-context-files", "--no-skills", "--no-extensions",
+                   "--no-lsp", "--no-title", "--no-rules", "--no-pty", "--auto-approve"]
+        if omp_config is not None:
+            command += ["--config", str(omp_config)]
+    else:
+        command = [str(config.binary), "--mode", "json", "--no-session",
+                   "--no-context-files", "--no-skills", "--no-prompt-templates", "--no-themes", "--no-extensions", "--no-mcp",
+                   "--exclude-tools", "web_search"]
     if config.base_url:
         command.append("--offline")
     if provider:
@@ -738,6 +784,8 @@ def run_trial(task, trial_index, config):
         timeout = config.timeout_override or task.timeout
         process_started, returncode, terminal = run_agent(config, task.instruction, root, workspace, trial_dir, timeout)
         agent_seconds = time.perf_counter() - process_started
+        if config.cli_flavor == "omp":
+            omp_daemon.shutdown(root)
         skipped_workspace_entries = copy_final_workspace(workspace, trial_dir / "final-workspace")
         events, metrics, malformed_events = read_metrics(config, trial_dir)
         if config.container and config.container.harness == "devin" and terminal != "timeout":
@@ -750,12 +798,13 @@ def run_trial(task, trial_index, config):
             if malformed_events:
                 terminal = "protocol_error"
             elif metrics["final_stop_reason"] == "error":
-                if QUOTA_ERROR.search(metrics.get("final_error_message", "")):
+                if provider_quota_failure(metrics):
                     terminal = "provider_quota_error"
                 else:
                     terminal = "model_error"
             elif returncode:
                 terminal = "process_error"
+        terminal = normalize_terminal(terminal, metrics)
         # The agent gave up because one reply hit the output cap; exit status hides it.
         if terminal == "completed" and metrics["final_stop_reason"] in ("length", "max_tokens"):
             terminal = "output_limit"
@@ -778,7 +827,8 @@ def run_agent(config, instruction, root, workspace, artifact_dir, timeout):
         started = time.perf_counter()
         return (started, *config.container.run(instruction, workspace, artifact_dir, timeout))
     env, model, provider = prepare_agent(config, root)
-    command = agent_command(config, instruction, model, provider)
+    omp_config = write_omp_config(root) if config.cli_flavor == "omp" else None
+    command = agent_command(config, instruction, model, provider, omp_config)
     started = time.perf_counter()
     return (started, *run_agent_process(command, workspace, env, artifact_dir / "events.jsonl",
                                         artifact_dir / "stderr.log", timeout))
@@ -814,6 +864,8 @@ def preflight_model(config):
             limit = 180.0 if config.container else 45.0
             timeout = min(limit, config.timeout_override) if config.timeout_override else limit
             _, returncode, terminal = run_agent(config, PREFLIGHT_PROMPT, root, workspace, artifact_dir, timeout)
+            if config.cli_flavor == "omp":
+                omp_daemon.shutdown(root)
             events, metrics, malformed_events = read_metrics(config, artifact_dir)
             stderr_tail = stderr_path.read_text(errors="replace")[-1000:].strip()
             stop = metrics["final_stop_reason"]
@@ -1055,10 +1107,13 @@ def parse_args(argv):
     parser.add_argument("--provider", default="")
     parser.add_argument("--thinking", default="")
     parser.add_argument("--trials", type=int, default=1)
+    parser.add_argument("--trial-numbers", default="", help="comma-separated exact trial numbers to run instead of 1..--trials")
     parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--timeout", type=float, default=0, help="override every task timeout in seconds")
     parser.add_argument("--tasks", default="", help="comma-separated task ids")
     parser.add_argument("--harness", choices=harness_container.HARNESSES, default="ompig")
+    parser.add_argument("--cli-flavor", choices=("pi-compatible", "omp"), default="pi-compatible",
+                        help="headless CLI flag dialect for --binary")
     parser.add_argument("--container", default="", help="docker image; run the agent and graders in containers (free Devin models only)")
     parser.add_argument("--devin-binary", default=shutil.which("devin") or "")
     parser.add_argument("--devin-credentials", default=str(pathlib.Path.home() / ".local/share/devin/credentials.toml"))
@@ -1075,12 +1130,24 @@ def parse_args(argv):
         parser.error("--run-id must contain only letters, digits, dot, underscore, and dash")
     if args.trials < 1 or args.workers < 1 or args.timeout < 0:
         parser.error("trials and workers must be positive; timeout may be zero")
+    if args.trial_numbers:
+        try:
+            trial_numbers = sorted({int(value) for value in args.trial_numbers.split(",")})
+        except ValueError:
+            parser.error("--trial-numbers must be comma-separated integers")
+        if not trial_numbers or min(trial_numbers) < 1:
+            parser.error("--trial-numbers must be positive integers")
+        args.trial_numbers_list = trial_numbers
+    else:
+        args.trial_numbers_list = list(range(1, args.trials + 1))
     if args.user_profile and args.base_url:
         parser.error("--user-profile cannot be combined with --base-url")
     if not args.validate and not args.model:
         parser.error("--model is required unless --validate is used")
     if args.harness == "devin" and not args.container and not args.validate:
         parser.error("--harness devin requires --container")
+    if args.cli_flavor == "omp" and (args.container or args.harness != "ompig"):
+        parser.error("--cli-flavor omp is only supported for host agent runs")
     if args.container and (args.base_url or args.user_profile):
         parser.error("--container cannot be combined with --base-url or --user-profile")
     return args
@@ -1129,12 +1196,14 @@ def main(argv=None):
     config = RunConfig(binary=binary, model=args.model, provider=args.provider,
                        thinking=args.thinking, user_profile=args.user_profile,
                        base_url=args.base_url, output=output,
-                       timeout_override=args.timeout, container=container)
+                       timeout_override=args.timeout, cli_flavor=args.cli_flavor, container=container)
     report = {"schema": 1,
-              "run": {"id": run_id, "harness": args.harness, "container": args.container, "model": args.model, "provider": args.provider,
+              "run": {"id": run_id, "harness": args.harness, "cli_flavor": args.cli_flavor,
+                      "container": args.container, "model": args.model, "provider": args.provider,
                       "binary": str(binary), "binary_sha256": sha256(binary),
                       "runner_sha256": sha256(pathlib.Path(__file__).resolve()),
-                      "trials": args.trials, "workers": args.workers, "difficulty": args.difficulty,
+                      "trials": len(args.trial_numbers_list), "trial_numbers": args.trial_numbers_list,
+                      "workers": args.workers, "difficulty": args.difficulty,
                       "user_profile": args.user_profile, "base_url": bool(args.base_url)},
               "validation": validation, "results": [], "error": ""}
     preflight = {"ok": True, "skipped": True, "detail": "preflight disabled"}
@@ -1148,7 +1217,7 @@ def main(argv=None):
         print(report["error"], file=sys.stderr)
         print(f"artifacts: {output}", file=sys.stderr)
         return 2
-    jobs = [(task, trial) for task in tasks for trial in range(1, args.trials + 1)]
+    jobs = [(task, trial) for task in tasks for trial in args.trial_numbers_list]
     try:
         with concurrent.futures.ThreadPoolExecutor(max_workers=args.workers) as executor:
             futures = {executor.submit(run_trial, task, trial, config): (task.id, trial) for task, trial in jobs}
