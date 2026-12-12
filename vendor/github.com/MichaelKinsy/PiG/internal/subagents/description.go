@@ -38,6 +38,6 @@ func (m *Manager) toolDescriptionForRoles(roles []agentRole) string {
 			}
 		}
 	}
-	description := strings.NewReplacer("{{isolationGuideline}}", isolation, "{{isolationCompactGuideline}}", shortIsolation, "{{scheduleGuideline}}", schedule).Replace(template)
+	description := strings.NewReplacer("{{agentDir}}", m.host.AgentDir, "{{isolationGuideline}}", isolation, "{{isolationCompactGuideline}}", shortIsolation, "{{scheduleGuideline}}", schedule).Replace(template)
 	return description + "\n\n" + agentRoleGuidance(roles)
 }

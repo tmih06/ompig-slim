@@ -133,10 +133,11 @@ func TestAgentDescriptionNamesEveryRolePurposeInAllModes(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(cwd, ".pi"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(cwd, ".pi", "agent-tool-description.md"), []byte("Custom agent description."), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(cwd, ".pi", "agent-tool-description.md"), []byte("Custom agent description. AgentDir {{agentDir}}."), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	m := New(Host{CWD: cwd, AgentDir: t.TempDir()})
+	agentDir := t.TempDir()
+	m := New(Host{CWD: cwd, AgentDir: agentDir})
 	defer m.Close()
 	for _, mode := range []string{"compact", "full", "custom"} {
 		t.Run(mode, func(t *testing.T) {
@@ -144,8 +145,13 @@ func TestAgentDescriptionNamesEveryRolePurposeInAllModes(t *testing.T) {
 			m.settings.ToolDescriptionMode = mode
 			m.mu.Unlock()
 			description := m.toolDescriptionForRoles(m.agentRoles())
-			if mode == "custom" && !strings.HasPrefix(description, "Custom agent description.") {
-				t.Fatalf("custom mode ignored the authored description: %s", description)
+			if mode == "custom" {
+				if !strings.HasPrefix(description, "Custom agent description.") {
+					t.Fatalf("custom mode ignored the authored description: %s", description)
+				}
+				if !strings.Contains(description, "AgentDir "+agentDir+".") || strings.Contains(description, "{{agentDir}}") {
+					t.Fatalf("custom mode did not expand agentDir: %s", description)
+				}
 			}
 			for _, role := range m.agentRoles() {
 				if !strings.Contains(description, role.Name+". "+role.Purpose) {
