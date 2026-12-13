@@ -615,6 +615,9 @@ type RequestPayload struct {
 	ChildSession string `json:"child_session,omitempty"`
 	// ToolCallIndex, on tool_call, is the call's position among the tool calls of the assistant message that issued it (its batch). Absent for a call no assistant message issued (a nested executeTool call).
 	ToolCallIndex *int `json:"tool_call_index,omitempty"`
+	// SessionID and SessionFile, on tool_call, identify the session executing the call. A copied extension tool in a subagent therefore carries the child's identity, not the owner session that loaded the extension.
+	SessionID   string `json:"session_id,omitempty"`
+	SessionFile string `json:"session_file,omitempty"`
 	// SignalTimeoutMS, on oauth_refresh, tells a runtime whose refresh callback receives an AbortSignal that the signal is AbortSignal.timeout(SignalTimeoutMS) alone: the caller's cancellation never reaches it, as in Pi's refreshStoredOAuthCredential (auth/resolve.ts). Absent, the signal follows the request's cancellation.
 	SignalTimeoutMS *float64 `json:"signal_timeout_ms,omitempty"`
 	// OwnSignal, on tool_call, reports a nested call that runs with the signal its caller passed in options.signal: the tool's signal parameter is that signal, not the run's.

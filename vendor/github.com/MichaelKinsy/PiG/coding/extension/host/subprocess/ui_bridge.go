@@ -1469,9 +1469,9 @@ func (b *UIBridge) handleCall(ctx context.Context, extName string, owner *Conn, 
 	case "getSessionName":
 		return b.handleGetSessionName(actions)
 	case "getSessionID":
-		return b.handleGetSessionID(actions)
+		return b.handleGetSessionID(actions, owner, call.ParentRequestID)
 	case "getSessionFile":
-		return b.handleGetSessionFile(actions)
+		return b.handleGetSessionFile(actions, owner, call.ParentRequestID)
 	case "getLeafID":
 		return b.handleGetLeafID(actions)
 	case "watchSessionLog":
@@ -3708,19 +3708,29 @@ func (b *UIBridge) handleGetSessionName(actions *HostCallbacks) (*CallResultPayl
 	return &CallResultPayload{Result: result}, nil
 }
 
-func (b *UIBridge) handleGetSessionID(actions *HostCallbacks) (*CallResultPayload, error) {
+func (b *UIBridge) handleGetSessionID(actions *HostCallbacks, conn *Conn, parentRequestID string) (*CallResultPayload, error) {
 	id := ""
 	if actions != nil && actions.GetSessionID != nil {
 		id = actions.GetSessionID()
+	}
+	if conn != nil {
+		if identity, ok := conn.toolSession(parentRequestID); ok && identity.ID != "" {
+			id = identity.ID
+		}
 	}
 	result, _ := json.Marshal(map[string]any{"sessionId": id})
 	return &CallResultPayload{Result: result}, nil
 }
 
-func (b *UIBridge) handleGetSessionFile(actions *HostCallbacks) (*CallResultPayload, error) {
+func (b *UIBridge) handleGetSessionFile(actions *HostCallbacks, conn *Conn, parentRequestID string) (*CallResultPayload, error) {
 	file := ""
 	if actions != nil && actions.GetSessionFile != nil {
 		file = actions.GetSessionFile()
+	}
+	if conn != nil {
+		if identity, ok := conn.toolSession(parentRequestID); ok {
+			file = identity.File
+		}
 	}
 	result, _ := json.Marshal(map[string]any{"sessionFile": file})
 	return &CallResultPayload{Result: result}, nil

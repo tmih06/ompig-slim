@@ -185,8 +185,8 @@ type Conn struct {
 	// abandonedClosed is set once the reader has exited: no late response can arrive.
 	abandonedClosed bool
 	updates         map[string]func(json.RawMessage)
-	// toolRequests holds the pending tool_call requests; guarded by pendingMu.
-	toolRequests map[string]struct{}
+	// toolRequests holds the session identity of each pending tool_call request; guarded by pendingMu.
+	toolRequests map[string]toolRequestSession
 	// startWindows closes the start window of a pending tool_call request that holds one (withRequestWindow); guarded by pendingMu.
 	startWindows map[string]requestWindowHandle
 	// answered runs on the read loop when the response of a request routes to its waiter.
@@ -315,7 +315,7 @@ func newConnWithOptions(name string, c net.Conn, options connOptions) *Conn {
 		pending:            make(map[string]chan *Envelope),
 		abandoned:          make(map[string]chan struct{}),
 		updates:            make(map[string]func(json.RawMessage)),
-		toolRequests:       make(map[string]struct{}),
+		toolRequests:       make(map[string]toolRequestSession),
 		startWindows:       make(map[string]requestWindowHandle),
 		toolUpdates:        newCallLanes(),
 		answered:           make(map[string]func()),
@@ -710,6 +710,20 @@ func (c *Conn) callLane(parentID string) string {
 // toolCallLane is the lane of the calls made by tool_call requests. A request id never starts with a space.
 const toolCallLane = " tool"
 
+// toolRequestSession is the executing session identity carried by one pending tool_call request.
+type toolRequestSession struct {
+	ID   string
+	File string
+}
+
+// toolSession returns the executing session identity of parentID when it is a pending tool_call request.
+func (c *Conn) toolSession(parentID string) (toolRequestSession, bool) {
+	c.pendingMu.Lock()
+	defer c.pendingMu.Unlock()
+	identity, ok := c.toolRequests[parentID]
+	return identity, ok
+}
+
 // requestWithUpdates is Request for a tool call whose extension streams
 // partial results. onUpdate runs for each NotifyToolUpdate the request
 // receives, in frame order, off the read loop, and every update that arrived
@@ -772,7 +786,7 @@ func (c *Conn) requestWithOrder(ctx context.Context, env *Envelope, inactivity t
 	c.pendingMu.Lock()
 	c.pending[env.ID] = respCh
 	if env.Request != nil && env.Request.Method == MethodToolCall {
-		c.toolRequests[env.ID] = struct{}{}
+		c.toolRequests[env.ID] = toolRequestSession{ID: env.Request.SessionID, File: env.Request.SessionFile}
 	}
 	if fn := requestAnswered(ctx); fn != nil {
 		c.answered[env.ID] = fn
