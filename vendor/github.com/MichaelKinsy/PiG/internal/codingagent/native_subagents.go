@@ -116,11 +116,7 @@ func subagentIcon(r subagents.Record) string {
 	symbols := tui.ActiveSymbols()
 	switch r.Status {
 	case "running":
-		frames := symbols.ActivityFrames()
-		if len(frames) == 0 {
-			return ""
-		}
-		return theme.Fg("accent", frames[time.Now().UnixMilli()/100%int64(len(frames))])
+		return theme.Fg("accent", workTreeSpinnerAt(time.Now().UnixMilli()))
 	case "queued":
 		return theme.Fg("muted", symbols.Symbol("status.queued"))
 	case "completed":

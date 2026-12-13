@@ -178,12 +178,26 @@ func backgroundJobElapsed(job backgroundtasks.Snapshot) string {
 	return fmt.Sprintf("%dm%ds", int(d.Minutes()), int(d.Seconds())%60)
 }
 
-func backgroundJobSpinnerAt(ms int64) string {
+func workTreeSpinnerAt(ms int64) string {
 	frames := tui.ActiveSymbols().ActivityFrames()
 	if len(frames) == 0 {
 		return ""
 	}
-	return frames[int((ms/1000)%int64(len(frames)))]
+	frameDuration := int64(tui.DefaultLoaderIntervalMs)
+	return frames[int((ms/frameDuration)%int64(len(frames)))]
+}
+
+func backgroundJobSpinnerAt(ms int64) string {
+	return workTreeSpinnerAt(ms)
+}
+
+func (m *InteractiveMode) backgroundJobsActive() bool {
+	manager := m.backgroundTaskManager()
+	return manager != nil && manager.HasRunning()
+}
+
+func (m *InteractiveMode) workTreeAnimationActive() bool {
+	return m.subagentsActive() || m.backgroundJobsActive()
 }
 
 func backgroundJobSpinner() string {

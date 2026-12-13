@@ -174,10 +174,11 @@ func (m *InteractiveMode) tickSpinner(ctx context.Context) {
 				if ctx.Err() != nil {
 					return
 				}
-				if m.subagentsActive() {
+				workTreeActive := m.workTreeAnimationActive()
+				if workTreeActive {
 					m.requestRender()
 				}
-				if m.isIdle && m.activeStatusIndicator == nil && !m.subagentsActive() {
+				if m.isIdle && m.activeStatusIndicator == nil && !workTreeActive {
 					select {
 					case m.spinnerParkCh <- spinnerPark{gen: gen, afterBusy: m.idleCollectArmed.Load()}:
 					default:
