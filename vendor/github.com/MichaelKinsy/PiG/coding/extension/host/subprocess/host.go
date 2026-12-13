@@ -4023,6 +4023,12 @@ func (h *Host) toolExecuteFunc(toolName string, target toolTarget) extension.Too
 			executeID = caller.executeID
 		}
 
+		sessionID, sessionFile := "", ""
+		if env, ok := agent.ToolEnvironmentFrom(ctx); ok {
+			sessionID = env.SessionID
+			sessionFile = env.SessionFile
+		}
+
 		resp, err := conn.requestWithUpdates(reqCtx, &Envelope{
 			Type: MsgRequest,
 			Request: &RequestPayload{
@@ -4035,6 +4041,8 @@ func (h *Host) toolExecuteFunc(toolName string, target toolTarget) extension.Too
 				OwnSignal:     extension.OwnsSignal(ctx),
 				ExecuteID:     executeID,
 				ChildSession:  target.childSession,
+				SessionID:     sessionID,
+				SessionFile:   sessionFile,
 			},
 		}, toolUpdateSink(onUpdate))
 		if dispatched != nil {

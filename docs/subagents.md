@@ -110,6 +110,13 @@ extends the inherited parent prompt inside `<agent_instructions>`; `replace`
 `enabled` (`false` hides the type). Unknown or disabled types fall back to
 `fallbackSubagent` when configured.
 
+Extension tools inherited by a child still run in the owning extension process,
+but `getSessionID` and `getSessionFile` inside one of those tool calls report
+the child that is executing it, not the root session that loaded the extension.
+A child session ID is its subagent record ID, so extension-side audit records
+can be correlated with the Agent Hub and `get_subagent_result` while shared
+state can still resolve through transcript ancestry.
+
 ## Codemode orchestration
 
 There is no model-facing `SubagentWorkflow` tool. Workflow-shaped fan-out,

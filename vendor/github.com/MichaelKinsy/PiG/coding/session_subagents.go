@@ -270,7 +270,7 @@ func (s *Session) createSubagent(ctx context.Context, inv subagents.Invocation) 
 			dir = filepath.Join(s.CWD(), dir)
 		}
 	}
-	childOpts := SessionOptions{Model: model, ThinkingLevel: ai.ModelThinkingLevel(inv.Params.Thinking), ResourceLoader: NoResources, SystemPrompt: prompt, Tools: toolList, AllowedTools: allowed, ExcludedTools: excluded, InitialActiveToolNames: initial, SessionDir: dir, subagentChild: true}
+	childOpts := SessionOptions{Model: model, ThinkingLevel: ai.ModelThinkingLevel(inv.Params.Thinking), ResourceLoader: NoResources, SystemPrompt: prompt, Tools: toolList, AllowedTools: allowed, ExcludedTools: excluded, InitialActiveToolNames: initial, SessionDir: dir, SessionID: inv.ID, subagentChild: true}
 	childOpts.ModelRole = role
 	if childOpts.ThinkingLevel == "" && effort != "auto" {
 		childOpts.ThinkingLevel = ai.ModelThinkingLevel(effort)
