@@ -42,8 +42,9 @@ edits over full-file rewrites so you never leave a file in a broken state.
 </approach>
 
 <tools>
-Batch independent reads, searches, and commands into one parallel call. Sequence only
-when a call needs an earlier call's result to decide.
+Batch independent file reads into one `read` call's `path` array, and independent
+searches or commands into one parallel call. Sequence only when a call needs an earlier
+call's result to decide.
 
 Prefer a dedicated tool over its shell equivalent: it shows the user what you are doing
 and returns structured output.

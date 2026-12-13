@@ -19,9 +19,15 @@ import (
 
 // toolBodyRendererForCall derives display-only file metadata from the retained call and result. Upstream write previews and read highlighting use call arguments, not private runtime result details.
 func toolBodyRendererForCall(call ai.ToolCall, result agent.AgentToolResult, took *time.Duration) func(int, bool) []string {
-	path, _ := call.Arguments["file_path"].(string)
-	if call.Arguments["file_path"] == nil {
-		path, _ = call.Arguments["path"].(string)
+	pathValue := call.Arguments["file_path"]
+	if pathValue == nil {
+		pathValue = call.Arguments["path"]
+	}
+	path, _ := pathValue.(string)
+	pathIsArray := false
+	switch pathValue.(type) {
+	case []any, []string:
+		pathIsArray = true
 	}
 	switch call.Name {
 	case "write":
@@ -33,6 +39,11 @@ func toolBodyRendererForCall(call ai.ToolCall, result agent.AgentToolResult, too
 		}
 		result.Details = &tools.WriteDetails{Path: path, Content: content}
 	case "read":
+		// A multi-path read joins independent files, so it has no single file's
+		// language or truncation metadata. Leave it to the generic output body.
+		if pathIsArray {
+			break
+		}
 		// A URL read keeps its own metadata: it is a document, not a file, and
 		// rebuilding file details over it would erase the fetch result.
 		if _, isURL := tools.ReadURLDetailsOf(detailsObject(result.Details)); isURL {

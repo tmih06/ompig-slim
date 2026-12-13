@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/MichaelKinsy/PiG/agent"
@@ -23,9 +24,48 @@ import (
 // ─── Read Tool ────────────────────────────────────────────────────────────────
 
 type readParams struct {
-	Path   string   `json:"path"`
-	Offset *float64 `json:"offset,omitempty"`
-	Limit  *float64 `json:"limit,omitempty"`
+	Path        string   `json:"path"`
+	Paths       []string `json:"-"`
+	PathIsArray bool     `json:"-"`
+	Offset      *float64 `json:"offset,omitempty"`
+	Limit       *float64 `json:"limit,omitempty"`
+}
+
+// UnmarshalJSON accepts path as one string or as an array of strings. Runtime
+// validation normally validates and normalizes arguments before Execute, but
+// direct tool callers use this same boundary.
+func (p *readParams) UnmarshalJSON(data []byte) error {
+	var wire struct {
+		Path   json.RawMessage `json:"path"`
+		Offset *float64        `json:"offset,omitempty"`
+		Limit  *float64        `json:"limit,omitempty"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	p.Offset = wire.Offset
+	p.Limit = wire.Limit
+	p.Path = ""
+	p.Paths = nil
+	p.PathIsArray = false
+	if len(wire.Path) == 0 {
+		return nil
+	}
+	var path string
+	if err := json.Unmarshal(wire.Path, &path); err == nil {
+		p.Path = path
+		return nil
+	}
+	var paths []string
+	if err := json.Unmarshal(wire.Path, &paths); err != nil {
+		return errors.New("path must be a string or an array of strings")
+	}
+	if len(paths) == 0 {
+		return errors.New("path array must not be empty")
+	}
+	p.Paths = paths
+	p.PathIsArray = true
+	return nil
 }
 
 // ReadTool reads file contents.
@@ -54,16 +94,18 @@ func (t *ReadTool) Name() string  { return "read" }
 func (t *ReadTool) Label() string { return "" }
 
 func (t *ReadTool) Schema() ai.ToolSchema {
+	// The array variant comes first: pi-schema otherwise coerces an array into the leading string variant before Execute sees it.
 	return toolSchemaWithParameters(ai.ToolSchema{
 		Name:                "read",
-		Description:         "Read the contents of a file, an http(s) URL, or a GitHub issue://n or pr://n reference. A file may be text or an image (jpg, png, gif, webp, bmp); images are sent as attachments. URLs are rendered to readable text, Markdown or an image by a deterministic pipeline. GitHub issue/PR URLs include the description and comments. For issue://n and pr://n, owner/repo is auto-detected from the current checkout (including worktrees); no username or repository argument is needed. Explicit owner/repo references also work. Append :raw to a URL for the unmodified body and :50-80 for a line range. Output is truncated to 2000 lines (300 for a URL) or 50KB, whichever is hit first; use offset/limit for large files, or continue with offset until complete.",
+		Description:         "Read the contents of a file, an http(s) URL, or a GitHub issue://n or pr://n reference. Pass an array of paths to read several independent targets concurrently in one call. A file may be text or an image (jpg, png, gif, webp, bmp); images are sent as attachments. URLs are rendered to readable text, Markdown or an image by a deterministic pipeline. GitHub issue/PR URLs include the description and comments. For issue://n and pr://n, owner/repo is auto-detected from the current checkout (including worktrees); no username or repository argument is needed. Explicit owner/repo references also work. Append :raw to a URL for the unmodified body and :50-80 for a line range. Output is truncated to 2000 lines (300 for a URL) or 50KB, whichever is hit first; use offset/limit for large files, or continue with offset until complete.",
 		ConstrainedSampling: strictToolSampling(),
 		PromptGuidelines: []string{
 			"Use read to examine files instead of cat or sed.",
+			"Pass an array to path when several independent files or URLs can be read together instead of issuing separate read calls.",
 			"Use read with an http(s) URL to fetch a web page or document instead of curl or wget; append :raw for the unmodified body or :50-80 for a line range.",
 		},
 	}, `{"type":"object","required":["path"],"properties":{
-		"path":{"type":"string","description":"File path, http(s) URL, or GitHub issue://n / pr://n reference (repository auto-detected)"},
+		"path":{"description":"File path, http(s) URL, GitHub issue://n / pr://n reference (repository auto-detected), or an array of them to read concurrently; offset and limit apply to each text read","anyOf":[{"type":"array","items":{"type":"string"},"minItems":1},{"type":"string"}]},
 		"offset":{"type":"number","description":"Line number to start reading from (1-indexed)"},
 		"limit":{"type":"number","description":"Maximum number of lines to read"}
 	}}`)
@@ -71,10 +113,14 @@ func (t *ReadTool) Schema() ai.ToolSchema {
 
 func (t *ReadTool) ExecutionMode() agent.ToolExecutionMode { return agent.ToolModeParallel }
 
+// readImageOutputSchema mirrors upstream readOutputSchema's image branch.
+const readImageOutputSchema = `{"type":"object","required":["type","data","mimeType","note"],"properties":{"type":{"type":"string","const":"image"},"data":{"type":"string"},"mimeType":{"type":"string"},"note":{"type":"string"}}}`
+
 // readOutputSchema mirrors upstream readOutputSchema (read.ts): the result for programmatic callers such as codemode
 // scripts, the text for text files and an image block for images that codemode's `image()` accepts. `note` is the text
-// that goes with the image, such as resize hints. The key order is TypeBox's serialization.
-const readOutputSchema = `{"anyOf":[{"type":"string"},{"type":"object","required":["type","data","mimeType","note"],"properties":{"type":{"type":"string","const":"image"},"data":{"type":"string"},"mimeType":{"type":"string"},"note":{"type":"string"}}}]}`
+// that goes with the image, such as resize hints. An array input returns one entry per input path in input order; each
+// entry has either that path's single-read result or its error. The key order is TypeBox's serialization.
+const readOutputSchema = `{"anyOf":[{"type":"string"},` + readImageOutputSchema + `,{"type":"array","items":{"type":"object","required":["path"],"properties":{"path":{"type":"string"},"result":{"anyOf":[{"type":"string"},` + readImageOutputSchema + `]},"error":{"type":"string"}}}}]}`
 
 // OutputSchema is the schema of the result's structured content.
 func (t *ReadTool) OutputSchema() json.RawMessage { return json.RawMessage(readOutputSchema) }
@@ -209,17 +255,35 @@ func RebuildStructuredContent(toolName string, content []ai.ToolResultMessageCon
 // Execute mirrors upstream read.ts execute: resolve the path, check it is
 // readable, return a supported image as an attachment, and otherwise decode
 // the text (invalid UTF-8 becomes U+FFFD, as Buffer.toString does) and apply
-// offset, limit and head truncation.
+// offset, limit and head truncation. An array path runs that same read once
+// per entry concurrently and joins the results in input order.
 func (t *ReadTool) Execute(ctx context.Context, _ string, rawParams json.RawMessage, _ agent.ToolUpdateCallback) (agent.AgentToolResult, error) {
 	var p readParams
 	if err := json.Unmarshal(rawParams, &p); err != nil {
 		return agent.AgentToolResult{}, fmt.Errorf("read: invalid params: %w", err)
 	}
 	if ctx.Err() != nil {
-		return agent.AgentToolResult{Content: []ai.ToolResultMessageContent{ai.TextContent{Text: "Operation aborted"}}, Details: map[string]any{}, IsError: true, Thrown: true}, nil
+		return abortedReadResult(), nil
 	}
+	if p.PathIsArray {
+		return t.executeMultiRead(ctx, p), nil
+	}
+	return t.executeSingleRead(ctx, p, p.Path)
+}
 
-	if result, isGitHub := t.readGitHub(ctx, p.Path); isGitHub {
+func abortedReadResult() agent.AgentToolResult {
+	return agent.AgentToolResult{Content: []ai.ToolResultMessageContent{ai.TextContent{Text: "Operation aborted"}}, Details: map[string]any{}, IsError: true, Thrown: true}
+}
+
+func (t *ReadTool) executeSingleRead(ctx context.Context, p readParams, readPath string) (agent.AgentToolResult, error) {
+	if ctx.Err() != nil {
+		return abortedReadResult(), nil
+	}
+	p.Path = readPath
+	p.Paths = nil
+	p.PathIsArray = false
+
+	if result, isGitHub := t.readGitHub(ctx, readPath); isGitHub {
 		return result, nil
 	}
 
@@ -234,7 +298,7 @@ func (t *ReadTool) Execute(ctx context.Context, _ string, rawParams json.RawMess
 	if err != nil {
 		return agent.AgentToolResult{}, err
 	}
-	path, err := resolveReadPath(p.Path, cwd)
+	path, err := resolveReadPath(readPath, cwd)
 	if err != nil {
 		return agent.AgentToolResult{}, err
 	}
@@ -253,10 +317,157 @@ func (t *ReadTool) Execute(ctx context.Context, _ string, rawParams json.RawMess
 		return agent.AgentToolResult{Content: []ai.ToolResultMessageContent{ai.TextContent{Text: err.Error()}}, Details: map[string]any{}, IsError: true, Thrown: true}, nil
 	}
 	if ctx.Err() != nil {
-		return agent.AgentToolResult{Content: []ai.ToolResultMessageContent{ai.TextContent{Text: "Operation aborted"}}, Details: map[string]any{}, IsError: true, Thrown: true}, nil
+		return abortedReadResult(), nil
 	}
 	result.StructuredContent = readStructuredContent(result.Content)
 	return result, nil
+}
+
+type readMultiEntry struct {
+	path   string
+	result agent.AgentToolResult
+	err    error
+}
+
+// executeMultiRead fans an array input out to independent single reads. One
+// failing path does not discard the other paths; the joined result is marked
+// as an error so retries and renderers keep tool-call error semantics.
+func (t *ReadTool) executeMultiRead(ctx context.Context, p readParams) agent.AgentToolResult {
+	entries := make([]readMultiEntry, len(p.Paths))
+	var wg sync.WaitGroup
+	for i, path := range p.Paths {
+		wg.Go(func() {
+			entries[i] = t.executeMultiReadEntry(ctx, p, path)
+		})
+	}
+	wg.Wait()
+	if ctx.Err() != nil {
+		return abortedReadResult()
+	}
+	return joinReadMultiEntries(entries)
+}
+
+func (t *ReadTool) executeMultiReadEntry(ctx context.Context, p readParams, path string) (entry readMultiEntry) {
+	entry.path = path
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			entry.result = agent.AgentToolResult{}
+			entry.err = fmt.Errorf("%v", recovered)
+		}
+	}()
+	entry.result, entry.err = t.executeSingleRead(ctx, p, path)
+	return entry
+}
+
+func joinReadMultiEntries(entries []readMultiEntry) agent.AgentToolResult {
+	content := make([]ai.ToolResultMessageContent, 0, len(entries)*2)
+	var pending strings.Builder
+	endsNewline, endsBlankLine := false, false
+	writeText := func(text string) {
+		if text == "" {
+			return
+		}
+		pending.WriteString(text)
+		endsNewline = strings.HasSuffix(text, "\n")
+		endsBlankLine = strings.HasSuffix(text, "\n\n")
+	}
+	flushText := func() {
+		if pending.Len() == 0 {
+			return
+		}
+		content = append(content, ai.TextContent{Text: pending.String()})
+		pending.Reset()
+		endsNewline, endsBlankLine = false, false
+	}
+	writeSeparator := func() {
+		if pending.Len() == 0 {
+			if len(content) > 0 {
+				writeText("\n")
+			}
+			return
+		}
+		if endsBlankLine {
+			return
+		}
+		if endsNewline {
+			writeText("\n")
+		} else {
+			writeText("\n\n")
+		}
+	}
+
+	anyError := false
+	for i, entry := range entries {
+		failure := entry.err != nil || entry.result.IsError
+		anyError = anyError || failure
+		if i > 0 {
+			writeSeparator()
+		}
+		header := "--- " + entry.path
+		if failure {
+			header += " (error)"
+		}
+		header += " ---\n"
+		writeText(header)
+		if failure {
+			writeText(readMultiEntryError(entry))
+			continue
+		}
+		firstText := true
+		for _, block := range entry.result.Content {
+			switch block := block.(type) {
+			case ai.TextContent:
+				if !firstText && !endsNewline {
+					writeText("\n")
+				}
+				writeText(block.Text)
+				firstText = false
+			default:
+				flushText()
+				content = append(content, block)
+				firstText = true
+			}
+		}
+	}
+	flushText()
+	return agent.AgentToolResult{
+		Content:           content,
+		IsError:           anyError,
+		StructuredContent: readMultiStructuredContent(entries),
+	}
+}
+
+func readMultiEntryError(entry readMultiEntry) string {
+	if entry.err != nil {
+		return entry.err.Error()
+	}
+	if text := entry.result.Text(); text != "" {
+		return text
+	}
+	return "read failed"
+}
+
+type readMultiStructuredEntry struct {
+	Path   string          `json:"path"`
+	Result json.RawMessage `json:"result,omitempty"`
+	Error  string          `json:"error,omitempty"`
+}
+
+func readMultiStructuredContent(entries []readMultiEntry) json.RawMessage {
+	structured := make([]readMultiStructuredEntry, len(entries))
+	for i, entry := range entries {
+		structured[i].Path = entry.path
+		if entry.err != nil || entry.result.IsError {
+			structured[i].Error = readMultiEntryError(entry)
+			continue
+		}
+		structured[i].Result = readStructuredContent(entry.result.Content)
+	}
+	encoded, err := json.Marshal(structured)
+	if err != nil {
+		return nil
+	}
+	return encoded
 }
 
 // readOperationsResult applies access and image detection before choosing a stream or whole-file read.

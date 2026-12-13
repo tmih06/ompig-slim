@@ -353,7 +353,7 @@ func (f *treeRowFormatter) formatToolCall(call ai.ToolCall) string {
 	muted := tui.ActiveTheme().Muted
 	switch name {
 	case "read":
-		path := f.shortenPath(strArg(args, "path", "file_path"))
+		path := f.readPathDisplay(args)
 		return fg(muted, "[read: "+path+tui.FormatReadLineRange(args["offset"], args["limit"])+"]")
 
 	case "write":
@@ -433,6 +433,30 @@ func strArg(args map[string]any, keys ...string) string {
 		}
 	}
 	return ""
+}
+
+func (f *treeRowFormatter) readPathDisplay(args map[string]any) string {
+	value := args["path"]
+	if value == nil {
+		value = args["file_path"]
+	}
+	switch value := value.(type) {
+	case []any:
+		paths := make([]string, 0, len(value))
+		for _, item := range value {
+			if path, ok := item.(string); ok {
+				paths = append(paths, f.shortenPath(path))
+			}
+		}
+		return strings.Join(paths, ", ")
+	case []string:
+		paths := make([]string, 0, len(value))
+		for _, path := range value {
+			paths = append(paths, f.shortenPath(path))
+		}
+		return strings.Join(paths, ", ")
+	}
+	return f.shortenPath(strArg(args, "path", "file_path"))
 }
 
 // extractCustomMessageText pulls visible text out of a

@@ -556,6 +556,31 @@ func ToolDetailFields(name string, fields map[string]any) string {
 		}
 		return ""
 	}
+	pathOf := func(keys ...string) string {
+		for _, key := range keys {
+			switch value := fields[key].(type) {
+			case string:
+				if value != "" {
+					return value
+				}
+			case []any:
+				paths := make([]string, 0, len(value))
+				for _, item := range value {
+					if path, ok := item.(string); ok && path != "" {
+						paths = append(paths, path)
+					}
+				}
+				if len(paths) > 0 {
+					return strings.Join(paths, ", ")
+				}
+			case []string:
+				if len(value) > 0 {
+					return strings.Join(value, ", ")
+				}
+			}
+		}
+		return ""
+	}
 	numberOf := func(key string) (int, bool) {
 		value, ok := fields[key].(float64)
 		return int(value), ok
@@ -568,7 +593,7 @@ func ToolDetailFields(name string, fields map[string]any) string {
 	case "Search", "Fetch", "Tool", "Think":
 		detail = stringOf("title")
 	case "read", "write", "edit":
-		detail = stringOf("file_path", "path")
+		detail = pathOf("file_path", "path")
 		if name == "read" && detail != "" {
 			// read.ts formatReadPathLink appends the 1-based inclusive range.
 			offset, hasOffset := numberOf("offset")

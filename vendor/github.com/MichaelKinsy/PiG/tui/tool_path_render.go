@@ -53,9 +53,46 @@ func renderToolPath(rawPath, cwd string) string {
 }
 
 // renderToolPathFromArgs is renderToolPath(str(args?.file_path ?? args?.path)).
+// read also accepts an array of paths; each keeps its own hyperlink and the
+// compact header joins them with commas.
 func renderToolPathFromArgs(args map[string]any, cwd string) string {
-	path, ok := toolPathArg(args)
+	value := args["file_path"]
+	if value == nil {
+		value = args["path"]
+	}
+	if paths, isArray, valid := toolPathArray(value); isArray {
+		if !valid {
+			return invalidArgText()
+		}
+		if len(paths) == 0 {
+			return renderToolPathArg("", true, cwd, "")
+		}
+		rendered := make([]string, len(paths))
+		for i, path := range paths {
+			rendered[i] = renderToolPath(path, cwd)
+		}
+		return strings.Join(rendered, fg(ActiveTheme().ToolOutput, ", "))
+	}
+	path, ok := renderStr(value)
 	return renderToolPathArg(path, ok, cwd, "")
+}
+
+func toolPathArray(value any) (paths []string, isArray, valid bool) {
+	switch value := value.(type) {
+	case []any:
+		paths = make([]string, 0, len(value))
+		for _, item := range value {
+			path, ok := item.(string)
+			if !ok {
+				return nil, true, false
+			}
+			paths = append(paths, path)
+		}
+		return paths, true, true
+	case []string:
+		return value, true, true
+	}
+	return nil, false, false
 }
 
 // renderToolPathArg is renderToolPath for an argument that str() may reject:

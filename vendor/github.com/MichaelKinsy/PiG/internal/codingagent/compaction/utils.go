@@ -52,18 +52,47 @@ func ExtractFileOpsFromMessage(msg agent.AgentMessage, ops *FileOperations) {
 }
 
 func addFileOp(toolName string, arguments map[string]any, ops *FileOperations) {
-	path, _ := arguments["path"].(string)
-	if path == "" {
+	paths := fileOpPaths(arguments["path"])
+	if len(paths) == 0 {
 		return
 	}
-	switch toolName {
-	case "read":
-		ops.Read[path] = struct{}{}
-	case "write":
-		ops.Written[path] = struct{}{}
-	case "edit":
-		ops.Edited[path] = struct{}{}
+	for _, path := range paths {
+		switch toolName {
+		case "read":
+			ops.Read[path] = struct{}{}
+		case "write":
+			ops.Written[path] = struct{}{}
+		case "edit":
+			ops.Edited[path] = struct{}{}
+		}
 	}
+}
+
+func fileOpPaths(value any) []string {
+	switch value := value.(type) {
+	case string:
+		if value == "" {
+			return nil
+		}
+		return []string{value}
+	case []any:
+		paths := make([]string, 0, len(value))
+		for _, item := range value {
+			if path, ok := item.(string); ok && path != "" {
+				paths = append(paths, path)
+			}
+		}
+		return paths
+	case []string:
+		paths := make([]string, 0, len(value))
+		for _, path := range value {
+			if path != "" {
+				paths = append(paths, path)
+			}
+		}
+		return paths
+	}
+	return nil
 }
 
 // ComputeFileLists returns read-only and modified paths in JavaScript sort order.
