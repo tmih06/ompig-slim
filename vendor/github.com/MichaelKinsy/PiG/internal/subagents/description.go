@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// Model-facing descriptions adapted from the pinned extension.
+// Model-facing descriptions for the built-in delegation tools.
 //
 //go:embed agent-description.txt
 var fullAgentDescription string
@@ -15,13 +15,7 @@ var fullAgentDescription string
 //go:embed agent-description-compact.txt
 var compactAgentDescription string
 
-//go:embed workflow-description.txt
-var fullWorkflowDescription string
-
-//go:embed workflow-description-compact.txt
-var compactWorkflowDescription string
-
-func (m *Manager) toolDescription(workflow bool) string {
+func (m *Manager) toolDescriptionForRoles(roles []agentRole) string {
 	s := m.Settings()
 	isolation, shortIsolation, schedule := "", "", ""
 	if s.WorktreeIsolation {
@@ -32,28 +26,18 @@ func (m *Manager) toolDescription(workflow bool) string {
 		schedule = "\n- Use `schedule` only when the user explicitly asked for scheduled / recurring / delayed execution (e.g. \"every Monday\", \"in an hour\"). Don't auto-schedule from vague intent like \"monitor X\" — run once now or ask."
 	}
 	template := fullAgentDescription
-	if workflow {
-		template = fullWorkflowDescription
-		if s.ToolDescriptionMode == "compact" {
-			template = compactWorkflowDescription
-		}
-	} else {
-		switch s.ToolDescriptionMode {
-		case "compact":
-			template = compactAgentDescription
-		case "custom":
-			for _, path := range []string{filepath.Join(m.host.CWD, ".pi", "agent-tool-description.md"), filepath.Join(m.host.AgentDir, "agent-tool-description.md")} {
-				b, err := os.ReadFile(path)
-				if err == nil && strings.TrimSpace(string(b)) != "" {
-					template = strings.TrimSpace(string(b))
-					break
-				}
+	switch s.ToolDescriptionMode {
+	case "compact":
+		template = compactAgentDescription
+	case "custom":
+		for _, path := range []string{filepath.Join(m.host.CWD, ".pi", "agent-tool-description.md"), filepath.Join(m.host.AgentDir, "agent-tool-description.md")} {
+			b, err := os.ReadFile(path)
+			if err == nil && strings.TrimSpace(string(b)) != "" {
+				template = strings.TrimSpace(string(b))
+				break
 			}
 		}
 	}
 	description := strings.NewReplacer("{{agentDir}}", m.host.AgentDir, "{{isolationGuideline}}", isolation, "{{isolationCompactGuideline}}", shortIsolation, "{{scheduleGuideline}}", schedule).Replace(template)
-	if !workflow {
-		description += "\n\n" + agentRoleGuidance()
-	}
-	return description
+	return description + "\n\n" + agentRoleGuidance(roles)
 }

@@ -29,6 +29,7 @@ github.com/MichaelKinsy/PiG/coding/cli
 github.com/MichaelKinsy/PiG/coding/extension
 github.com/MichaelKinsy/PiG/coding/extension/builtin
 github.com/MichaelKinsy/PiG/coding/extension/builtin/codemode
+github.com/MichaelKinsy/PiG/coding/extension/builtin/goal
 github.com/MichaelKinsy/PiG/coding/extension/builtin/todo
 github.com/MichaelKinsy/PiG/coding/extension/builtin/toolsearch
 github.com/MichaelKinsy/PiG/coding/extension/builtin/webfetch
@@ -48,6 +49,7 @@ github.com/MichaelKinsy/PiG/coding/extension/markdowntransform
 github.com/MichaelKinsy/PiG/coding/extension/pigsdk
 github.com/MichaelKinsy/PiG/coding/extension/source
 github.com/MichaelKinsy/PiG/coding/extensionset
+github.com/MichaelKinsy/PiG/coding/goal
 github.com/MichaelKinsy/PiG/coding/hookconfig
 github.com/MichaelKinsy/PiG/coding/mcpext
 github.com/MichaelKinsy/PiG/coding/mcpext/mcptui

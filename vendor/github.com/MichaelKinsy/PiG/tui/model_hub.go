@@ -28,6 +28,7 @@ type ModelHubConfig struct {
 	AssignAsync       func(role, selector, scope string, finish func(error))
 	Fallback          func(key string, chain []string, scope string) error
 	Cycle             func(order []string, scope string) error
+	Subagent          func(role string, enabled bool, scope string) error
 	Login             func(provider string)
 	ScopeChanged      func(provider string)
 	Refresh           func(provider string, force bool, finish func([]ModelSelectorItem, []ModelSelectorItem, error))
@@ -327,6 +328,20 @@ func (h *ModelHub) scopedRole(role, scope string) string {
 func (h *ModelHub) selectedScope(role string) string {
 	if h.cfg.ScopedConfig != nil && h.cfg.ScopedConfig("project").ModelRoles[role] != "" {
 		return "project"
+	}
+	return "global"
+}
+
+// subagentScope picks the layer that can change the effective visibility bit:
+// a project assignment uses the project layer as other role edits do, and an
+// authored project subagent override must be overwritten there even when the
+// assignment itself is global.
+func (h *ModelHub) subagentScope(role string) string {
+	if h.cfg.ScopedConfig != nil {
+		project := h.cfg.ScopedConfig("project")
+		if project.ModelRoles[role] != "" || project.ModelTags[role].HasSubagentOverride() {
+			return "project"
+		}
 	}
 	return "global"
 }
@@ -1020,6 +1035,9 @@ func (h *ModelHub) roleAction(data string) {
 	if MatchesKeyID(data, "shift+d") {
 		data = "D"
 	}
+	if MatchesKeyID(data, "shift+s") {
+		data = "S"
+	}
 	row := h.rows[h.cursor]
 	switch data {
 	case "n":
@@ -1076,6 +1094,11 @@ func (h *ModelHub) roleAction(data string) {
 				order[index], order[next] = order[next], order[index]
 				h.result(h.cfg.Cycle(order, "global"))
 			}
+		}
+	case "S":
+		if row.kind == "role" && h.cfg.Subagent != nil {
+			enabled := !slices.Contains(h.config.SubagentRoles(), row.key)
+			h.result(h.cfg.Subagent(row.key, enabled, h.subagentScope(row.key)))
 		}
 	case "D":
 		if row.kind == "role" {
@@ -1520,8 +1543,8 @@ func (h *ModelHub) footer(width int) string {
 			deletion = "D delete role"
 		}
 		return fg(th.Dim, hintLine(width,
-			[]string{"↑/↓ rows", "⏎ pick", "f fallback", "x clear", deletion, thinking, compaction, "@ role", "c cycle", "[/] reorder", "n new"},
-			deletion, thinking, compaction, "@ role"))
+			[]string{"↑/↓ rows", "⏎ pick", "f fallback", "x clear", deletion, thinking, compaction, "@ role", "c cycle", "S subagent", "[/] reorder", "n new"},
+			"[/] reorder", deletion, thinking, compaction, "@ role"))
 	}
 	entry := h.entries[h.side]
 	if entry.locked {
@@ -1641,6 +1664,8 @@ func (h *ModelHub) roleBody(width, height int) []string {
 	h.roleScroll = max(0, min(max(0, len(h.rows)-visible), h.roleScroll))
 	end := min(len(h.rows), h.roleScroll+visible)
 	h.roleVisible = end - h.roleScroll
+	subagentRoles := h.config.SubagentRoles()
+	cycle := h.config.Order()
 	for i := h.roleScroll; i < end; i++ {
 		row := h.rows[i]
 		selected := i == h.cursor
@@ -1726,7 +1751,13 @@ func (h *ModelHub) roleBody(width, height int) []string {
 			}
 			line = " " + cursor + " " + dot + " " + tagStyled + "  " + value
 			right := effort
-			if index := slices.Index(h.config.Order(), row.key); index >= 0 {
+			if slices.Contains(subagentRoles, row.key) {
+				if right != "" {
+					right += "  "
+				}
+				right += fg(th.Success, "subagent")
+			}
+			if index := slices.Index(cycle, row.key); index >= 0 {
 				if right != "" {
 					right += "  "
 				}
@@ -1754,7 +1785,6 @@ func (h *ModelHub) roleBody(width, height int) []string {
 	for len(lines) < height-1 {
 		lines = append(lines, "")
 	}
-	cycle := h.config.Order()
 	if len(cycle) == 0 {
 		lines = append(lines, fg(th.Dim, "  Ctrl+P cycle is empty — press c on a role to add it"))
 	} else {

@@ -2,12 +2,71 @@ package goalext
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"ompig-slim/internal/goal"
 )
+
+// TestGoalStartActivatesOmittedGoalTool covers a session whose defaultTools
+// list omits goal: the explicit /goal start still gives the model the control
+// surface needed to complete, pause, or block that goal.
+func TestGoalStartActivatesOmittedGoalTool(t *testing.T) {
+	g := newGoalSessionWithDefaultTools(t, []string{"read"})
+	if slices.Contains(g.session.ActiveToolNames(), "goal") {
+		t.Fatal("fixture precondition failed: goal started active")
+	}
+	turn := g.run("/goal set finish the fixture")
+	g.model.answer(5 * time.Second)
+	g.wait(t, turn)
+	if !slices.Contains(g.session.ActiveToolNames(), "goal") {
+		t.Fatalf("goal was not activated: %v", g.session.ActiveToolNames())
+	}
+	if requests := g.model.snapshot(); len(requests) == 0 || !strings.Contains(requests[0], `"name":"goal"`) {
+		t.Fatalf("first goal turn did not offer the goal tool: %v", requests)
+	}
+	if got := string(g.status(t)); got != "active" {
+		t.Fatalf("goal status = %q, want active", got)
+	}
+	g.session.RequestAbort()
+}
+
+// TestRejectedGoalCommandsDoNotActivateGoalTool covers commands that never
+// start work: a second create and a resume with no goal must leave an omitted
+// goal tool out of the session loadout instead of enabling it as a side effect.
+func TestRejectedGoalCommandsDoNotActivateGoalTool(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		prompt string
+		seed   bool
+	}{
+		{"second create", "/goal set replacement objective", true},
+		{"resume without a goal", "/goal resume", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := newGoalSessionWithDefaultTools(t, []string{"read"})
+			if tc.seed {
+				if err := g.track.Create("existing objective"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			done := g.run(tc.prompt)
+			select {
+			case <-done:
+			case <-time.After(3 * time.Second):
+				t.Fatal("rejected goal command never settled")
+			}
+			if slices.Contains(g.session.ActiveToolNames(), "goal") {
+				t.Fatalf("rejected command activated goal: %v", g.session.ActiveToolNames())
+			}
+			if requests := g.model.snapshot(); len(requests) != 0 {
+				t.Fatalf("rejected command started %d model requests", len(requests))
+			}
+		})
+	}
+}
 
 // TestInterruptDuringContinuationStartsNoFurtherTurn covers the interruption box
 // of #76: a control that lands while a goal continuation turn is running leaves

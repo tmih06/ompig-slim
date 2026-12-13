@@ -100,6 +100,7 @@ func (s *Session) initSubagents(opts SessionOptions) error {
 			}
 		},
 		RefreshTools: s.syncSubagentTools,
+		RoleConfig:   func() modelroles.Config { return s.SettingsManager().Get().Config },
 	})
 	s.subagentToolsAllowed = opts.NoTools != "all" && !opts.SkipBuiltinTools && opts.NoTools != "builtin"
 	if opts.subagentBuiltinSelection != nil {
@@ -118,47 +119,37 @@ func (s *Session) initSubagents(opts SessionOptions) error {
 	return s.syncSubagentTools()
 }
 
+// RefreshSubagentTools rebuilds the built-in subagent declarations after role
+// visibility or subagent settings change.
+func (s *Session) RefreshSubagentTools() error { return s.syncSubagentTools() }
+
 func (s *Session) syncSubagentTools() error {
+	if err := s.syncSubagentToolEntries(); err != nil {
+		return err
+	}
+	return s.RefreshTools()
+}
+
+func (s *Session) syncSubagentToolEntries() error {
 	if s.subagents == nil {
 		return nil
 	}
 	settings := s.subagents.Settings()
-	competing := false
-	if runner := s.currentRunner(); runner != nil {
-		for _, tool := range runner.Tools() {
-			if tool.Definition.Name == "Workflow" || tool.Definition.Name == "SubagentWorkflow" {
-				competing = true
-			}
-		}
-	}
 	s.toolRegistryMu.Lock()
-	for _, entry := range append(slices.Clone(s.toolRegistry.base), s.toolRegistry.custom...) {
-		if _, builtin := entry.tool.(*subagents.Tool); !builtin && (entry.tool.Name() == "Workflow" || entry.tool.Name() == "SubagentWorkflow") {
-			competing = true
-		}
-	}
-	if competing && !settings.WorkflowsExplicit {
-		s.subagents.DisableConflictingWorkflows()
-		settings.WorkflowsEnabled = false
-	}
+	defer s.toolRegistryMu.Unlock()
 	s.toolRegistry.base = slices.DeleteFunc(s.toolRegistry.base, func(e sessionToolEntry) bool { _, builtin := e.tool.(*subagents.Tool); return builtin })
 	if settings.Enabled && s.subagentToolsAllowed {
 		for _, name := range subagents.ToolNames {
-			if name == "SubagentWorkflow" && !settings.WorkflowsEnabled {
-				continue
-			}
 			tool := &subagents.Tool{Manager: s.subagents, ToolName: name}
 			definition, err := toolDefinition(tool)
 			if err != nil {
-				s.toolRegistryMu.Unlock()
 				return err
 			}
 			definition = icodingagent.WithSubagentRenderers(definition)
 			s.toolRegistry.base = append(s.toolRegistry.base, sessionToolEntry{tool: tool, registration: extension.RegisteredTool{Definition: definition, SourceInfo: syntheticToolSource(name, "builtin")}})
 		}
 	}
-	s.toolRegistryMu.Unlock()
-	return s.RefreshTools()
+	return nil
 }
 
 func (s *Session) createSubagent(ctx context.Context, inv subagents.Invocation) (subagents.Child, error) {
@@ -206,7 +197,14 @@ func (s *Session) createSubagent(ctx context.Context, inv subagents.Invocation) 
 	if inv.Params.Isolation == "worktree" {
 		worktreeBase = s.CWD()
 	}
-	prompt := subagents.BuildPrompt(ctx, inv.Config, inv.CWD, subagents.InheritableParentPrompt(s.agent.SystemPrompt(), s.CWD()), worktreeBase, inv.WorkflowID != "" && len(inv.Params.Schema) == 0, extras)
+	promptConfig := inv.Config
+	if role != "" {
+		if custom, ok := icodingagent.RoleSystemPrompt(s.SettingsManager(), role, s.CWD()); ok {
+			promptConfig.SystemPrompt = custom
+			promptConfig.PromptMode = "replace"
+		}
+	}
+	prompt := subagents.BuildPrompt(ctx, promptConfig, inv.CWD, subagents.InheritableParentPrompt(s.agent.SystemPrompt(), s.CWD()), worktreeBase, inv.WorkflowID != "" && len(inv.Params.Schema) == 0, extras)
 	var toolList []agent.AgentTool
 	if inv.Params.Isolated == nil || !*inv.Params.Isolated {
 		if inv.Config.Extensions != false {
@@ -247,7 +245,7 @@ func (s *Session) createSubagent(ctx context.Context, inv subagents.Invocation) 
 		excluded[name] = struct{}{}
 	}
 	if inv.Depth < s.subagents.Settings().MaxSubagentDepth && len(inv.Config.AllowedSubagents) > 0 {
-		for _, name := range []string{"Agent", "get_subagent_result", "steer_subagent"} {
+		for _, name := range []string{"new_subagent", "get_subagent_result", "steer_subagent"} {
 			toolList = append(toolList, &subagents.Tool{Manager: s.subagents, ToolName: name, Owner: inv.ID})
 			if allowed != nil {
 				allowed[name] = struct{}{}

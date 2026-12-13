@@ -61,3 +61,41 @@ func TestMergeOwnership(t *testing.T) {
 		t.Fatal("merge lost ownership or empty cycle order", base, merged)
 	}
 }
+
+func TestSubagentRolesDefaultsAndLayeredOverrides(t *testing.T) {
+	global := Config{ModelTags: map[string]Tag{}}
+	research := Tag{}
+	research.SetSubagent(true)
+	task := Tag{}
+	task.SetSubagent(false)
+	global.ModelTags["research"] = research
+	global.ModelTags["task"] = task
+	merged := global.Merge(Config{})
+	if got := merged.SubagentRoles(); !slices.Equal(got, []string{"smol", "slow", "research"}) {
+		t.Fatalf("global roles = %v", got)
+	}
+	project := Config{ModelTags: map[string]Tag{"task": {}}}
+	restore := project.ModelTags["task"]
+	restore.SetSubagent(true)
+	project.ModelTags["task"] = restore
+	merged = global.Merge(project)
+	if got := merged.SubagentRoles(); !slices.Equal(got, []string{"task", "smol", "slow", "research"}) {
+		t.Fatalf("project override roles = %v", got)
+	}
+}
+
+func TestSystemPromptLayersAndClears(t *testing.T) {
+	baseTag := Tag{}
+	baseTag.SetSystemPrompt("base prompt")
+	base := Config{ModelTags: map[string]Tag{"research": baseTag}}
+	merged := base.Merge(Config{})
+	if got := merged.ModelTags["research"].SystemPrompt; got != "base prompt" {
+		t.Fatalf("base prompt = %q", got)
+	}
+	clearTag := Tag{}
+	clearTag.SetSystemPrompt("")
+	merged = base.Merge(Config{ModelTags: map[string]Tag{"research": clearTag}})
+	if got := merged.ModelTags["research"].SystemPrompt; got != "" {
+		t.Fatalf("explicit clear = %q", got)
+	}
+}

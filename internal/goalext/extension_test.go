@@ -2,11 +2,10 @@ package goalext
 
 import (
 	"context"
-	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
-	"github.com/MichaelKinsy/PiG/ai"
 	"github.com/MichaelKinsy/PiG/coding/extension"
 	"github.com/MichaelKinsy/PiG/coding/extension/factoryload"
 	"github.com/MichaelKinsy/PiG/coding/extension/host/inproc"
@@ -112,6 +111,47 @@ func (g *settledGoal) settle(t *testing.T, outcome extension.AgentActivityOutcom
 		t.Fatal(err)
 	}
 	return result
+}
+
+func TestNewSessionDropsGoal(t *testing.T) {
+	for _, tc := range []struct {
+		name, reason string
+		complete     bool
+		wantState    bool
+	}{
+		{"active new chat", "new", false, true},
+		{"completed new chat", "new", true, false},
+		{"reload keeps goal", "reload", true, true},
+		{"resume keeps goal", "resume", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			tracker := goal.New()
+			if err := tracker.Create("finish the work"); err != nil {
+				t.Fatal(err)
+			}
+			if tc.complete {
+				if err := tracker.Complete(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			loaded, err := factoryload.LoadExtensionFromFactory(
+				func(api extension.API) error { return extensionWithTracker(api, tracker) },
+				root, extension.CreateEventBus(), extension.CreateExtensionRuntime(), "<inline:goal>",
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			runner := inproc.NewRunner([]extension.Extension{loaded}, root)
+			t.Cleanup(runner.Shutdown)
+			if _, err := runner.Emit(context.Background(), extension.SessionStartEvent{Type: "session_start", Reason: tc.reason}); err != nil {
+				t.Fatal(err)
+			}
+			if got := tracker.Get() != nil; got != tc.wantState {
+				t.Fatalf("goal retained after %s = %v, want %v", tc.reason, got, tc.wantState)
+			}
+		})
+	}
 }
 
 func TestModelErrorPausesTheGoalInsteadOfPoking(t *testing.T) {
@@ -234,56 +274,6 @@ func TestPausedGoalIsNotPokedAgain(t *testing.T) {
 	}
 }
 
-// TestGoalToolRecordsBlockerAndProgress drives the registered tool, the surface
-// the model actually calls, rather than the tracker underneath it.
-func TestGoalToolRecordsBlockerAndProgress(t *testing.T) {
-	root := t.TempDir()
-	tracker := goal.New()
-	loaded, err := factoryload.LoadExtensionFromFactory(
-		func(api extension.API) error { return extensionWithTracker(api, tracker) },
-		root, extension.CreateEventBus(), extension.CreateExtensionRuntime(), "<inline:goal>",
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	definition, ok := loaded.RegisteredTool("goal")
-	if !ok {
-		t.Fatal("the goal tool was not registered")
-	}
-	call := func(args string) (extension.AgentToolResult, error) {
-		return definition.Definition.Execute(context.Background(), "call", json.RawMessage(args), nil)
-	}
-	if err := tracker.Create("ship the fix"); err != nil {
-		t.Fatal(err)
-	}
-	for i := 1; i <= goal.BlockerThreshold; i++ {
-		result, err := call(`{"op":"blocked","reason":"needs the staging API token"}`)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if result.IsError {
-			t.Fatalf("report %d failed: %+v", i, result.Content)
-		}
-	}
-	if _, err := call(`{"op":"blocked","reason":"needs the staging API token"}`); err != nil {
-		t.Fatal(err)
-	}
-	// A paused goal accepts no report, and the tool cannot resume it, so nothing
-	// the model does revives work a human stopped.
-	if result, _ := call(`{"op":"progress"}`); !result.IsError {
-		t.Fatal("a paused goal accepted a progress report")
-	}
-	if result, _ := call(`{"op":"resume"}`); !result.IsError {
-		t.Fatal("the goal tool accepted a resume, which belongs to the human command")
-	}
-	if result, _ := call(`{"op":"progress"}`); !result.IsError {
-		t.Fatal("a guessed resume revived a paused goal")
-	}
-	if result, _ := call(`{"op":"blocked","reason":" "}`); !result.IsError {
-		t.Fatal("a blank blocker was accepted")
-	}
-}
-
 // TestPauseNoticeNamesTheBlockerAndTheResumeAction pins the one notice a
 // threshold pause shows, and that status reports the same explanation without
 // repeating the instruction.
@@ -297,7 +287,7 @@ func TestPauseNoticeNamesTheBlockerAndTheResumeAction(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	notice := pausedNotice(tracker.Get())
+	notice := goal.PausedNotice(tracker.Get())
 	if !strings.Contains(notice, "needs the staging API token") {
 		t.Fatalf("notice = %q, want it to name the missing input", notice)
 	}
@@ -305,7 +295,7 @@ func TestPauseNoticeNamesTheBlockerAndTheResumeAction(t *testing.T) {
 		t.Fatalf("notice = %q, want the explicit resume action", notice)
 	}
 	// A status read reports the blocker and its count, never the instruction again.
-	if rendered := render(tracker.Get()); strings.Contains(rendered, "/goal resume") {
+	if rendered := goal.Render(tracker.Get()); strings.Contains(rendered, "/goal resume") {
 		t.Fatalf("status repeated the pause notice:\n%s", rendered)
 	} else if !strings.Contains(rendered, "reported 3×") {
 		t.Fatalf("status lost the blocker count:\n%s", rendered)
@@ -315,83 +305,12 @@ func TestPauseNoticeNamesTheBlockerAndTheResumeAction(t *testing.T) {
 	if _, err := tracker.Resume(); err != nil {
 		t.Fatal(err)
 	}
-	rendered := render(tracker.Get())
+	rendered := goal.Render(tracker.Get())
 	if !strings.Contains(rendered, "needs the staging API token") {
 		t.Fatalf("the resumed status lost the blocker it explains:\n%s", rendered)
 	}
 	if strings.Contains(rendered, "reported") {
 		t.Fatalf("resume did not clear the count:\n%s", rendered)
-	}
-}
-
-// TestToolShowsThePauseNoticeOnce pins where the notice belongs: the transition
-// that paused the goal returns it, and a later read does not.
-func TestToolShowsThePauseNoticeOnce(t *testing.T) {
-	root := t.TempDir()
-	tracker := goal.New()
-	loaded, err := factoryload.LoadExtensionFromFactory(
-		func(api extension.API) error { return extensionWithTracker(api, tracker) },
-		root, extension.CreateEventBus(), extension.CreateExtensionRuntime(), "<inline:goal>",
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	definition, _ := loaded.RegisteredTool("goal")
-	call := func(args string) string {
-		t.Helper()
-		result, err := definition.Definition.Execute(context.Background(), "call", json.RawMessage(args), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return result.Content[0].(ai.TextContent).Text
-	}
-	if err := tracker.Create("ship the fix"); err != nil {
-		t.Fatal(err)
-	}
-	for i := 1; i < goal.BlockerThreshold; i++ {
-		if text := call(`{"op":"blocked","reason":"needs the staging API token"}`); strings.Contains(text, "/goal resume") {
-			t.Fatalf("report %d showed the pause notice early:\n%s", i, text)
-		}
-	}
-	paused := call(`{"op":"blocked","reason":"needs the staging API token"}`)
-	if !strings.Contains(paused, "/goal resume") {
-		t.Fatalf("the paused report did not show the notice:\n%s", paused)
-	}
-	if reread := call(`{"op":"get"}`); strings.Contains(reread, "/goal resume") {
-		t.Fatalf("a status read repeated the pause notice:\n%s", reread)
-	}
-}
-
-// TestGoalToolOmitsHumanLifecycleControls pins the ownership boundary: create,
-// resume, and drop belong to the /goal command, so the tool the model sees
-// neither lists nor accepts them.
-func TestGoalToolOmitsHumanLifecycleControls(t *testing.T) {
-	root := t.TempDir()
-	loaded, err := factoryload.LoadExtensionFromFactory(Extension, root, extension.CreateEventBus(), extension.CreateExtensionRuntime(), "<inline:goal>")
-	if err != nil {
-		t.Fatal(err)
-	}
-	definition, ok := loaded.RegisteredTool("goal")
-	if !ok {
-		t.Fatal("the goal tool was not registered")
-	}
-	for _, op := range []string{"create", "resume", "drop"} {
-		for _, surface := range []string{definition.Definition.Description, definition.Definition.PromptSnippet, string(definition.Definition.Parameters)} {
-			if strings.Contains(surface, op) {
-				t.Fatalf("the goal tool tells the model about %q: %s", op, surface)
-			}
-		}
-		args, err := json.Marshal(map[string]string{"op": op})
-		if err != nil {
-			t.Fatal(err)
-		}
-		result, err := definition.Definition.Execute(context.Background(), "call", args, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !result.IsError {
-			t.Fatalf("the goal tool accepted %q", op)
-		}
 	}
 }
 
@@ -408,18 +327,25 @@ func TestGoalSubmitsSkillObjective(t *testing.T) {
 			runner := inproc.NewRunner([]extension.Extension{loaded}, root)
 			var submitted any
 			var expand *bool
+			active := []string{"read"}
 			runner.BindCore(extension.ExtensionActions{SendUserMessage: func(content any, opts *extension.SendUserMessageOptions) error {
 				submitted = content
 				if opts != nil {
 					expand = opts.ExpandPromptTemplates
 				}
 				return nil
-			}}, extension.ContextActions{}, nil)
+			}}, extension.ContextActions{
+				GetActiveTools: func() []string { return slices.Clone(active) },
+				SetActiveTools: func(names []string) { active = slices.Clone(names) },
+			}, nil)
 			if !runner.ExecuteCommand(context.Background(), "goal", args) {
 				t.Fatal("goal command not handled")
 			}
 			if submitted != "/skill:review fix this" {
 				t.Fatalf("submitted = %q; want skill objective", submitted)
+			}
+			if !slices.Contains(active, "goal") {
+				t.Fatalf("goal start did not activate its model controls: %v", active)
 			}
 			// A goal objective is a prompt, so the host must run the same
 			// skill/template expansion a typed prompt gets. Without the explicit

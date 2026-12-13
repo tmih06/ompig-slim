@@ -16,6 +16,7 @@ import (
 	_ "github.com/MichaelKinsy/PiG/ai/all" // Exercise the production SSE provider path.
 	"github.com/MichaelKinsy/PiG/coding"
 	"github.com/MichaelKinsy/PiG/coding/extension"
+	_ "github.com/MichaelKinsy/PiG/coding/extension/builtin/goal"
 
 	"ompig-slim/internal/goal"
 )
@@ -123,6 +124,11 @@ type goalSession struct {
 // the goal extension bound to a tracker the test can read.
 func newGoalSession(t *testing.T) *goalSession {
 	t.Helper()
+	return newGoalSessionWithDefaultTools(t, nil)
+}
+
+func newGoalSessionWithDefaultTools(t *testing.T, defaultTools []string) *goalSession {
+	t.Helper()
 	t.Setenv("PI_OFFLINE", "1")
 	t.Setenv("PIG_HOME", t.TempDir())
 	model := newLoopback(t)
@@ -135,7 +141,7 @@ func newGoalSession(t *testing.T) *goalSession {
 	if err := os.WriteFile(filepath.Join(dir, "models.json"), raw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	settings := coding.NewInMemorySettingsManager(coding.Settings{})
+	settings := coding.NewInMemorySettingsManager(coding.Settings{DefaultTools: defaultTools})
 	services, err := coding.CreateAgentSessionServices(coding.CreateAgentSessionServicesOptions{CWD: cwd, AgentDir: dir, SettingsManager: settings})
 	if err != nil {
 		t.Fatal(err)

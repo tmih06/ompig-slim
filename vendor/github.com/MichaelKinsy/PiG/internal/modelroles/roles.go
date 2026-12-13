@@ -11,10 +11,14 @@ import (
 
 // Tag supplies display metadata for a built-in or user-defined role.
 type Tag struct {
-	Name                         string `json:"name"`
-	Color                        string `json:"color,omitempty"`
-	Hidden                       bool   `json:"hidden,omitempty"`
+	Name         string `json:"name"`
+	Color        string `json:"color,omitempty"`
+	Hidden       bool   `json:"hidden,omitempty"`
+	Subagent     bool   `json:"subagent,omitempty"`
+	SystemPrompt string `json:"systemPrompt,omitempty"`
+
 	nameSet, colorSet, hiddenSet bool
+	subagentSet, systemPromptSet bool
 }
 
 // Config is shared by settings and the model hub. Nil cycle order uses OMP's defaults;
@@ -84,6 +88,14 @@ func (c Config) Merge(p Config) Config {
 			tag.Hidden = override.Hidden
 			tag.hiddenSet = override.hiddenSet
 		}
+		if override.Subagent || override.subagentSet {
+			tag.Subagent = override.Subagent
+			tag.subagentSet = override.subagentSet
+		}
+		if override.SystemPrompt != "" || override.systemPromptSet {
+			tag.SystemPrompt = override.SystemPrompt
+			tag.systemPromptSet = override.systemPromptSet
+		}
 		c.ModelTags[role] = tag
 	}
 	if p.CycleOrder != nil {
@@ -134,6 +146,32 @@ func (c Config) Order() []string {
 		return order
 	}
 	return []string{"smol", "default", "slow"}
+}
+
+var defaultSubagentRoles = []string{"task", "smol", "slow"}
+
+// SubagentRoles returns the roles the root agent may offer to subagent spawning.
+// OMP's three worker roles remain available by default; an authored
+// subagent:false hides one of them, and subagent:true exposes a custom role.
+func (c Config) SubagentRoles() []string {
+	roles := []string{}
+	for _, role := range defaultSubagentRoles {
+		tag, tagged := c.ModelTags[role]
+		if !tagged || !tag.subagentSet || tag.Subagent {
+			roles = append(roles, role)
+		}
+	}
+	custom := []string{}
+	for role, tag := range c.ModelTags {
+		if slices.Contains(defaultSubagentRoles, role) {
+			continue
+		}
+		if tag.Subagent {
+			custom = append(custom, role)
+		}
+	}
+	slices.Sort(custom)
+	return append(roles, custom...)
 }
 
 // Known returns built-ins first, followed by deterministic custom roles from all settings.

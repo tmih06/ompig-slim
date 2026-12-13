@@ -1,9 +1,12 @@
 # Goal contract
 
 `/goal <objective>` starts one autonomous objective for the session. PiG owns the
-agent loop; this binary owns the goal state machine in `internal/goal`, and
-`internal/goalext` connects it to the tool, the slash command, and the settlement
-boundary.
+agent loop and the model-facing built-in `goal` tool. The shared tracker lives in
+PiG's `coding/goal` package; `internal/goalext` owns the slash command, widget,
+and settlement boundary without registering a tool of its own. `/new` starts a
+new session and discards the old session's completed goal so it cannot block a
+new objective; incomplete goals survive that session replacement, and reload or
+resume keeps the goal too.
 
 At each successful settlement boundary, the extension pokes an active goal to
 request another turn until the goal leaves `active`. The blocker policy bounds
@@ -63,8 +66,8 @@ required and never derived.
 Two reports are the same blocker when their normalized text matches:
 whitespace-collapsed and case-folded, compared after truncation to 240 runes.
 Nothing else is folded, because merging differently worded blockers would pause a
-goal that has moved on to a new problem. `internal/goal/goal_test.go` pins the
-normalization and the counts.
+goal that has moved on to a new problem. `internal/goal/goal_test.go` pins the normalization and the counts
+through the native implementation alias.
 
 ## What a pause shows
 
@@ -98,5 +101,5 @@ and checks the painted Goal widget, command feedback, aliases, and preserved
 objective text. Running
 `python3 scripts/smoke-test-goal-interruption.py ./bin/ompig-slim --quota` checks
 that a quota error stops provider requests until an explicit resume.
-`internal/goal` and `internal/goalext` tests cover the transition table, the
+The vendored goal package and built-in tests plus `internal/goalext` tests cover the transition table, the
 identity rules, and the notice-once behavior.

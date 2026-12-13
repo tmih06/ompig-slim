@@ -153,6 +153,9 @@ func (s *Session) buildSystemPromptOptions(toolNames []string) *extension.BuildS
 			options.CustomPrompt = *baseline
 		}
 	}
+	if role := s.ActiveModelRole(); role != "" && !s.subagentChild {
+		options = icodingagent.WithRoleSystemPrompt(options, s.SettingsManager(), role, s.CWD())
+	}
 	return new(extension.NormalizeBuildSystemPromptOptions(*options))
 }
 

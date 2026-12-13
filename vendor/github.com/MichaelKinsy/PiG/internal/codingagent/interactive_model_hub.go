@@ -208,7 +208,15 @@ func (m *InteractiveMode) showModelHub() {
 				pool = append(pool, modelroles.Candidate{Provider: item.Provider, ID: item.ID, Kind: tui.ModelItemKind(item)})
 			}
 			return sm.ResolveModelRole(selector, pool)
-		}, Assign: sm.SetModelRole, DeleteRole: sm.DeleteModelRole, Fallback: sm.SetFallbackChain, Cycle: sm.SetRoleCycleOrder,
+		}, Assign: sm.SetModelRole, DeleteRole: sm.DeleteModelRole, Fallback: sm.SetFallbackChain, Cycle: sm.SetRoleCycleOrder, Subagent: func(role string, enabled bool, scope string) error {
+			if err := sm.SetModelRoleSubagent(role, enabled, scope); err != nil {
+				return err
+			}
+			if session, ok := m.opts.SessionHandle.(interface{ RefreshSubagentTools() error }); ok {
+				return session.RefreshSubagentTools()
+			}
+			return nil
+		},
 	})
 	h = m.tuiInst.ShowOverlay(hub, tui.ModelHubOverlayOptions())
 	defer func() { h.Close() }()

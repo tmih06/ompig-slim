@@ -691,7 +691,7 @@ func (m *InteractiveMode) subagentSettings(ctx context.Context, manager *subagen
 			{"graceTurns", "Grace turns", "Grace turns after wrap-up steer (Enter to type)", nil},
 			{"maxSubagentDepth", "Nested depth", "Hard cap on nested delegation; main is 0 (Enter to type)", nil},
 			{"defaultJoinMode", "Join mode", "smart = batch siblings while parent is idle; group = always batch (up to 30s)", []string{"smart", "group"}},
-			{"backgroundByDefault", "Background by default", "An Agent call that doesn't say runs detached", nil},
+			{"backgroundByDefault", "Background by default", "A new_subagent call that omits run_in_background runs detached", nil},
 			{"schedulingEnabled", "Scheduling", "Schedule agents using cron, intervals, or one-shot timestamps", nil},
 			{"workflowsEnabled", "Workflows", "Deterministic scripted workflow orchestration", nil},
 			{"packageAgents", "Package agents", "Load agents declared by installed packages; local agents override them", nil},
@@ -1263,7 +1263,7 @@ func (m *InteractiveMode) handleAgentMention(prompt string) bool {
 // WithSubagentRenderers keeps delegation calls to one descriptive line. The
 // agent tree and Hub own progress, results, and session navigation.
 func WithSubagentRenderers(def extension.ToolDefinition) extension.ToolDefinition {
-	if def.Name == "Agent" {
+	if def.Name == "new_subagent" {
 		def.RenderShell = extension.ToolRenderShellDefault
 		def.RenderCall = subagentRenderCall
 		def.RenderResult = subagentRenderResult
@@ -1280,7 +1280,7 @@ func subagentRenderCall(args json.RawMessage, _ extension.Theme, _ extension.Too
 	_ = json.Unmarshal(args, &p)
 	label := strings.TrimSpace(hubSingleLine(p.Name))
 	if label == "" {
-		label = "Agent"
+		label = "New Subagent"
 	}
 	text := tui.ChalkBold(label)
 	if description := hubSingleLine(p.Description); description != "" {

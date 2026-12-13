@@ -59,8 +59,8 @@ func richToolName(name string) string {
 		return "Codemode"
 	case "todo":
 		return "Todo"
-	case "Agent", "subagent":
-		return "Agent"
+	case "new_subagent", "subagent":
+		return "Subagent"
 	default:
 		return name
 	}

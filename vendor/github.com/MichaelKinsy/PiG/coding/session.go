@@ -168,6 +168,9 @@ type Session struct {
 	// defaultSystemPrompt reports that the Session built its own prompt,
 	// which it rebuilds when the active tools change.
 	defaultSystemPrompt bool
+	// subagentChild keeps role prompt substitution on the root session; a
+	// subagent already owns the composed prompt createSubagent built for it.
+	subagentChild bool
 
 	// Direct bash execution (ExecuteBash / AbortBash).
 	// bashMu protects bashCancels. Each in-flight ExecuteBash registers its
@@ -805,6 +808,7 @@ func NewSession(svcs *AgentSessionServices, opts SessionOptions) (*Session, erro
 		runtimeStream:           opts.Agent == nil,
 		sessionDir:              opts.SessionDir,
 		noSession:               opts.NoSession,
+		subagentChild:           opts.subagentChild,
 		runner:                  opts.Runner,
 		extensionHost:           opts.extensionHost,
 		sharedRunner:            sharedRunner(opts),
@@ -1478,6 +1482,18 @@ func (s *Session) beginModelChangeState(ctx context.Context, m *ai.Model, source
 			role = options[0].Role
 		}
 		s.activeModelRole.Store(&role)
+		s.toolRegistryMu.Lock()
+		active := s.ActiveToolNames()
+		hidden := s.hiddenDeclarations()
+		rebuildBase := s.baseSectionsRenderBaseOptions(active, hidden)
+		promptOptions := s.buildSystemPromptOptions(active)
+		s.baseSystemPromptOptions.Store(promptOptions)
+		if rebuildBase {
+			sections := icodingagent.BeforeAgentStartRun{Options: *promptOptions}.BaseSections(active, hidden)
+			s.baseSystemSections = cloneSystemSections(sections)
+			s.baseSystemPrompt.Store(new(ai.GetCurrentSystemPrompt([]ai.Message{ai.SystemMessage{Sections: s.baseSystemSections}})))
+		}
+		s.toolRegistryMu.Unlock()
 	}
 	thinkingLevel := s.thinkingLevelForModelSwitch(m)
 	if len(options) > 0 && options[0].ThinkingLevel != "" {

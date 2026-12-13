@@ -20,7 +20,7 @@ Selection is layered; each layer narrows the one below it.
 
 ## Startup defaults
 
-`read`, `bash`, `edit`, `write`, `grep`, `find`, `codemode`, `web_search`, `todo`
+`read`, `bash`, `edit`, `write`, `grep`, `find`, `codemode`, `web_search`, `todo`, `goal`
 are active unless changed. Sessions that allow built-in tools also register the
 `background_task` control tool for tasks started with `run_in_background` (`vendor/github.com/MichaelKinsy/PiG/internal/codingagent/settings_default_tools.go`).
 `ls`, `powershell`, and `tool_search` are registered but start inactive.
@@ -46,8 +46,8 @@ are active unless changed. Sessions that allow built-in tools also register the
   the global list outright, while a project list of only modifiers appends to it.
   Global `["read","bash"]` plus project `["-read"]` starts `bash`.
 
-Extension tools register active and are not gated by `defaultTools`; this
-binary's compiled-in `goal` is present even under `[]`.
+Extension tools register active and are not gated by `defaultTools`. `goal` is a
+built-in extended tool, so an empty `defaultTools` list also removes it.
 
 ## Per-run flags
 
@@ -58,7 +58,7 @@ binary's compiled-in `goal` is present even under `[]`.
 | `--no-tools` / `-nt` | allowlist of nothing |
 | `--no-builtin-tools` / `-nbt` | built-ins off, extension and MCP tools stay |
 | `--no-mcp` | no MCP servers connect, so no MCP tools |
-| `--no-extensions` / `-ne` | extension tools gone; built-in extended tools (`todo`, `web_search`, `codemode`) and this binary's compiled-in `goal` survive |
+| `--no-extensions` / `-ne` | extension tools gone; built-in extended tools (`todo`, `web_search`, `codemode`, `goal`) survive |
 
 Rules that are easy to get wrong:
 

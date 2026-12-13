@@ -380,7 +380,7 @@ func TestSubagentRenderCallNamesTheChild(t *testing.T) {
 		t.Fatalf("named call card lost its name: %q", plain)
 	}
 	unnamed := subagentRenderCall(json.RawMessage(`{"name":"  ","description":"Inspect"}`), nil, extension.ToolRenderContext{})
-	if plain := widthx.StripAnsi(strings.Join(unnamed.Render(80), "\n")); !strings.HasPrefix(plain, "Agent  Inspect") {
+	if plain := widthx.StripAnsi(strings.Join(unnamed.Render(80), "\n")); !strings.HasPrefix(plain, "New Subagent  Inspect") {
 		t.Fatalf("unnamed call card lost its tool name: %q", plain)
 	}
 }

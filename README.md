@@ -101,7 +101,7 @@ load the worker tools.
   [over the Agent Client Protocol](docs/acp.md) as models in `/model` and roles, with imported
   multi-account rotation for Claude Code and Antigravity
 - **Recovery:** [provider-aware retries](docs/provider-recovery.md), quota-reset waits, and visible wait status
-- **Subagents:** `Agent` with fixed roles, Agent Hub, an [on-demand tree](docs/subagents.md#live-inspection),
+- **Subagents:** `new_subagent` with configurable roles, Agent Hub, an [on-demand tree](docs/subagents.md#live-inspection),
   and [explicit child outcomes](docs/subagents.md); `get_subagent_result` claims a running child once
   and delivers the exact full result when it finishes
 - **Guardrails:** [loop guard](docs/loop-guard.md) and [streaming rules](docs/streaming-rules.md)

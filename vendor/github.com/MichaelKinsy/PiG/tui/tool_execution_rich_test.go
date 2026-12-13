@@ -13,7 +13,7 @@ import (
 // is unfinished, the `Title: description` form, exit-code and duration meta, and
 // error states.
 func TestRichStatusLine(t *testing.T) {
-	for _, name := range []string{"bash", "read", "write", "edit", "grep", "find", "ls", "web_search", "codemode", "Agent", "custom_tool"} {
+	for _, name := range []string{"bash", "read", "write", "edit", "grep", "find", "ls", "web_search", "codemode", "new_subagent", "custom_tool"} {
 		t.Run(name, func(t *testing.T) {
 			c := NewToolExecutionComponent(name, "call", json.RawMessage(`{}`), ToolExecutionOptions{Rich: true}, nil, nil, "")
 			// A pending card animates from its creation, so the real regression is

@@ -288,7 +288,7 @@ func TestOutcomeSurvivesReload(t *testing.T) {
 // started, which is always a background child.
 func launchAgent(t *testing.T, m *Manager) Record {
 	t.Helper()
-	tool := Tool{Manager: m, ToolName: "Agent"}
+	tool := Tool{Manager: m, ToolName: "new_subagent"}
 	result, err := tool.Execute(context.Background(), "call", []byte(`{"prompt":"inspect","description":"Inspect code","role":"@task","tool":["read"]}`), nil)
 	if err != nil {
 		t.Fatal(err)

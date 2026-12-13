@@ -138,12 +138,13 @@ All `ompig-slim` docs live under `docs/` in `https://github.com/tmih06/ompig-sli
 - [features.md](features.md) — full feature overview
 - [custom-models.md](custom-models.md) — custom providers/endpoints (`models.json` / `models.yml`)
 - [model-roles.md](model-roles.md) — persistent roles (`@task`, `@smol`, `@slow`, `judge`, `compaction`) and fallback chains
+- [custom-agent-roles.md](custom-agent-roles.md) — role system prompts and subagent visibility
 - [account-routing.md](account-routing.md) — multi-account OAuth/API-key routing
 - [provider-recovery.md](provider-recovery.md) — retry and quota-wait recovery behavior
 - [model-discovery.md](model-discovery.md) — live catalog refresh and `--offline`
 - [remote-broker.md](remote-broker.md) — hosted credential and profile broker (`ompig-slim broker --help`)
 - [streaming-rules.md](streaming-rules.md) — bundled and custom streaming rules
-- [subagents.md](subagents.md) — enabling and configuring `Agent`, agent types, settings reference, child result contract
+- [subagents.md](subagents.md) — enabling and configuring `new_subagent`, agent types, settings reference, child result contract
 - [tool-selection.md](tool-selection.md) — `--tools`, `--exclude-tools`, MCP exposure interaction
 - [compaction.md](compaction.md) — transcript history and idle compaction settings
 - [goal.md](goal.md) — `/goal` autonomous mode contract

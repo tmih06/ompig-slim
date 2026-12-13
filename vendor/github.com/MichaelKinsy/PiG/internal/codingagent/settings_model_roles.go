@@ -96,6 +96,27 @@ func (sm *SettingsManager) SetModelRole(role, selector, scope string) error {
 	return sm.UpdateGlobal(update)
 }
 
+// SetModelRoleSubagent writes whether the root agent may spawn this role. The
+// bit lives on the role tag, so it survives independently of the role's model
+// assignment and can be layered between global and project settings.
+func (sm *SettingsManager) SetModelRoleSubagent(role string, enabled bool, scope string) error {
+	if !modelroles.ValidName(role) {
+		return fmt.Errorf("invalid role name %q", role)
+	}
+	update := func(s *Settings) {
+		if s.ModelTags == nil {
+			s.ModelTags = map[string]modelroles.Tag{}
+		}
+		tag := s.ModelTags[role]
+		tag.SetSubagent(enabled)
+		s.ModelTags[role] = tag
+	}
+	if scope == "project" {
+		return sm.UpdateProject(update)
+	}
+	return sm.UpdateGlobal(update)
+}
+
 // SetFallbackChain replaces one ordered chain. A non-nil empty chain disables
 // inherited fallbacks; nil removes this scope's key and restores inheritance.
 //

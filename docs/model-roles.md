@@ -23,9 +23,7 @@ a prompt section.
 
 ## Subagent roles and tools
 
-The `Agent` tool offers exactly three roles, and `Agent.role` must be one of
-them. Any other selector, including a configured role such as `@default` or a
-configured custom role, is rejected before a child starts.
+The `new_subagent` tool offers `@task`, `@smol`, and `@slow` by default:
 
 | Role | Purpose |
 |---|---|
@@ -33,11 +31,17 @@ configured custom role, is rejected before a child starts.
 | `@smol` | Research and codebase scout. Read, search, and report findings for a question. |
 | `@slow` | Heavy brainstorm, review, and analysis. Weigh design options and give a judgment. |
 
-The purposes guide role selection. The tool list still decides what the child
-may do. `Agent.tool` lists the tools available to
-the child, and both fields are required. Task-specific responsibilities belong
-in `prompt`. The schema enum, the tool description, and the execution check read
-one list, so the three cannot disagree.
+A role tag can change that visibility. `subagent: false` hides one of the
+built-in worker roles; `subagent: true` exposes a custom role. Press `Shift+S`
+on a Roles row in `/model` to toggle the bit, or edit `modelTags` directly.
+The schema enum, tool description, and execution check all read the same merged
+role configuration, so they cannot disagree.
+
+`new_subagent` accepts an optional `role`; when omitted it uses `@task` if
+visible, otherwise the first visible role. Any hidden or unknown role is
+rejected before a child starts. Its optional `tool` list
+narrows the child tool surface; omitting it uses the ordinary coding tools.
+Task-specific responsibilities belong in `prompt`.
 
 `@task`, `@smol`, and `@slow` have distinct built-in colors: `success`,
 `warning`, and `accent`. Role labels use those colors in the manager, the quick
@@ -45,17 +49,22 @@ picker, the subagent row, and the footer, so a label says which role you picked
 even when two roles resolve to one model. A `modelTags` color for the role
 overrides the built-in one.
 
-Subagent roles are a fixed policy and do not follow the configured model roles.
-The role resolves through the global role settings, so `task`, `smol`, and `slow`
-are assigned in `/model` like any other role, and an unassigned `@task` inherits
-`@default`. Workflows, mentions, resumes, and the shared spawn path keep their
-existing model handling. An `Agent` resume call still requires one of the three
-roles as its argument, but the child keeps its recorded model.
+Subagent roles resolve through the global/project role settings, so `task`,
+`smol`, `slow`, and visible custom roles are assigned in `/model` like any other
+role, and an unassigned `@task` inherits `@default`. Mentions, resumes, and the
+shared spawn path keep their existing model handling. A `new_subagent` resume
+call still requires a visible role as its argument, but the child keeps its
+recorded model.
 
-The role selects inference only. The tool list selects the child tool surface.
-Nested delegation remains controlled by the parent agent's `allowed_subagents`
-configuration. The anonymous `Agent` invocation uses the `agent` capability, so a
-parent that restricts delegation must list `agent` or `all` to permit it.
+A role can also bind a custom system prompt through `modelTags.<role>.systemPrompt`.
+The root session uses it after switching to that role, and a child spawned in
+that role uses it too. See [custom agent roles](custom-agent-roles.md).
+
+The role selects inference and prompt identity. The tool list selects the child
+tool surface. Nested delegation remains controlled by the parent agent's
+`allowed_subagents` configuration. The anonymous `new_subagent` invocation uses
+the `agent` capability, so a parent that restricts delegation must list `agent`
+or `all` to permit it.
 
 ## Fullscreen manager
 
@@ -84,6 +93,7 @@ In Roles:
 | t | Open the inline effort selector |
 | @ | In an assignment browser, swap the model list for `@role` rows |
 | c | Toggle a chat role in Ctrl+P cycling |
+| Shift+S | Toggle whether the highlighted role is visible to `new_subagent` |
 | k | Edit the highlighted model's compaction threshold |
 | Escape | Back out of the current strip, assignment, search, or overlay |
 
@@ -185,11 +195,18 @@ in `.pi/settings.json`, unless an agent directory override is supplied.
   "modelRoles": {
     "default": "openai/gpt-4o",
     "review": "openai/gpt-4o:high",
+    "research": "openai/gpt-4o:high",
     "fast": "openai/gpt-4o-mini:off",
     "task": "@default"
   },
   "modelTags": {
-    "review": { "name": "Reviewer", "color": "accent" }
+    "review": { "name": "Reviewer", "color": "accent" },
+    "research": {
+      "name": "Research",
+      "color": "accent",
+      "subagent": true,
+      "systemPrompt": "~/.pi/agent/prompts/research-system.md"
+    }
   },
   "cycleOrder": ["fast", "default", "review"],
   "modelRoleStorage": "global",
@@ -238,7 +255,7 @@ routing parsing. Explicit upstreams are carried through requests, refresh, sessi
 audit, and resume; unsupported direct providers reject routing rather than ignore it.
 
 Project role entries overlay global entries independently. Tag properties merge
-individually, including explicit `hidden: false`. An empty `cycleOrder` disables
+individually, including explicit `hidden: false` and `subagent: false`. An empty `cycleOrder` disables
 role cycling; absent order uses the built-in default. Model changes record the
 logical role, so fallback, cycling, branching, and resume do not infer it from a
 physical model shared by multiple roles.

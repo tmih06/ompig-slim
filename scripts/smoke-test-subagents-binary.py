@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise native subagent sessions and QuickJS workflows through a local model."""
+"""Exercise native subagent sessions and codemode subagent orchestration through a local model."""
 import http.server
 import json
 import os
@@ -34,7 +34,7 @@ class ModelServer(http.server.BaseHTTPRequestHandler):
             with cls.lock:
                 if not any(m["role"] == "assistant" for m in messages):
                     cls.children += 1
-            if "Agent" in offered:
+            if "new_subagent" in offered:
                 cls.failure = "child inherited recursive delegation without an allowlist"
             if "StructuredOutput" in offered:
                 if any(m["role"] == "tool" for m in messages):
@@ -46,19 +46,19 @@ class ModelServer(http.server.BaseHTTPRequestHandler):
             else:
                 delta, reason = {"role": "assistant", "content": "CHILD_SESSION_OK"}, "stop"
         else:
-            if not {"Agent", "get_subagent_result", "steer_subagent", "SubagentWorkflow"} <= offered:
+            if not {"new_subagent", "get_subagent_result", "steer_subagent", "codemode"} <= offered:
                 cls.failure = "built-in subagent tools are missing: " + repr(offered)
-            agent = next((t for t in body.get("tools", []) if t["function"]["name"] == "Agent"), None)
+            agent = next((t for t in body.get("tools", []) if t["function"]["name"] == "new_subagent"), None)
             properties = (agent or {}).get("function", {}).get("parameters", {}).get("properties", {})
             roles = properties.get("role", {}).get("enum")
             offered_roles = ["@task", "@smol", "@slow"]
             if roles != offered_roles:
-                cls.failure = "Agent must offer exactly the three roles: " + repr(roles)
+                cls.failure = "new_subagent must offer exactly the three default roles: " + repr(roles)
             description = (agent or {}).get("function", {}).get("description", "")
             guidance = {line.split(". ", 1)[0]: line.split(". ", 1)[1] for line in description.splitlines() if line.startswith("- @") and ". " in line}
             for role in offered_roles:
                 if len(guidance.get("- " + role, "")) < 20:
-                    cls.failure = f"Agent description omits {role} purpose guidance: " + description
+                    cls.failure = f"new_subagent description omits {role} purpose guidance: " + description
             with cls.lock:
                 stage = cls.stage
                 cls.stage += 1
@@ -71,7 +71,7 @@ class ModelServer(http.server.BaseHTTPRequestHandler):
             elif stage == 1:
                 if "RPC_BRIDGE_OK" not in str(last):
                     cls.failure = "cross-extension RPC failed: " + str(last)
-                delta, reason = self.tool("Agent", {"prompt": "Return CHILD_SESSION_OK", "description": "Native background proof", "role": "@task", "tool": ["read"]})
+                delta, reason = self.tool("new_subagent", {"prompt": "Return CHILD_SESSION_OK", "description": "Native background proof", "role": "@task", "tool": ["read"]})
             elif stage == 2:
                 match = re.search(r"agent_[a-z0-9]{6,}", str(last))
                 if not match:
@@ -85,7 +85,8 @@ class ModelServer(http.server.BaseHTTPRequestHandler):
                 # returns immediately with a pending receipt and the exact
                 # result arrives as a completion notification instead.
                 if "CHILD_SESSION_OK" in everything:
-                    delta, reason = self.tool("SubagentWorkflow", {"script": "export const meta={name:'smoke',description:'Native workflow proof'}; const result=await pipeline(args,item=>agent(item,{schema:{type:'object',properties:{answer:{type:'string'}},required:['answer']}})); return result;", "args": ["one", "two"]})
+                    script = "const [one,two] = await Promise.all([tools.new_subagent({prompt:'one',description:'Codemode branch one',role:'@task',run_in_background:false}),tools.new_subagent({prompt:'two',description:'Codemode branch two',role:'@task',run_in_background:false})]); return one + '\\n' + two;"
+                    delta, reason = self.tool("codemode", {"code": script})
                 elif "<task-id>" + cls.agent_id in everything:
                     # The demanded delivery arrived without the sentinel: the
                     # child finished with a different or failed result.
@@ -98,24 +99,10 @@ class ModelServer(http.server.BaseHTTPRequestHandler):
                     cls.failure = "background result missing: " + str(last)
                     delta, reason = {"role": "assistant", "content": "SUBAGENTS_FAILED"}, "stop"
             elif stage == 4:
-                match = re.search(r"wf_[a-z0-9]+", str(last))
-                if not match:
-                    cls.failure = "workflow did not return run id: " + str(last)
-                    delta, reason = {"role": "assistant", "content": "SUBAGENTS_FAILED"}, "stop"
+                if str(last).count("CHILD_SESSION_OK") >= 2:
+                    delta, reason = self.tool("new_subagent", {"prompt": "Rejected role proof", "description": "Rejected role proof", "role": "@default", "tool": ["read"]})
                 else:
-                    cls.wf_id = match[0]
-                    delta, reason = self.tool("get_subagent_result", {"agent_id": match[0], "wait": True})
-            elif stage == 5:
-                if "STRUCTURED_CHILD_OK" in everything:
-                    delta, reason = self.tool("Agent", {"prompt": "Rejected role proof", "description": "Rejected role proof", "role": "@default", "tool": ["read"]})
-                elif "<task-id>" + cls.wf_id in everything:
-                    cls.failure = "structured workflow result missing: " + str(last)
-                    delta, reason = {"role": "assistant", "content": "SUBAGENTS_FAILED"}, "stop"
-                elif "pending" in str(last):
-                    delta, reason = {"role": "assistant", "content": "awaiting workflow result"}, "stop"
-                    wait = True
-                else:
-                    cls.failure = "structured workflow result missing: " + str(last)
+                    cls.failure = "codemode orchestration result missing: " + str(last)
                     delta, reason = {"role": "assistant", "content": "SUBAGENTS_FAILED"}, "stop"
             else:
                 if "expected one of" not in str(last) or any(role not in str(last) for role in offered_roles) or "agent_" in str(last):
@@ -169,7 +156,7 @@ class BudgetServer(http.server.BaseHTTPRequestHandler):
             last = str(results[-1].get("content", "")) if results else ""
             everything = "\n".join(str(m.get("content", "")) for m in messages)
             if not results:
-                delta, reason = self.tool("Agent", {"prompt": "EXHAUST_TURNS", "description": "Budget exhaustion proof", "role": "@task", "tool": ["read"]})
+                delta, reason = self.tool("new_subagent", {"prompt": "EXHAUST_TURNS", "description": "Budget exhaustion proof", "role": "@task", "tool": ["read"]})
             elif "subagent_outcome: exhausted" in everything:
                 delta, reason = {"role": "assistant", "content": "BUDGET_RUNTIME_OK"}, "stop"
             elif "subagent_outcome:" in everything:
@@ -240,12 +227,12 @@ def main():
             env = {k: v for k, v in os.environ.items() if not k.endswith(("_API_KEY", "_AUTH_TOKEN", "_OAUTH_TOKEN"))}
             env.update(HOME=str(root), PIG_HOME=str(root / "library"), OMPIG_SLIM_CODING_AGENT_DIR=str(agent_dir), PI_OFFLINE="1", PI_TELEMETRY="0", PI_SKIP_VERSION_CHECK="1")
             result = subprocess.run([str(binary), "--provider", "subagent-smoke", "--model", "subagent-smoke", "--extension", str(extension), "--print", "--offline", "--no-context-files", "--no-skills", "--no-prompt-templates", "--no-themes", "Exercise native subagents."], cwd=root, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
-            if result.returncode or ModelServer.failure or "SUBAGENT_RUNTIME_OK" not in result.stdout or ModelServer.children != 3 or ModelServer.structured_retries != 2:
+            if result.returncode or ModelServer.failure or "SUBAGENT_RUNTIME_OK" not in result.stdout or ModelServer.children != 3 or ModelServer.structured_retries != 0:
                 raise RuntimeError(f"exit={result.returncode}, children={ModelServer.children}: {ModelServer.failure}\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}")
             sessions = list(agent_dir.glob("sessions/**/subagents/**/*.jsonl"))
             if len(sessions) != 3:
                 raise RuntimeError(f"expected three persisted child sessions, found {sessions}")
-            print("extension RPC, native background child, isolated delegation, schema correction, QuickJS pipeline, and persisted sessions: OK")
+            print("extension RPC, native background child, isolated delegation, codemode fan-in, and persisted sessions: OK")
         finally:
             server.shutdown()
             server.server_close()

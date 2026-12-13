@@ -76,7 +76,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             delta, reason = {"role": "assistant", "content": "WARM_HISTORY_READY " + "older fixture text " * 300}, "stop"
         elif cls.phase == 0:
             cls.phase = 1
-            delta, reason = self.tool("Agent", {"prompt": "Hold until released, then return the fixture result.",
+            delta, reason = self.tool("new_subagent", {"prompt": "Hold until released, then return the fixture result.",
                 "description": "Background result proof", "role": "@task", "tool": ["read"],
                 "name": "result-worker"})
         elif cls.phase == 1:
