@@ -316,12 +316,7 @@ func (m *Manager) Cancel(id string) (Snapshot, error) {
 	return s, nil
 }
 
-func (m *Manager) WorkOutstanding() bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if len(m.notificationQueue) > 0 || m.notificationTimer != nil || m.notificationInFlight > 0 {
-		return true
-	}
+func (m *Manager) hasRunningLocked() bool {
 	for _, t := range m.tasks {
 		if t.status == StatusRunning {
 			return true
@@ -330,16 +325,26 @@ func (m *Manager) WorkOutstanding() bool {
 	return false
 }
 
+// HasRunning reports whether any task is still executing.
+func (m *Manager) HasRunning() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.hasRunningLocked()
+}
+
+func (m *Manager) WorkOutstanding() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.notificationQueue) > 0 || m.notificationTimer != nil || m.notificationInFlight > 0 {
+		return true
+	}
+	return m.hasRunningLocked()
+}
+
 func (m *Manager) WaitForQuiescence(ctx context.Context) error {
 	for {
 		m.mu.Lock()
-		outstanding := len(m.notificationQueue) > 0 || m.notificationTimer != nil || m.notificationInFlight > 0
-		for _, t := range m.tasks {
-			if t.status == StatusRunning {
-				outstanding = true
-				break
-			}
-		}
+		outstanding := len(m.notificationQueue) > 0 || m.notificationTimer != nil || m.notificationInFlight > 0 || m.hasRunningLocked()
 		changed := m.changed
 		m.mu.Unlock()
 		if !outstanding {

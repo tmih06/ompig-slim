@@ -165,15 +165,39 @@ func TestBackgroundJobHubShowsDetailsAndCancelsRunningJob(t *testing.T) {
 	t.Fatalf("running job was not cancelled")
 }
 
-func TestBackgroundJobSpinnerAdvancesOncePerRefresh(t *testing.T) {
+func TestWorkTreeSpinnerUsesLoaderCadence(t *testing.T) {
 	first := backgroundJobSpinnerAt(24_000)
-	second := backgroundJobSpinnerAt(25_000)
-	third := backgroundJobSpinnerAt(26_000)
+	second := backgroundJobSpinnerAt(24_080)
+	third := backgroundJobSpinnerAt(24_160)
 	if first == second || second == third {
-		t.Fatalf("one-second tree refreshes do not advance the job spinner: %q %q %q", first, second, third)
+		t.Fatalf("loader-cadence tree frames do not advance the job spinner: %q %q %q", first, second, third)
 	}
-	if backgroundJobSpinnerAt(24_100) != first {
-		t.Fatal("job spinner should not require subsecond repaints")
+	if backgroundJobSpinnerAt(24_079) != first {
+		t.Fatal("job spinner advanced before one loader interval elapsed")
+	}
+}
+
+func TestBackgroundJobsActiveTracksRunningJobs(t *testing.T) {
+	m, _, jobs := backgroundTreeFixture(t)
+	if m.backgroundJobsActive() {
+		t.Fatal("background jobs active before any job started")
+	}
+	runningID := startBlockingBackgroundJob(t, jobs, "sleep 60")
+	if !m.backgroundJobsActive() {
+		t.Fatal("background jobs inactive while a job is running")
+	}
+	if _, err := jobs.Cancel(runningID); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if !jobs.HasRunning() {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if m.backgroundJobsActive() {
+		t.Fatal("background jobs active after the running job cancelled")
 	}
 }
 
