@@ -105,14 +105,21 @@ class BenchmarkTests(unittest.TestCase):
                 messages += [{"role": "assistant", "content": text},
                              {"role": "user", "content": [{"type": "text", "text": "BENCH_TURN=1 task"}]},
                              {"role": "user", "content": [{"type": "text", "text": "Selected provider: bench"}]}]
+                (root / "proof.txt").write_text("proof-start")
+                tool = self.request(server, messages)[0]["choices"][0]["delta"]["tool_calls"][0]
+                self.assertEqual(tool["function"]["name"], "read")
+                self.assertEqual(json.loads(tool["function"]["arguments"])["path"], "proof.txt")
+                messages += [{"role": "assistant", "tool_calls": [tool]},
+                             {"role": "tool", "content": "proof-start"}]
                 tool = self.request(server, messages)[0]["choices"][0]["delta"]["tool_calls"][0]
                 self.assertEqual(tool["function"]["name"], "write")
+                self.assertEqual(json.loads(tool["function"]["arguments"])["content"], "proof-1")
                 (root / "proof.txt").write_text("proof-1")
                 messages += [{"role": "assistant", "tool_calls": [tool]},
                              {"role": "tool", "content": "File written successfully"}]
                 self.request(server, messages)
                 self.assertEqual(server.completed, [0, 1])
-                self.assertEqual(server.requests, 4)
+                self.assertEqual(server.requests, 5)
                 self.assertFalse(server.failures)
                 with self.assertRaises(http.client.RemoteDisconnected):
                     self.request(server, [{"role": "user", "content": "BENCH_TURN=2 task"}])
