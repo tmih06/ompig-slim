@@ -19,6 +19,7 @@ CALLS = [
     ("find", {"path": "repo/src", "pattern": "*.ts", "limit": 1}),
     ("find", {"path": "repo/src", "pattern": "*.ts", "limit": 0}),
     ("ls", {"path": "repo/src", "limit": 0}),
+    ("read", {"path": "mixed.txt"}),
     ("edit", {"path": "mixed.txt", "edits": [{"oldText": "before", "newText": "after"}]}),
 ]
 
@@ -86,7 +87,7 @@ def exercise(binary, root, port):
         env[key] = str(agent)
     result = subprocess.run(
         [str(binary), "-p", "Run the parity fixture calls.", "--no-extensions", "--no-context-files",
-         "--no-skills", "--offline", "--tools", "grep,find,ls,edit", "--model", "parity-fixture/parity-fixture"],
+         "--no-skills", "--offline", "--tools", "grep,find,ls,read,edit", "--model", "parity-fixture/parity-fixture"],
         cwd=root, env=env, capture_output=True, text=True, timeout=30, check=False)
     if result.returncode != 0 or "PARITY_FILES_DONE" not in result.stdout:
         raise SystemExit(f"CLI exit {result.returncode}\n{result.stdout}\n{result.stderr}")
@@ -119,7 +120,7 @@ def main():
                     "find exact limit without truncation notice": out[3][1] == "main.ts" and not out[3][2],
                     "find limit zero clamped to one": out[4][1] == "main.ts" and not out[4][2],
                     "ls limit zero clamped to one": out[5][1] == "main.ts" and not out[5][2],
-                    "edit preserves untouched line endings": (root / "mixed.txt").read_bytes() == b"one\r\nafter\ntwo\r\n" and not out[6][2],
+                    "edit preserves untouched line endings": (root / "mixed.txt").read_bytes() == b"one\r\nafter\ntwo\r\n" and not out[7][2],
                 }
                 for title, passed in checks.items():
                     print(f"{'PASS' if passed else 'FAIL'} {title}")

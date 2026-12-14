@@ -97,8 +97,8 @@ class Fixture(http.server.BaseHTTPRequestHandler):
                 name = "codemode"
                 args = {"code": 'await tools.write({path: "nested.go", content: \'package main\\nimport "io/ioutil"\\n\'});'}
             elif cls.scenario == "removal":
-                name = "edit"
-                args = {"path": "old.go", "edits": [{"oldText": '"io/ioutil"', "newText": '"io"'}]}
+                name = "codemode"
+                args = {"code": 'await tools.read({path: "old.go"}); await tools.edit({path: "old.go", edits: [{oldText: \'"io/ioutil"\', newText: \'"io"\'}]});'}
             else:
                 name, args = "write", {"path": "first.go", "content": 'package main\nimport "io/ioutil"\n'}
         elif stage == 1 and cls.scenario in ("builtin", "custom"):

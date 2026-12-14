@@ -3,9 +3,11 @@ package tools
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"math"
 	"os"
@@ -243,11 +245,12 @@ func (t *ReadTool) Execute(ctx context.Context, _ string, rawParams json.RawMess
 	if result, isDir := t.readDirectory(path, p); isDir {
 		return result, nil
 	}
+	digest := sha256.New()
 	var result agent.AgentToolResult
 	if t.Operations == nil {
-		result, err = t.readLocalFileResult(ctx, p, path)
+		result, err = t.readLocalFileResult(ctx, p, path, digest)
 	} else {
-		result, err = t.readOperationsResult(ctx, p, path, t.Operations)
+		result, err = t.readOperationsResult(ctx, p, path, t.Operations, digest)
 	}
 	if err != nil {
 		return agent.AgentToolResult{Content: []ai.ToolResultMessageContent{ai.TextContent{Text: err.Error()}}, Details: map[string]any{}, IsError: true, Thrown: true}, nil
@@ -256,11 +259,14 @@ func (t *ReadTool) Execute(ctx context.Context, _ string, rawParams json.RawMess
 		return agent.AgentToolResult{Content: []ai.ToolResultMessageContent{ai.TextContent{Text: "Operation aborted"}}, Details: map[string]any{}, IsError: true, Thrown: true}, nil
 	}
 	result.StructuredContent = readStructuredContent(result.Content)
+	var revision [sha256.Size]byte
+	copy(revision[:], digest.Sum(nil))
+	rememberFileRevision(ctx, path, revision)
 	return result, nil
 }
 
 // readOperationsResult applies access and image detection before choosing a stream or whole-file read.
-func (t *ReadTool) readOperationsResult(ctx context.Context, p readParams, path string, ops *ReadOperations) (agent.AgentToolResult, error) {
+func (t *ReadTool) readOperationsResult(ctx context.Context, p readParams, path string, ops *ReadOperations, digest hash.Hash) (agent.AgentToolResult, error) {
 	if err := ops.Access(path); err != nil {
 		return agent.AgentToolResult{}, errors.New(NodeFSError(err, "access", path))
 	}
@@ -276,6 +282,7 @@ func (t *ReadTool) readOperationsResult(ctx context.Context, p readParams, path 
 		if err != nil {
 			return agent.AgentToolResult{}, errors.New(NodeFSError(err, "read", ""))
 		}
+		_, _ = digest.Write(data)
 		return t.readImage(ctx, data, mime), nil
 	}
 	if ops.CreateReadStream != nil && streamableReadRange(p) {
@@ -284,17 +291,21 @@ func (t *ReadTool) readOperationsResult(ctx context.Context, p readParams, path 
 			return agent.AgentToolResult{}, errors.New(NodeFSError(err, "read", ""))
 		}
 		defer func() { _ = reader.Close() }()
-		return readTextStream(ctx, p, reader)
+		return readTextStream(ctx, p, struct {
+			io.Reader
+			io.Closer
+		}{Reader: io.TeeReader(reader, digest), Closer: reader})
 	}
 	data, err := ops.ReadFile(path)
 	if err != nil {
 		return agent.AgentToolResult{}, errors.New(NodeFSError(err, "read", ""))
 	}
+	_, _ = digest.Write(data)
 	return readTextResult(p, data)
 }
 
 // readLocalFileResult detects images from one open file and streams text from that same handle.
-func (t *ReadTool) readLocalFileResult(ctx context.Context, p readParams, path string) (agent.AgentToolResult, error) {
+func (t *ReadTool) readLocalFileResult(ctx context.Context, p readParams, path string, digest hash.Hash) (agent.AgentToolResult, error) {
 	f, err := nodefs.OpenFile(path, os.O_RDONLY, 0)
 	if err != nil {
 		return agent.AgentToolResult{}, errors.New(NodeFSError(err, "access", path))
@@ -310,7 +321,7 @@ func (t *ReadTool) readLocalFileResult(ctx context.Context, p readParams, path s
 	stream := struct {
 		io.Reader
 		io.Closer
-	}{Reader: io.MultiReader(bytes.NewReader(prefix), f), Closer: f}
+	}{Reader: io.TeeReader(io.MultiReader(bytes.NewReader(prefix), f), digest), Closer: f}
 	if mime != "" {
 		data, err := io.ReadAll(stream)
 		if err != nil {

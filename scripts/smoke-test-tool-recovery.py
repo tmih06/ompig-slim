@@ -29,6 +29,7 @@ STAGES = [
     (call("grep", pattern='call("', path="source.go"), ["regex parse error", "literal"], []),
     (call("grep", pattern='call("', path="source.go", literal=True), ["source.go:3:", "source.go:6:"], []),
     (script('text(await tools.grep({pattern: "func (alpha|beta)", path: "source.go"}));'), ["func alpha", "func beta"], []),
+    (call("read", path="source.go"), ["package demo"], []),
     (call("edit", path="source.go", edits=[{"oldText": "package demo", "newText": "package changed"}, {"oldText": 'func alpha() {\n  missing()\n}', "newText": "replacement"}]), ["edits[1]", "source.go:2", "candidate"], []),
     (script('await tools.edit({path: "source.go", edits: [{oldText: \'call("old")\', newText: "replacement"}]});'), ["occurrences", "source.go:3", "source.go:6"], []),
     (call("edit", path="source.go", edits=[{"oldText": "func alpha() {", "newText": "replacement"}, {"oldText": "alpha()", "newText": "other"}]), ["edits[0]", "edits[1]", "overlap"], []),
@@ -66,9 +67,9 @@ class ModelServer(http.server.BaseHTTPRequestHandler):
                     assert phrase.lower() in text.lower(), f"stage {cls.stage - 1} missing {phrase!r}: {text}"
                 for phrase in forbidden:
                     assert phrase not in text, f"stage {cls.stage - 1} misleading {phrase!r}: {text}"
-                if 8 <= cls.stage <= 11:
+                if 9 <= cls.stage <= 12:
                     assert (cls.root / "source.go").read_bytes() == SOURCE, "rejected edit changed file bytes"
-                if cls.stage == 12:
+                if cls.stage == 13:
                     assert (cls.root / "source.go").read_bytes() == SOURCE.replace(b'  call("old")', b'  call("new")', 1), "corrected edit differs"
         except (AssertionError, KeyError, StopIteration) as error:
             cls.failure = str(error)

@@ -53,6 +53,21 @@ esac
 	if err := os.WriteFile(path, []byte("same result\nsame result\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	// Every scripted mutation fixture first reads the file, matching the tool
+	// contract the runtime now enforces. The extra request is stripped before
+	// returning so the tests index only their own turns.
+	usesMutation := false
+	for _, turn := range turns {
+		for _, call := range turn {
+			if call.name == "edit" || call.name == "write" || call.name == "codemode" {
+				usesMutation = true
+			}
+		}
+	}
+	scriptedTurns := turns
+	if usesMutation {
+		scriptedTurns = append([][]fixtureCall{{{"read", `{"path":"fixture.txt"}`}}}, turns...)
+	}
 	var mu sync.Mutex
 	var requests []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -67,9 +82,9 @@ esac
 		n := len(requests)
 		mu.Unlock()
 		w.Header().Set("Content-Type", "text/event-stream")
-		if n <= len(turns) {
+		if n <= len(scriptedTurns) {
 			var calls []any
-			for i, call := range turns[n-1] {
+			for i, call := range scriptedTurns[n-1] {
 				calls = append(calls, map[string]any{
 					"index": i, "id": fmt.Sprintf("call_%d_%d", n, i), "type": "function",
 					"function": map[string]any{"name": call.name, "arguments": call.args},
@@ -127,8 +142,8 @@ esac
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(requests) != len(turns)+1 {
-		t.Fatalf("got %d requests, want %d", len(requests), len(turns)+1)
+	if len(requests) != len(scriptedTurns)+1 {
+		t.Fatalf("got %d requests, want %d", len(requests), len(scriptedTurns)+1)
 	}
 	file := session.Inner().GetSessionFile()
 	if file == nil {
@@ -141,6 +156,9 @@ esac
 	content, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if usesMutation {
+		requests = requests[1:]
 	}
 	return requests, string(log), string(content)
 }

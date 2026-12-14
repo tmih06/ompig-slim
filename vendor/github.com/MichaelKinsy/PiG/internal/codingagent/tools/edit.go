@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -61,6 +62,7 @@ func (t *EditTool) Schema() ai.ToolSchema {
 		ConstrainedSampling: strictToolSampling(),
 		PromptGuidelines: []string{
 			"Use edit for targeted changes. Batch changes to one file in a single call.",
+			"Read the file in this session before editing it. If it changed since that read, read it again.",
 			"Each edits[].oldText must exactly and uniquely match the original file. Keep matches short and non-overlapping; merge nearby changes without including large unchanged regions.",
 		},
 	}, `{"type":"object","required":["path","edits"],"properties":{
@@ -304,6 +306,9 @@ func (t *EditTool) editLocked(ctx context.Context, absPath string, p editParams)
 	if aborted() {
 		return editError("Operation aborted")
 	}
+	if comparison := compareFileRevision(ctx, absPath, data); comparison != fileRevisionFresh {
+		return editError(fileRevisionError("edit", p.Path, comparison))
+	}
 	var decoder utf8stream.Decoder
 	bom, content := text.SplitBom(decoder.Decode(data, false))
 	normalized := normalizeToLF(content)
@@ -325,6 +330,7 @@ func (t *EditTool) editLocked(ctx context.Context, absPath string, p editParams)
 	if err := ops.WriteFile(absPath, final); err != nil {
 		return editError(NodeFSError(err, "open", absPath))
 	}
+	rememberFileRevision(ctx, absPath, sha256.Sum256([]byte(final)))
 	if aborted() {
 		return editError("Operation aborted")
 	}

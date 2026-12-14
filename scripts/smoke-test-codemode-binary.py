@@ -96,6 +96,9 @@ def main():
                     settings["codemode"] = {"mode": "only", "inlineBudget": 0}
                 (agent / "settings.json").write_text(json.dumps(settings))
                 ModelServer.stage, ModelServer.nested, ModelServer.failure, ModelServer.only_mode = 0, nested, "", only_mode
+                proof = root / "codemode-proof.txt"
+                if proof.exists():
+                    proof.unlink()
                 command = [str(binary), "--provider", "codemode-smoke", "--model", "codemode-smoke", *flags, "--print", "--no-session", "--offline", "--no-context-files", "--no-skills", "--no-prompt-templates", "--no-themes", "Exercise the compiled codemode runtime."]
                 result = subprocess.run(command, cwd=root, env=env, stdin=subprocess.DEVNULL, text=True, capture_output=True, timeout=30)
                 if result.returncode or ModelServer.failure or "CODEMODE_RUNTIME_OK" not in result.stdout:

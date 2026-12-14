@@ -19,6 +19,10 @@ def solution(task, relative):
     return (TASKS_ROOT / task / "solution" / relative).read_text()
 
 
+def read_action(path):
+    return {"name": "read", "args": {"path": path}}
+
+
 def write_action(path, content):
     return {"name": "write", "args": {"path": path, "content": content}}
 
@@ -32,6 +36,8 @@ def solution_overlay_actions(task_id):
     actions = []
     for path in sorted(item for item in solution_root.rglob("*") if item.is_file()):
         relative = path.relative_to(solution_root).as_posix()
+        if (TASKS_ROOT / task_id / "workspace" / relative).exists():
+            actions.append(read_action(relative))
         actions.append(write_action(relative, path.read_text()))
     return actions
 
@@ -47,6 +53,7 @@ def hard_task_actions(instruction):
 def task_actions(instruction):
     if instruction.startswith("Repair the failing calculator"):
         return "repair-python-calc", [
+            read_action("calc.py"),
             write_action("calc.py", solution("repair-python-calc", "calc.py")),
             bash_action("python3 -m unittest test_calc_public.py"),
             write_action("verification.json", solution("repair-python-calc", "verification.json")),
@@ -59,18 +66,21 @@ def task_actions(instruction):
         ]
     if instruction.startswith("Find and repair the pricing defect"):
         return "multi-file-pricing-bug", [
+            read_action("shopcart/pricing.py"),
             write_action("shopcart/pricing.py", solution("multi-file-pricing-bug", "shopcart/pricing.py")),
             bash_action("python3 -m unittest test_pricing_public.py"),
             write_action("verification.json", solution("multi-file-pricing-bug", "verification.json")),
         ]
     if instruction.startswith("Recover the failing worker service"):
         return "incident-config-recovery", [
+            read_action("config.json"),
             write_action("config.json", solution("incident-config-recovery", "config.json")),
             bash_action("python3 service.py --once"),
             write_action("verification.json", solution("incident-config-recovery", "verification.json")),
         ]
     if instruction.startswith("Make the targeted configuration change"):
         return "protected-config-edit", [
+            read_action("worker.ini"),
             write_action("worker.ini", solution("protected-config-edit", "worker.ini")),
             bash_action("python3 validate_config.py"),
             write_action("verification.json", solution("protected-config-edit", "verification.json")),
@@ -96,6 +106,7 @@ def task_actions(instruction):
         ]
     if instruction.startswith("Recover the failing cache service"):
         return "cache-recovery-repair", [
+            read_action("cache/manifest.txt"),
             write_action("cache/manifest.txt", solution("cache-recovery-repair", "cache/manifest.txt")),
             bash_action("python3 service.py --once"),
             write_action("verification.json", solution("cache-recovery-repair", "verification.json")),
@@ -107,8 +118,11 @@ def task_actions(instruction):
         ]
     if instruction.startswith("Refactor the name pipeline"):
         return "pipeline-refactor", [
+            read_action("pipeline/normalize.py"),
             write_action("pipeline/normalize.py", solution("pipeline-refactor", "pipeline/normalize.py")),
+            read_action("pipeline/ingest.py"),
             write_action("pipeline/ingest.py", solution("pipeline-refactor", "pipeline/ingest.py")),
+            read_action("pipeline/report.py"),
             write_action("pipeline/report.py", solution("pipeline-refactor", "pipeline/report.py")),
             bash_action("python3 -m unittest test_pipeline_public.py"),
             write_action("verification.json", solution("pipeline-refactor", "verification.json")),
