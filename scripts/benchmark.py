@@ -62,24 +62,36 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             operation = turn % 3
             expected = ("def fixture_", f"proof-{turn}", "BENCH_SHELL_OK")[operation]
             if tools:
-                if operation == 1:
-                    if (self.server.project / "proof.txt").read_text() != expected:
-                        raise AssertionError(f"turn {turn}: write contents differ")
-                elif expected not in str(tools[-1]["content"]):
-                    raise AssertionError(f"turn {turn}: missing tool proof {expected}")
-                chunks = [{"role": "assistant"}]
-                text = f"BENCH_OK_{turn}\n" + self.server.answer
-                chunks += [{"content": text[i:i + 128]} for i in range(0, len(text), 128)]
-                reason = "stop"
-                self.server.completed.append(turn)
+                if operation == 1 and len(tools) == 1:
+                    if "proof-" not in str(tools[-1]["content"]):
+                        raise AssertionError(f"turn {turn}: proof read did not precede write")
+                    args = {"path": "proof.txt", "content": f"proof-{turn}"}
+                    chunks = [{"role": "assistant", "tool_calls": [{"index": 0,
+                               "id": f"call_{turn}_write", "type": "function",
+                               "function": {"name": "write", "arguments": json.dumps(args)}}]}]
+                    reason = "tool_calls"
+                else:
+                    if operation == 1:
+                        if len(tools) != 2:
+                            raise AssertionError(f"turn {turn}: write completed without its read")
+                        if (self.server.project / "proof.txt").read_text() != expected:
+                            raise AssertionError(f"turn {turn}: write contents differ")
+                    elif expected not in str(tools[-1]["content"]):
+                        raise AssertionError(f"turn {turn}: missing tool proof {expected}")
+                    chunks = [{"role": "assistant"}]
+                    text = f"BENCH_OK_{turn}\n" + self.server.answer
+                    chunks += [{"content": text[i:i + 128]} for i in range(0, len(text), 128)]
+                    reason = "stop"
+                    self.server.completed.append(turn)
             else:
                 offered = {t["function"]["name"] for t in body.get("tools", [])}
-                name = ("read", "write", "bash")[operation]
+                name, args = (
+                    ("read", {"path": f"src/file_{turn % 100:03}.py"}),
+                    ("read", {"path": "proof.txt"}),
+                    ("bash", {"command": "printf BENCH_SHELL_OK"}),
+                )[operation]
                 if name not in offered:
                     raise AssertionError(f"{name} not offered: {offered}")
-                args = ({"path": f"src/file_{turn % 100:03}.py"},
-                        {"path": "proof.txt", "content": f"proof-{turn}"},
-                        {"command": "printf BENCH_SHELL_OK"})[operation]
                 chunks = [{"role": "assistant", "tool_calls": [{"index": 0,
                            "id": f"call_{turn}", "type": "function",
                            "function": {"name": name, "arguments": json.dumps(args)}}]}]
@@ -345,6 +357,7 @@ def prepare(root, port, answer_bytes):
     for index in range(100):
         (project / "src" / f"file_{index:03}.py").write_text(
             "".join(f"def fixture_{index}_{line}(): return {line}\n" for line in range(256)))
+    (project / "proof.txt").write_text("proof-start")
     model = dict(id="bench", name="bench", reasoning=False, input=["text"],
                  contextWindow=10000000, maxTokens=max(16384, answer_bytes),
                  cost=dict(input=0, output=0, cacheRead=0, cacheWrite=0))
@@ -520,7 +533,8 @@ def main():
                         if not path or not pathlib.Path(path).is_file():
                             raise AssertionError(f"{name}: persisted session missing: {path}")
                     expected = list(range(args.turns + args.resume_turns))
-                    if server.completed != expected or server.failures or server.requests != 2 * len(expected):
+                    expected_requests = sum(3 if turn % 3 == 1 else 2 for turn in expected)
+                    if server.completed != expected or server.failures or server.requests != expected_requests:
                         raise AssertionError(f"fixture mismatch: {server.completed}, {server.failures}, requests={server.requests}")
                     written = [t for t in expected if t % 3 == 1]
                     if written and (root / "project/proof.txt").read_text() != f"proof-{written[-1]}":
