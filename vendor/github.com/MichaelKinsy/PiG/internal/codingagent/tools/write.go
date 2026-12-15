@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,6 +26,10 @@ type writeParams struct {
 type WriteOperations struct {
 	WriteFile func(string, string) error
 	Mkdir     func(string) error
+	// ReadFile reads the current contents for stale-overwrite enforcement. It is
+	// optional for upstream-shaped custom operations; writes through those
+	// operations cannot enforce freshness when it is absent.
+	ReadFile func(string) ([]byte, error)
 }
 
 // WriteTool creates or overwrites files.
@@ -38,7 +43,7 @@ func (t *WriteTool) operations() WriteOperations {
 	if t.Operations != nil {
 		return *t.Operations
 	}
-	return WriteOperations{WriteFile: writeFileString, Mkdir: func(path string) error { return os.MkdirAll(path, 0o755) }}
+	return WriteOperations{WriteFile: writeFileString, Mkdir: func(path string) error { return os.MkdirAll(path, 0o755) }, ReadFile: nodefs.ReadFile}
 }
 
 // writeFileString is os.WriteFile(path, []byte(content), 0o644) without copying content: File.WriteString writes the string's bytes.
@@ -81,6 +86,7 @@ func (t *WriteTool) Schema() ai.ToolSchema {
 		ConstrainedSampling: strictToolSampling(),
 		PromptGuidelines: []string{
 			"Use write only for new files or complete rewrites.",
+			"Before overwriting an existing file, read it in this session. If it changed since that read, read it again.",
 		},
 	}, `{"type":"object","required":["path","content"],"properties":{
 		"path":{"type":"string","description":"Path to the file to write (relative or absolute)"},
@@ -153,10 +159,26 @@ func (t *WriteTool) Execute(ctx context.Context, _ string, rawParams json.RawMes
 			failure = "Operation aborted"
 			return nil
 		}
+		if ops.ReadFile != nil {
+			current, err := ops.ReadFile(path)
+			switch {
+			case err == nil:
+				if comparison := compareFileRevision(ctx, path, current); comparison != fileRevisionFresh {
+					failure = fileRevisionError("write", p.Path, comparison)
+					return nil
+				}
+			case isMissingPathError(err):
+				// Creating a file cannot overwrite existing work.
+			default:
+				failure = "Cannot write " + p.Path + ": could not verify the existing file before overwriting it: " + err.Error()
+				return nil
+			}
+		}
 		if err := ops.WriteFile(path, p.Content); err != nil {
 			failure = NodeFSError(err, "open", path)
 			return nil
 		}
+		rememberFileRevision(ctx, path, sha256.Sum256([]byte(p.Content)))
 		if ctx.Err() != nil {
 			failure = "Operation aborted"
 		}
