@@ -76,8 +76,8 @@ func (m *InteractiveMode) switchModelForRole(ctx context.Context, spec, roleOver
 				return
 			}
 		}
-		m.tuiInst.Render()
 		finish(nil)
+		m.tuiInst.Render()
 		return
 	}
 	dispatch := func(mutate func() error) error {
@@ -101,9 +101,11 @@ func (m *InteractiveMode) switchModelForRole(ctx context.Context, spec, roleOver
 			m.refreshThinkingLevel()
 			if persist {
 			}
-			m.tuiInst.Render()
 		}
 		finish(err)
+		// finish can clear or replace the picker state that started the change;
+		// render only after it so no stale pending frame waits for unrelated input.
+		m.tuiInst.Render()
 	})
 }
 
