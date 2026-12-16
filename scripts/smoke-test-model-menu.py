@@ -29,11 +29,21 @@ def run(binary, label, wsl_environment):
         settings.write_text(json.dumps({
             "quietStartup": True,
             "tuiMode": "regular",
-            "modelRoles": {"default": "test-faux/model", "review": "test-faux/model"},
+            "modelRoles": {"default": "bench/one", "review": "bench/one"},
             "cycleOrder": ["default", "review"],
             "modelTags": {"review": {"name": "Reviewer"}},
-            "retry": {"fallbackChains": {"review": ["test-faux/model"]}},
+            "retry": {"fallbackChains": {"review": ["bench/one"]}},
         }))
+        (agent / "models.json").write_text(json.dumps({"providers": {"bench": {
+            "name": "Bench",
+            "api": "openai-completions",
+            "baseUrl": "http://127.0.0.1:9",
+            "apiKey": "not-needed",
+            "models": [
+                {"id": "one", "name": "One", "contextWindow": 4096, "maxTokens": 128},
+                {"id": "two", "name": "Two", "contextWindow": 4096, "maxTokens": 128},
+            ],
+        }}}))
         env = dict(os.environ, PIG_TEST_FAUX="1", PIG_STARTUP_TRACE="1",
                    PI_OFFLINE="1", PI_SKIP_VERSION_CHECK="1", PI_TELEMETRY="0",
                    PIG_HOME=directory, PI_HOME=directory, TERM="xterm-256color")
@@ -45,7 +55,7 @@ def run(binary, label, wsl_environment):
             env[key] = str(agent)
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
-        process = subprocess.Popen([str(binary), "-ne", "--model", "test-faux/model"],
+        process = subprocess.Popen([str(binary), "-ne", "--model", "bench/one"],
                                    stdin=slave, stdout=slave, stderr=slave,
                                    cwd=root, env=env, start_new_session=True)
         os.close(slave)
@@ -81,9 +91,51 @@ def run(binary, label, wsl_environment):
             raise AssertionError(f"{label} did not settle; exit={process.poll()}\n"
                                  f"terminal tail: {bytes(captured[-3000:])!r}")
 
+
+        def complete_frame_with(marker):
+            """Match a marker only once its synchronized terminal frame has ended."""
+            def matches(data):
+                at = data.find(marker)
+                return at >= 0 and b"\x1b[?2026l" in data[at + len(marker):]
+            return matches
+
+        def drain_output(quiet=.05):
+            """Drain terminal bytes until the pipe is quiet before the next input."""
+            while True:
+                if not select.select([master], [], [], quiet)[0]:
+                    return
+                try:
+                    captured.extend(os.read(master, 4096))
+                except OSError:
+                    return
+
         def send(data):
             """Write an input packet through the same terminal path as user typing."""
             os.write(master, data)
+
+        def read_assignment_repaint(timeout=.5):
+            """Return the delay until a normal-footer frame follows the pending frame."""
+            end = time.monotonic() + timeout
+            shown_at = None
+            while time.monotonic() < end:
+                if select.select([master], [], [], 0.05)[0]:
+                    try:
+                        data = os.read(master, 4096)
+                    except OSError:
+                        break
+                    captured.extend(data)
+                    text = visible_text(data)
+                    already_shown = shown_at is not None
+                    pending_at = text.find(b"Applying model assignment")
+                    normal_at = text.find(b"assign roles")
+                    if not already_shown and pending_at >= 0:
+                        shown_at = time.monotonic()
+                    if shown_at is not None and normal_at >= 0 and (already_shown or normal_at > pending_at):
+                        return time.monotonic() - shown_at
+                if process.poll() is not None:
+                    break
+            raise AssertionError(f"assignment repaint did not settle; exit={process.poll()}\n"
+                                 f"terminal tail: {bytes(captured[-3000:])!r}")
 
         try:
             read_until(lambda data: b"interactive-ready" in data, "startup")
@@ -105,6 +157,32 @@ def run(binary, label, wsl_environment):
             read_until(lambda data: b"\x1b[?1049l" in data, "restore main screen after shortcuts")
             send(b"/model\r")
             read_until(lambda data: b"All models" in data and b"Models" in data, "model hub")
+            send(b"\r")
+            send(b"two")
+            read_until(lambda data: b"Two" in data, "assignment model search")
+            send(b"\r")
+            read_until(complete_frame_with(b"[default]"), "assignment role actions")
+            drain_output()
+            send(b"\r")
+            # Check both directions: an unrelated repaint can mask one write,
+            # while a stale completion leaves the pending footer stuck in both.
+            first_repaint = read_assignment_repaint()
+            assert first_repaint < .2, f"assignment footer stayed visible for {first_repaint:.3f}s"
+            assert saved_settings()["modelRoles"]["default"] == "bench/two", "default assignment did not persist"
+            send(b"\x1b")
+            read_until(lambda data: len(data) > 0, "clear assignment query")
+            send(b"one")
+            read_until(lambda data: b"One" in data, "restore model search")
+            send(b"\r")
+            read_until(complete_frame_with(b"[default]"), "restore role actions")
+            drain_output()
+            send(b"\r")
+            repaint = read_assignment_repaint()
+            assert repaint < .2, f"assignment footer stayed visible for {repaint:.3f}s"
+            assert saved_settings()["modelRoles"]["default"] == "bench/one", "default assignment did not restore"
+            send(b"\x1b")
+            read_until(lambda data: len(data) > 0, "clear restore query")
+            send(b"\x1b[D")
             send(b"\x1b[A")
             read_until(lambda data: b"DEFAULT" in data, "Roles view")
             send(b"\x1b[C")
@@ -119,8 +197,8 @@ def run(binary, label, wsl_environment):
             send(b"@review")
             read_until(lambda data: b"@review" in data, "quick-role search")
             send(b"\r")
-            # Both fixture roles use the same model, so only the footer's role identifies the selection.
-            read_until(lambda data: b"@review model" in visible_text(data), "active @review footer")
+            # The session-only role selection restores the review fixture model.
+            read_until(lambda data: b"@review one" in visible_text(data), "active @review footer")
             assert saved_settings()["modelRoles"] == saved_roles, "picker changed saved roles"
             send(b"/model\r")
             read_until(lambda data: b"All models" in data, "reopen manager")
@@ -147,7 +225,7 @@ def run(binary, label, wsl_environment):
             assert "review" not in deleted.get("cycleOrder", []), "role cycle survived"
             assert "review" not in deleted.get("retry", {}).get("fallbackChains", {}), "role fallback survived"
             assert deleted["modelRoles"]["default"] == saved_roles["default"], "unrelated role changed"
-            print(f"PASS [{label}]: shared /hotkeys, fullscreen hub, Roles, cycle edit, main-screen restore, session-only Alt+P @role picker, confirmed custom-role deletion")
+            print(f"PASS [{label}]: shared /hotkeys, fullscreen hub, Roles, cycle edit, main-screen restore, session-only Alt+P @role picker, confirmed custom-role deletion, async assignment repaint (<200ms)")
         finally:
             if process.poll() is None:
                 process.terminate()
